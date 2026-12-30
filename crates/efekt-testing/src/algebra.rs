@@ -45,16 +45,22 @@ impl Term {
         }
     }
 
-    /// The value according to ordinary arithmetic.
+    /// The value according to ordinary arithmetic, or nothing if there is no limit.
+    ///
+    /// Products of products can be greater than a [`usize`].
     #[must_use]
-    pub fn value(&self) -> usize {
+    pub fn value(&self) -> Option<u128> {
         match self {
-            Self::Number(number) => *number,
-            Self::Sum(left, right) => left.value().saturating_add(right.value()),
-            Self::Min(left, right) => left.value().min(right.value()),
-            Self::Max(left, right) => left.value().max(right.value()),
-            Self::Repeat(term) => repeat(term.value()),
-            Self::Product(number, term) => multiply(*number, term.value()),
+            Self::Number(number) => value(*number),
+            Self::Sum(left, right) => Some(left.value()? + right.value()?),
+            Self::Min(left, right) => match (left.value(), right.value()) {
+                (Some(left), Some(right)) => Some(left.min(right)),
+                (left, right) => left.or(right),
+            },
+            Self::Max(left, right) => Some(left.value()?.max(right.value()?)),
+            Self::Repeat(term) => term.value().filter(|value| *value == 0),
+            Self::Product(0, _) => Some(0),
+            Self::Product(number, term) => Some(value(*number)? * term.value()?),
         }
     }
 
@@ -62,13 +68,17 @@ impl Term {
     #[must_use]
     pub fn render(&self) -> String {
         match self {
-            Self::Number(number) => self::render(*number),
+            Self::Number(number) => self::render(value(*number)),
             Self::Sum(left, right) => format!("Sum<{}, {}>", left.render(), right.render()),
             Self::Min(left, right) => format!("Min<{}, {}>", left.render(), right.render()),
             Self::Max(left, right) => format!("Max<{}, {}>", left.render(), right.render()),
             Self::Repeat(term) => format!("<{} as Repeat>::Output", term.render()),
             Self::Product(number, term) => {
-                format!("Product<{}, {}>", self::render(*number), term.render())
+                format!(
+                    "Product<{}, {}>",
+                    self::render(value(*number)),
+                    term.render()
+                )
             }
         }
     }
@@ -146,15 +156,19 @@ pub fn draw_law(tc: &TestCase) -> (&'static str, Term, Term) {
     }
 }
 
+fn value(number: usize) -> Option<u128> {
+    (number != WITHOUT_LIMIT).then_some(number as u128)
+}
+
 /// The type of a number. The digits are in reverse, as `Times<2, Times<1>>` for 12.
 #[must_use]
-pub fn render(number: usize) -> String {
-    if number == WITHOUT_LIMIT {
+pub fn render(number: Option<u128>) -> String {
+    let Some(number) = number else {
         return "WithoutLimit".to_owned();
-    }
+    };
     let tens = match number / 10 {
         0 => String::new(),
-        tens => format!(", {}", render(tens)),
+        tens => format!(", {}", render(Some(tens))),
     };
     format!("Times<{}{tens}>", number % 10)
 }
@@ -473,11 +487,15 @@ fn list(entries: &[(usize, Bound)]) -> String {
         .fold("()".to_owned(), |rest, (label, bound)| {
             let bound = match *bound {
                 Bound::Undeclared => return rest,
-                Bound::Exactly(number) => format!("Exactly<{}>", render(number)),
-                Bound::AtMost(number) => format!("AtMost<{}>", render(number)),
-                Bound::AtLeast(number) => format!("AtLeast<{}>", render(number)),
+                Bound::Exactly(number) => format!("Exactly<{}>", render(value(number))),
+                Bound::AtMost(number) => format!("AtMost<{}>", render(value(number))),
+                Bound::AtLeast(number) => format!("AtLeast<{}>", render(value(number))),
                 Bound::Between(least, greatest) => {
-                    format!("Between<{}, {}>", render(least), render(greatest))
+                    format!(
+                        "Between<{}, {}>",
+                        render(value(least)),
+                        render(value(greatest))
+                    )
                 }
                 Bound::Unlimited => "Unlimited".to_owned(),
             };
@@ -519,7 +537,7 @@ fn render_steps(steps: &[Step], is_in_loop: bool, text: &mut String) {
                 let count = match count {
                     None => "UNKNOWN".to_owned(),
                     Some(0) => "Slot::<Never>::NEW".to_owned(),
-                    Some(count) => format!("Slot::<Again<{}>>::NEW", render(count - 1)),
+                    Some(count) => format!("Slot::<Again<{}>>::NEW", render(value(count - 1))),
                 };
                 if !is_in_loop {
                     text.push_str("let f = fresh(&s);\n");
