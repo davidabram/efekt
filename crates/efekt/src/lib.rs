@@ -1,13 +1,12 @@
 //! An experimental effect system for Rust.
 //!
-//! An [`Effect`] is a lazy, asynchronous computation that borrows an environment `R` and produces
-//! `Result<A, E>`. It is a newtype over a native [`AsyncFnOnce`], so its type states its output, its
-//! error and its requirements:
+//! An [`Effect`] is a lazy, asynchronous computation that needs an environment `R` and produces a
+//! [`Result`]. Its type states its output, its error and its requirements:
 //!
 //! ```
-//! use efekt::Effect;
+//! use efekt::{Computation, Effect};
 //!
-//! fn parse<R>(input: &str) -> Effect<impl AsyncFnOnce(&R) -> Result<u32, String>> {
+//! fn parse<R>(input: &str) -> Effect<impl Computation<R, Output = u32, Error = String>> {
 //!     Effect::from_fn(move || input.parse().map_err(|_| format!("not a number: {input}")))
 //! }
 //!
@@ -23,7 +22,7 @@
 //! bound of every part:
 //!
 //! ```
-//! use efekt::Effect;
+//! use efekt::{Computation, Effect};
 //!
 //! trait Clock {
 //!     async fn now(&self) -> u64;
@@ -35,7 +34,7 @@
 //!     fn clock(&self) -> &Self::Clock;
 //! }
 //!
-//! fn now<R: HasClock>() -> Effect<impl AsyncFnOnce(&R) -> Result<u64, String>> {
+//! fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
 //!     Effect::from_env(async |env: &R| Ok(env.clock().now().await))
 //! }
 //!
@@ -62,26 +61,31 @@
 //! unmet requirement does not compile:
 //!
 //! ```compile_fail
-//! # use efekt::Effect;
+//! # use efekt::{Computation, Effect};
 //! # trait HasClock {}
-//! # fn now<R: HasClock>() -> Effect<impl AsyncFnOnce(&R) -> Result<u64, String>> {
+//! # fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
 //! #     Effect::succeed(0)
 //! # }
 //! let result = pollster::block_on(now().run());
 //! ```
 //!
-//! # Allocation
+//! # Executors and allocation
 //!
-//! The crate is `no_std` and does not link `alloc`, so it cannot allocate. It has no runtime and
-//! works with any executor.
+//! The crate has no runtime and works with any executor. The future of a program is [`Send`] whenever
+//! its parts are, as [`Effect`] describes, so multithreaded executors can run it. Effects that are not
+//! `Send` run on local ones.
+//!
+//! The crate is `no_std` and does not link `alloc`, so it cannot allocate.
 
 #![no_std]
 
 #[cfg(test)]
 extern crate std;
 
+mod computation;
 mod effect;
 
+pub use computation::Computation;
 pub use effect::Effect;
 
 #[doc(hidden)]

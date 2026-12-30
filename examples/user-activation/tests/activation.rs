@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use efekt::Effect;
+use efekt::{Computation, Effect};
 use pollster::block_on;
 use user_activation::{
     ActivationError, Database, DatabaseError, Env, HasDatabase, HasMailer, InMemoryDatabase,
@@ -69,13 +69,19 @@ impl HasMailer for AuditedEnv {
     }
 }
 
+impl<T: HasAudit> HasAudit for &T {
+    fn record(&self) {
+        T::record(self);
+    }
+}
+
 impl HasAudit for AuditedEnv {
     fn record(&self) {
         self.records.update(|count| count + 1);
     }
 }
 
-fn audit<R: HasAudit>() -> Effect<impl AsyncFnOnce(&R) -> Result<(), ActivationError>> {
+fn audit<R: HasAudit>() -> Effect<impl Computation<R, Output = (), Error = ActivationError>> {
     Effect::from_env(async |env: &R| {
         env.record();
         Ok(())
@@ -84,7 +90,7 @@ fn audit<R: HasAudit>() -> Effect<impl AsyncFnOnce(&R) -> Result<(), ActivationE
 
 fn audited_activation<R: HasDatabase + HasMailer + HasAudit>(
     id: u64,
-) -> Effect<impl AsyncFnOnce(&R) -> Result<User, ActivationError>> {
+) -> Effect<impl Computation<R, Output = User, Error = ActivationError>> {
     activate_user_then(id, audit()).map(|(user, ())| user)
 }
 

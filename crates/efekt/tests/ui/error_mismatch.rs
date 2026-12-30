@@ -1,13 +1,13 @@
-use efekt::Effect;
+use efekt::{Computation, Effect};
 
 struct DatabaseError;
 struct MailerError;
 
-fn load<R>() -> Effect<impl AsyncFnOnce(&R) -> Result<u32, DatabaseError>> {
+fn load<R>() -> Effect<impl Computation<R, Output = u32, Error = DatabaseError>> {
     Effect::succeed(1)
 }
 
-fn send<R>(_: u32) -> Effect<impl AsyncFnOnce(&R) -> Result<(), MailerError>> {
+fn send<R>(_: u32) -> Effect<impl Computation<R, Output = (), Error = MailerError>> {
     Effect::succeed(())
 }
 

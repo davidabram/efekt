@@ -6,7 +6,7 @@ formal verification through [Verus](https://github.com/verus-lang/verus).
 An effect is a lazy, asynchronous computation whose type states its output, its typed error and the
 services it needs. The compiler rejects a program that runs an effect without those services. efekt
 uses stable Rust, static dispatch and native `async`/`await`. It is `no_std`, does not allocate and
-works with any executor.
+works with any executor, multithreaded or local.
 
 Quantitative effect tracking, procedural macros and formal verification are [planned](#planned), not
 implemented.
@@ -19,7 +19,7 @@ The crates are not published. The examples below are compiled and run by `cargo 
 ### Create, fail and compose
 
 ```rust
-use efekt::Effect;
+use efekt::{Computation, Effect};
 use pollster::block_on;
 
 #[derive(Debug, PartialEq)]
@@ -28,15 +28,15 @@ enum AppError {
     TooLarge(u32),
 }
 
-fn parse<R>(text: &str) -> Effect<impl AsyncFnOnce(&R) -> Result<u32, String>> {
+fn parse<R>(text: &str) -> Effect<impl Computation<R, Output = u32, Error = String>> {
     Effect::from_fn(move || text.parse().map_err(|_| text.to_owned()))
 }
 
-fn double<R>(value: u32) -> Effect<impl AsyncFnOnce(&R) -> Result<u32, AppError>> {
+fn double<R>(value: u32) -> Effect<impl Computation<R, Output = u32, Error = AppError>> {
     Effect::from_async(async move || value.checked_mul(2).ok_or(AppError::TooLarge(value)))
 }
 
-fn program<R>(text: &str) -> Effect<impl AsyncFnOnce(&R) -> Result<u32, AppError>> {
+fn program<R>(text: &str) -> Effect<impl Computation<R, Output = u32, Error = AppError>> {
     parse(text).map_err(AppError::Invalid).and_then(double)
 }
 
@@ -66,17 +66,18 @@ assert_eq!(block_on(failed.run()), Err::<u32, _>(AppError::TooLarge(1)));
 | `zip`             | Runs two effects sequentially and returns both outputs                  |
 | `provide(env)`    | Supplies an owned environment, leaving an effect without requirements   |
 | `run()`           | Runs an effect without requirements                                     |
-| `run_with(&env)`  | Runs an effect in a borrowed environment                                |
+| `run_with(env)`   | Runs an effect in an environment, which can be a reference              |
 
 ### Require, provide and substitute services
 
 A service is an ordinary trait. For each service, an accessor trait such as `HasMailer` says that an
-environment supplies it. An effect declares what it needs as bounds on `R`:
+environment supplies it. Implementing it for `&T` lets effects run in a borrowed environment. An
+effect declares what it needs as bounds on `R`:
 
 ```rust
 use std::cell::RefCell;
 
-use efekt::Effect;
+use efekt::{Computation, Effect};
 use pollster::block_on;
 
 trait Database {
@@ -97,15 +98,29 @@ trait HasMailer {
     fn mailer(&self) -> &Self::Mailer;
 }
 
-fn find_email<R: HasDatabase>(id: u64) -> Effect<impl AsyncFnOnce(&R) -> Result<String, String>> {
+impl<T: HasDatabase> HasDatabase for &T {
+    type Database = T::Database;
+    fn database(&self) -> &T::Database {
+        T::database(self)
+    }
+}
+
+impl<T: HasMailer> HasMailer for &T {
+    type Mailer = T::Mailer;
+    fn mailer(&self) -> &T::Mailer {
+        T::mailer(self)
+    }
+}
+
+fn find_email<R: HasDatabase>(id: u64) -> Effect<impl Computation<R, Output = String, Error = String>> {
     Effect::from_env(async move |env: &R| env.database().find_email(id).await)
 }
 
-fn send<R: HasMailer>(email: String) -> Effect<impl AsyncFnOnce(&R) -> Result<(), String>> {
+fn send<R: HasMailer>(email: String) -> Effect<impl Computation<R, Output = (), Error = String>> {
     Effect::from_env(async move |env: &R| env.mailer().send(&email).await)
 }
 
-fn welcome<R: HasDatabase + HasMailer>(id: u64) -> Effect<impl AsyncFnOnce(&R) -> Result<(), String>> {
+fn welcome<R: HasDatabase + HasMailer>(id: u64) -> Effect<impl Computation<R, Output = (), Error = String>> {
     find_email(id).and_then(send)
 }
 
@@ -181,10 +196,98 @@ error[E0277]: the trait bound `(): user_activation::Mailer` is not satisfied
 note: required by a bound in `activate_user`
 ```
 
+### Spawn on a multithreaded executor
+
+The future of a program is `Send` whenever its parts are, also when it is composed from functions in
+several crates. `tokio::spawn` then accepts it:
+
+```rust
+use std::sync::Arc;
+
+use tokio::runtime::Runtime;
+use user_activation::{Env, InMemoryDatabase, RecordingMailer, activate_user};
+
+let env = || Env { database: InMemoryDatabase::default(), mailer: RecordingMailer::default() };
+let shared = Arc::new(env());
+
+Runtime::new().unwrap().block_on(async {
+    let owned = tokio::spawn(activate_user(42).provide(env()).run());
+    let shared = tokio::spawn(activate_user(42).run_with(Arc::clone(&shared)));
+
+    assert!(owned.await.unwrap().is_err());
+    assert!(shared.await.unwrap().is_err());
+});
+```
+
+Three separate properties decide what you can do with a program:
+
+| Property  | Needed to                                 | A program has it if                              |
+| --------- | ----------------------------------------- | ------------------------------------------------ |
+| `Send`    | Move between threads                      | The environment, all captures and everything held across an `.await` are `Send` |
+| `Sync`    | Lend the environment to `Send` programs   | Concerns only the environment, which `Effect::from_env` borrows across an `.await` |
+| `'static` | Outlive the caller, as in `tokio::spawn`  | It borrows nothing local                         |
+
+`activate_user(42).run_with(&env)` is `Send` but not `'static`: it can be awaited inside a `Send`
+task, but not spawned. To spawn it, give the program its environment with `provide(env)`, share one
+in an `Arc`, or move `env` into an `async` block that lends it. An environment never needs to be
+`Clone`, and `Arc` is optional. To use one, implement the accessor traits for `Arc<T>` as for `&T`.
+
+### Write services for `Send` programs
+
+A service trait can use a plain `async fn`. The compiler checks `Send` where the environment's type
+is known, so the same trait accepts shareable and local implementations.
+
+Code that is generic over the environment cannot see the implementation. To spawn there, the trait
+must promise `Send`, which excludes local implementations:
+
+```rust
+use efekt::{Computation, Effect};
+use tokio::task::JoinHandle;
+
+trait Clock: Send + Sync {
+    fn now(&self) -> impl Future<Output = u64> + Send;
+}
+
+trait HasClock {
+    type Clock: Clock;
+    fn clock(&self) -> &Self::Clock;
+}
+
+fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
+    Effect::from_env(async |env: &R| Ok(env.clock().now().await))
+}
+
+fn spawn_now<R: HasClock + Send + Sync + 'static>(env: R) -> JoinHandle<Result<u64, String>> {
+    tokio::spawn(now().run_with(env))
+}
+```
+
+Implementations can still write `async fn now(&self) -> u64`. `Send + Sync` on an environment or
+service says nothing about the futures that its methods return.
+
+### Run local effects
+
+Effects can use `Rc`, `RefCell` and other values that are not `Send`. They run on any executor that
+does not require it, such as `block_on` or Tokio's `LocalSet`:
+
+```rust
+use std::rc::Rc;
+
+use efekt::Effect;
+
+let program = Effect::succeed(Rc::new(42)).map(|value| *value + 1);
+
+assert_eq!(pollster::block_on(program.run()), Ok::<_, String>(43));
+```
+
+Spawning such a program on a multithreaded executor does not compile, and the error names the value
+that is not `Send`.
+
 ## Design
 
-`Effect<F>` is a newtype over a closure `F: AsyncFnOnce(&R) -> Result<A, E>`. Conceptually it is
-`Effect<A, E, R>`, but `F` already determines all three, so they are not separate parameters.
+`Effect<C>` contains a `Computation<R>`: a state machine that is polled with an environment `R` and
+produces `Result<Output, Error>`. Functions name it as
+`impl Computation<R, Output = A, Error = E>`, which corresponds to `Effect<A, E, R>`.
 
 - **Laziness.** Constructing, composing and providing an effect only moves values. Nothing executes
   until the future returned by `run` or `run_with` is polled. Both consume the effect, and `Effect`
@@ -192,43 +295,50 @@ note: required by a bound in `activate_user`
 - **Requirements.** `R` stays generic until the environment is supplied. Combinators require both
   effects to use the same `R`, so a function must declare every bound that its parts need. `run`
   uses `()`, which supplies no service.
+- **`Send`.** Each combinator is a struct that contains the effects it combines, and the future
+  contains the whole program. The compiler therefore infers `Send` from the parts, even behind
+  `impl Computation`. No API requires it.
+- **Environment.** The future owns the environment and passes it to one effect at a time. Composition
+  never clones it.
 - **Inference.** `Effect::succeed` leaves its error type open and `Effect::fail` its output type,
   as `Ok` and `Err` do. If nothing else determines them, they need an annotation.
 
 ### Trade-offs
 
-- **The future is never provably `Send`.** Stable Rust cannot express that bound for `AsyncFnOnce`,
-  so `tokio::spawn(program.run())` does not compile. The effect itself is `Send` when its captures
-  are, so it can move to another thread and run there, and `block_on` and local task sets work. The
-  alternative that keeps `Send` passes the environment by value. It needs a `Clone` environment and
-  longer signatures: `Effect<impl Run<R, Future = impl Future<Output = Result<A, E>>>>`.
 - **The environment is supplied all at once.** Calling `.provide(database).provide(mailer)` in any
   order is possible, but each function would need an extra type parameter per service, and a
   partially provided program would not be an effect. A generic environment such as `Env` above gives
   the same checks.
 - **Accessor traits are boilerplate.** Each service needs one, plus an implementation for each
-  environment type.
-- **Outputs cannot borrow from the environment.** They can borrow from anything else, but need a
-  named lifetime, because an elided one in `AsyncFnOnce(&R) -> Result<&str, E>` is that of `&R`.
-  Clippy's `needless_lifetimes` wrongly suggests removing it.
+  environment type and for each kind of reference to it.
+- **Outputs cannot borrow from the environment.** They can borrow from anything else.
 - **Branches need one type.** Two functions that return effects return different types, even if
-  their signatures match. To choose between them, use `run_with` inside `Effect::from_env`.
+  their signatures match. To choose between them, use `run_with` inside `Effect::from_env`. Running
+  an effect that was received as an argument there also needs `R: Clone`, which references and `Arc`s
+  satisfy.
+- **An effect reserves space for its execution.** It is about as large as its future, and it is only
+  `Send` if its future is.
+- **Very deep programs need a higher recursion limit.** 40 nested combinators compile by default. 80
+  need `#![recursion_limit = "256"]`.
+- **`pin-project-lite` is a dependency.** Polling nested state machines requires pin projections,
+  which stable Rust cannot express in safe code. The macro generates them, and efekt itself forbids
+  `unsafe`. Combinators built only from closures and `async` blocks avoid the dependency, but their
+  compile time grows exponentially with nesting.
 
 ### Overhead
 
-Each combinator nests one future in another, and each layer keeps a copy of what it captures.
-Futures are therefore larger than handwritten ones, and grow with each combinator:
+Combinators reuse the space of the effects that have finished, and do not copy captures:
 
-| Future                                    | Size on x86-64 |
-| ----------------------------------------- | -------------- |
-| Handwritten `async fn` with three steps   | 160 bytes      |
-| One effect with a 64-byte capture         | 216 bytes      |
-| With one `and_then`                       | 304 bytes      |
-| With two `and_then`s                      | 392 bytes      |
+| Program with a 64-byte capture            | Future    | Effect    |
+| ----------------------------------------- | --------- | --------- |
+| Handwritten `async fn` with three steps   | 160 bytes |           |
+| One effect                                | 134 bytes | 133 bytes |
+| With one `and_then`                       | 144 bytes | 136 bytes |
+| With two `and_then`s                      | 152 bytes | 144 bytes |
 
-`cargo run --release -p efekt --example future_size` prints these sizes. When the optimizer can
-inline everything, the layers can disappear: a load, `map`, and save over an in-memory service
-compiled to 16 instructions both ways with Rust 1.101. That is one small case, not a guarantee.
+`cargo run --release -p efekt --example future_size` prints these sizes, here for x86-64 and Rust
+1.101. They depend on the program, so they do not show that efekt is always as small as handwritten
+code.
 
 ### Planned
 

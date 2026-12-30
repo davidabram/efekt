@@ -1,0 +1,19 @@
+error: future cannot be sent between threads safely
+  --> tests/ui/send_rc_across_suspension.rs:13:5
+   |
+13 |     spawn(program.run());
+   |     ^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = i32, Error = ()> as Computation<()>>::Output, <impl Computation<(), Output = i32, Error = ()> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<i32>`
+note: future is not `Send` as this value is used across an await
+  --> tests/ui/send_rc_across_suspension.rs:10:32
+   |
+ 9 |         let value = Rc::new(1);
+   |             ----- has type `Rc<i32>` which is not `Send`
+10 |         std::future::ready(()).await;
+   |                                ^^^^^ await occurs here, with `value` maybe used later
+note: required by a bound in `spawn`
+  --> tests/ui/send_rc_across_suspension.rs:5:27
+   |
+ 5 | fn spawn(_: impl Future + Send + 'static) {}
+   |                           ^^^^ required by this bound in `spawn`

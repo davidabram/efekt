@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 efekt.workspace = true
 pollster.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
 trybuild.workspace = true

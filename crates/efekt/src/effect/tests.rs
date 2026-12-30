@@ -7,6 +7,7 @@ use std::vec::Vec;
 use pollster::block_on;
 
 use super::Effect;
+use crate::Computation;
 
 #[derive(Debug, PartialEq)]
 struct Failure(&'static str);
@@ -31,7 +32,7 @@ fn step<R>(
     log: &RefCell<Vec<&'static str>>,
     start: &'static str,
     end: &'static str,
-) -> Effect<impl AsyncFnOnce(&R) -> Result<&'static str, Failure>> {
+) -> Effect<impl Computation<R, Output = &'static str, Error = Failure>> {
     Effect::from_async(async move || {
         log.borrow_mut().push(start);
         yield_now().await;
@@ -227,7 +228,7 @@ fn provided_effects_join_effects_with_other_environments() {
 
     let program = length.provide(String::from("efekt")).zip(doubled);
 
-    assert_eq!(block_on(program.run_with(&4)), Ok((5, 8)));
+    assert_eq!(block_on(program.run_with(4)), Ok((5, 8)));
 }
 
 #[test]
@@ -244,13 +245,7 @@ fn values_need_not_be_clone() {
 
 #[test]
 fn effects_and_their_outputs_can_borrow() {
-    #[expect(
-        clippy::needless_lifetimes,
-        reason = "an elided output lifetime would be that of `&R`"
-    )]
-    fn first_word<'a, R>(
-        text: &'a str,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<&'a str, Failure>> {
+    fn first_word<R>(text: &str) -> Effect<impl Computation<R, Output = &str, Error = Failure>> {
         Effect::from_fn(move || text.split(' ').next().ok_or(Failure("empty")))
     }
 
@@ -264,7 +259,7 @@ fn effects_and_their_outputs_can_borrow() {
 fn run_with_leaves_the_environment_usable() {
     let log = RefCell::new(Vec::new());
     let record = |entry| {
-        Effect::from_env(async move |log: &RefCell<Vec<u32>>| {
+        Effect::from_env(async move |log: &&RefCell<Vec<u32>>| {
             log.borrow_mut().push(entry);
             Ok::<_, Failure>(())
         })
@@ -300,13 +295,15 @@ fn effects_can_move_to_another_thread() {
 }
 
 #[test]
-fn an_effect_is_no_larger_than_its_captures() {
-    let payload = [0_u8; 64];
-    let program = Effect::from_env(async move |_: &()| Ok::<_, Failure>(payload));
+fn combinators_do_not_copy_captures() {
+    let load = || {
+        let payload = [0_u8; 1024];
+        Effect::from_env(async move |_: &()| Ok::<_, Failure>(payload.len()))
+    };
+    let composed = load()
+        .map(|length| length + 1)
+        .and_then(Effect::succeed)
+        .zip(Effect::succeed(1));
 
-    assert_eq!(size_of_val(&program), size_of_val(&payload));
-    assert_eq!(
-        size_of_val(&program.map(|bytes| bytes.len())),
-        size_of_val(&payload)
-    );
+    assert!(size_of_val(&composed.run()) < size_of_val(&load().run()) + 1024);
 }

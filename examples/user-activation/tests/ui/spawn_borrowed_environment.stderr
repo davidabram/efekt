@@ -1,0 +1,19 @@
+error[E0597]: `env` does not live long enough
+  --> tests/ui/spawn_borrowed_environment.rs:15:38
+   |
+11 |     let env = Env {
+   |         --- binding `env` declared here
+...
+15 |     spawn(activate_user(42).run_with(&env));
+   |     ---------------------------------^^^^--
+   |     |                                |
+   |     |                                borrowed value does not live long enough
+   |     argument requires that `env` is borrowed for `'static`
+16 | }
+   | - `env` dropped here while still borrowed
+   |
+note: requirement that the value outlives `'static` introduced here
+  --> tests/ui/spawn_borrowed_environment.rs:5:38
+   |
+ 5 |     F: Future<Output: Send> + Send + 'static,
+   |                                      ^^^^^^^

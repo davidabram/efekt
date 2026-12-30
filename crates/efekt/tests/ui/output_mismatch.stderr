@@ -9,7 +9,7 @@ error[E0308]: mismatched types
 note: function defined here
   --> tests/ui/output_mismatch.rs:7:4
    |
- 7 | fn send<R>(_: String) -> Effect<impl AsyncFnOnce(&R) -> Result<(), ()>> {
+ 7 | fn send<R>(_: String) -> Effect<impl Computation<R, Output = (), Error = ()>> {
    |    ^^^^    ---------
 help: try using a conversion method
    |

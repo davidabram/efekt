@@ -16,7 +16,7 @@ help: the return type of this call is `&'static str` due to the type of the argu
 note: method defined here
  --> src/effect.rs
   |
-  | impl<F> Effect<F> {
+  | impl<C> Effect<C> {
 ...
-  |     pub fn provide<R, S, A, E>(self, env: R) -> Effect<impl AsyncFnOnce(&S) -> Result<A, E>>
+  |     pub fn provide<R, S>(
   |            ^^^^^^^

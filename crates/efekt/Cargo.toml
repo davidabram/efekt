@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 efekt-macros.workspace = true
+pin-project-lite.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true

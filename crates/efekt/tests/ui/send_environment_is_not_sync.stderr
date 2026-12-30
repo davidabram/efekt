@@ -1,0 +1,18 @@
+error: future cannot be sent between threads safely
+ --> tests/ui/send_environment_is_not_sync.rs:9:5
+  |
+9 |     spawn(program.provide(Cell::new(1)).run());
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+  |
+  = help: the trait `Sync` is not implemented for `Cell<u32>`
+  = note: if you want to do aliasing and mutation between multiple threads, use `std::sync::RwLock` or `std::sync::atomic::AtomicU32` instead
+note: captured value is not `Send` because `&` references cannot be sent unless their referent is `Sync`
+ --> tests/ui/send_environment_is_not_sync.rs:8:43
+  |
+8 |     let program = Effect::from_env(async |env: &Cell<u32>| Ok::<_, ()>(env.get()));
+  |                                           ^^^ has type `&Cell<u32>` which is not `Send`, because `Cell<u32>` is not `Sync`
+note: required by a bound in `spawn`
+ --> tests/ui/send_environment_is_not_sync.rs:5:27
+  |
+5 | fn spawn(_: impl Future + Send + 'static) {}
+  |                           ^^^^ required by this bound in `spawn`

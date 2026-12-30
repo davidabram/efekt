@@ -1,10 +1,10 @@
-use efekt::Effect;
+use efekt::{Computation, Effect};
 
-fn load<R>() -> Effect<impl AsyncFnOnce(&R) -> Result<u32, ()>> {
+fn load<R>() -> Effect<impl Computation<R, Output = u32, Error = ()>> {
     Effect::succeed(1)
 }
 
-fn send<R>(_: String) -> Effect<impl AsyncFnOnce(&R) -> Result<(), ()>> {
+fn send<R>(_: String) -> Effect<impl Computation<R, Output = (), Error = ()>> {
     Effect::succeed(())
 }
 

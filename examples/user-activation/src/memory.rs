@@ -1,13 +1,20 @@
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::{Database, DatabaseError, Mailer, MailerError, User};
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A [`Database`] that keeps users in memory and counts how often it is used.
+///
+/// It is `Sync`, so that several tasks can share it.
 #[derive(Debug, Default)]
 pub struct InMemoryDatabase {
-    users: RefCell<BTreeMap<u64, (String, bool)>>,
-    operations: Cell<usize>,
+    users: Mutex<BTreeMap<u64, (String, bool)>>,
+    operations: AtomicUsize,
 }
 
 impl InMemoryDatabase {
@@ -18,30 +25,28 @@ impl InMemoryDatabase {
             .map(|user| (user.id, (user.email, user.active)))
             .collect();
         Self {
-            users: RefCell::new(users),
-            operations: Cell::new(0),
+            users: Mutex::new(users),
+            operations: AtomicUsize::new(0),
         }
     }
 
     /// Returns whether the user exists and is active.
     pub fn is_active(&self, id: u64) -> bool {
-        self.users
-            .borrow()
+        lock(&self.users)
             .get(&id)
             .is_some_and(|(_, active)| *active)
     }
 
     /// Returns how many operations the database has performed.
     pub fn operations(&self) -> usize {
-        self.operations.get()
+        self.operations.load(Ordering::Relaxed)
     }
 }
 
 impl Database for InMemoryDatabase {
     async fn find_user(&self, id: u64) -> Result<User, DatabaseError> {
-        self.operations.update(|count| count + 1);
-        self.users
-            .borrow()
+        self.operations.fetch_add(1, Ordering::Relaxed);
+        lock(&self.users)
             .get(&id)
             .map(|(email, active)| User {
                 id,
@@ -52,10 +57,8 @@ impl Database for InMemoryDatabase {
     }
 
     async fn save_user(&self, user: &User) -> Result<(), DatabaseError> {
-        self.operations.update(|count| count + 1);
-        self.users
-            .borrow_mut()
-            .insert(user.id, (user.email.clone(), user.active));
+        self.operations.fetch_add(1, Ordering::Relaxed);
+        lock(&self.users).insert(user.id, (user.email.clone(), user.active));
         Ok(())
     }
 }
@@ -63,19 +66,19 @@ impl Database for InMemoryDatabase {
 /// A [`Mailer`] that records recipients instead of sending messages.
 #[derive(Debug, Default)]
 pub struct RecordingMailer {
-    recipients: RefCell<Vec<String>>,
+    recipients: Mutex<Vec<String>>,
 }
 
 impl RecordingMailer {
     /// Returns the recipients in the order in which they were welcomed.
     pub fn recipients(&self) -> Vec<String> {
-        self.recipients.borrow().clone()
+        lock(&self.recipients).clone()
     }
 }
 
 impl Mailer for RecordingMailer {
     async fn send_welcome(&self, user: &User) -> Result<(), MailerError> {
-        self.recipients.borrow_mut().push(user.email.clone());
+        lock(&self.recipients).push(user.email.clone());
         Ok(())
     }
 }

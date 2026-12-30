@@ -1,15 +1,18 @@
+use crate::Computation;
+use crate::computation::{AndThen, Immediate, Map, MapErr, OrElse, Provide, Suspended, Zip};
+
 #[cfg(test)]
 mod tests;
 
-/// A lazy computation that borrows an environment and asynchronously produces a [`Result`].
+/// A lazy computation that needs an environment and asynchronously produces a [`Result`].
 ///
-/// `F` is an `AsyncFnOnce(&R) -> Result<A, E>`, where `A` is the output, `E` the typed error and `R`
-/// the environment. Functions that return effects name it with `impl`:
+/// `C` is a [`Computation<R>`](Computation), where `R` is the environment. Functions that return
+/// effects name it with `impl`:
 ///
 /// ```
-/// use efekt::Effect;
+/// use efekt::{Computation, Effect};
 ///
-/// fn answer<R>() -> Effect<impl AsyncFnOnce(&R) -> Result<u32, String>> {
+/// fn answer<R>() -> Effect<impl Computation<R, Output = u32, Error = String>> {
 ///     Effect::succeed(42)
 /// }
 /// # assert_eq!(pollster::block_on(answer().run()), Ok(42));
@@ -25,15 +28,47 @@ mod tests;
 /// Execution consumes the effect. `Effect` never implements [`Clone`], so running it twice is a
 /// compile error.
 ///
+/// # `Send`
+///
+/// Nothing in this crate requires [`Send`]. The compiler infers it, also through functions that
+/// return `impl Computation`:
+///
+/// - An effect and its future are `Send` if the environment, everything that the effect captures and
+///   everything that its async closures hold across an `.await` are `Send`.
+/// - [`from_env`](Self::from_env) lends the environment across an `.await`, so it also needs the
+///   environment to be [`Sync`].
+///
+/// ```
+/// use efekt::Effect;
+///
+/// fn assert_send<T: Send>(value: T) -> T {
+///     value
+/// }
+///
+/// let future = assert_send(Effect::succeed(20).map(|value| value + 1).run());
+///
+/// assert_eq!(pollster::block_on(future), Ok::<_, String>(21));
+/// ```
+///
+/// Effects that are not `Send` run on any executor that does not require it:
+///
+/// ```
+/// use std::rc::Rc;
+///
+/// use efekt::Effect;
+///
+/// let program = Effect::succeed(Rc::new(20)).map(|value| *value + 1);
+///
+/// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>(21));
+/// ```
+///
 /// # Limitations
 ///
-/// - The future returned by `run` is not provably [`Send`], because stable Rust cannot express that
-///   bound for `AsyncFnOnce`. The effect itself is `Send` when its captures are, so it can move to
-///   another thread and run there.
-/// - The output cannot borrow from the environment. It can borrow from anything else, but needs a
-///   named lifetime, because an elided one in `AsyncFnOnce(&R) -> Result<&str, E>` is that of `&R`.
+/// - The output cannot borrow from the environment. It can borrow from anything else.
+/// - The compiler limits how deeply effects can nest. A program that exceeds the limit needs a higher
+///   `#![recursion_limit]`.
 #[must_use = "effects do nothing until they are run"]
-pub struct Effect<F>(F);
+pub struct Effect<C>(C);
 
 impl Effect<()> {
     /// Creates an effect that succeeds with `value`.
@@ -47,8 +82,8 @@ impl Effect<()> {
     ///
     /// assert_eq!(result, Ok(42));
     /// ```
-    pub fn succeed<R, A, E>(value: A) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E>> {
-        Effect(async move |_: &R| Ok(value))
+    pub fn succeed<R, A, E>(value: A) -> Effect<impl Computation<R, Output = A, Error = E>> {
+        Effect(Immediate::new(move || Ok(value)))
     }
 
     /// Creates an effect that fails with `error`.
@@ -62,8 +97,8 @@ impl Effect<()> {
     ///
     /// assert_eq!(result, Err("invalid"));
     /// ```
-    pub fn fail<R, A, E>(error: E) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E>> {
-        Effect(async move |_: &R| Err(error))
+    pub fn fail<R, A, E>(error: E) -> Effect<impl Computation<R, Output = A, Error = E>> {
+        Effect(Immediate::new(move || Err(error)))
     }
 
     /// Creates an effect from a synchronous computation.
@@ -77,8 +112,8 @@ impl Effect<()> {
     /// ```
     pub fn from_fn<R, A, E>(
         f: impl FnOnce() -> Result<A, E>,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E>> {
-        Effect(async move |_: &R| f())
+    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
+        Effect(Immediate::new(f))
     }
 
     /// Creates an effect from an asynchronous computation.
@@ -96,8 +131,11 @@ impl Effect<()> {
     /// ```
     pub fn from_async<R, A, E>(
         f: impl AsyncFnOnce() -> Result<A, E>,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E>> {
-        Effect(async move |_: &R| f().await)
+    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
+        Effect(Suspended::new(move |env: R| async move {
+            let result = f().await;
+            (env, result)
+        }))
     }
 
     /// Creates an effect from an asynchronous computation that uses the environment.
@@ -117,12 +155,14 @@ impl Effect<()> {
     /// ```
     ///
     /// Inside the closure, [`run_with`](Self::run_with) runs other effects in the same environment.
-    /// This allows branches and loops whose effects have different types:
+    /// This allows branches and loops whose effects have different types. An effect that was received
+    /// as an argument needs `R` itself, so running it here requires `R: Clone` and `env.clone()`.
+    /// References and `Arc`s satisfy that without cloning any service.
     ///
     /// ```
-    /// use efekt::Effect;
+    /// use efekt::{Computation, Effect};
     ///
-    /// fn halve<R>(value: u32) -> Effect<impl AsyncFnOnce(&R) -> Result<u32, String>> {
+    /// fn halve<R>(value: u32) -> Effect<impl Computation<R, Output = u32, Error = String>> {
     ///     Effect::from_env(async move |env: &R| {
     ///         if value % 2 == 0 {
     ///             Effect::succeed(value / 2).run_with(env).await
@@ -135,15 +175,17 @@ impl Effect<()> {
     /// assert_eq!(pollster::block_on(halve(4).run()), Ok(2));
     /// assert_eq!(pollster::block_on(halve(3).run()), Err("3 is odd".to_owned()));
     /// ```
-    pub fn from_env<R, A, E, F>(f: F) -> Effect<F>
-    where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
-    {
-        Effect(f)
+    pub fn from_env<R, A, E>(
+        f: impl AsyncFnOnce(&R) -> Result<A, E>,
+    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
+        Effect(Suspended::new(move |env: R| async move {
+            let result = f(&env).await;
+            (env, result)
+        }))
     }
 }
 
-impl<F> Effect<F> {
+impl<C> Effect<C> {
     /// Transforms the output and leaves a failure unchanged.
     ///
     /// ```
@@ -153,14 +195,14 @@ impl<F> Effect<F> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>(42));
     /// ```
-    pub fn map<R, A, B, E>(
+    pub fn map<R, B>(
         self,
-        f: impl FnOnce(A) -> B,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<B, E>>
+        f: impl FnOnce(C::Output) -> B,
+    ) -> Effect<impl Computation<R, Output = B, Error = C::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
+        C: Computation<R>,
     {
-        Effect(async move |env: &R| (self.0)(env).await.map(f))
+        Effect(Map::new(self.0, f))
     }
 
     /// Transforms the error and leaves a success unchanged.
@@ -182,14 +224,14 @@ impl<F> Effect<F> {
     ///     Err::<(), _>(AppError::Database("offline".to_owned())),
     /// );
     /// ```
-    pub fn map_err<R, A, E, E2>(
+    pub fn map_err<R, E>(
         self,
-        f: impl FnOnce(E) -> E2,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E2>>
+        f: impl FnOnce(C::Error) -> E,
+    ) -> Effect<impl Computation<R, Output = C::Output, Error = E>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
+        C: Computation<R>,
     {
-        Effect(async move |env: &R| (self.0)(env).await.map_err(f))
+        Effect(MapErr::new(self.0, f))
     }
 
     /// Runs this effect, then the effect that `next` builds from its output.
@@ -203,18 +245,15 @@ impl<F> Effect<F> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok(42));
     /// ```
-    pub fn and_then<R, A, B, E, G>(
+    pub fn and_then<R, D>(
         self,
-        next: impl FnOnce(A) -> Effect<G>,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<B, E>>
+        next: impl FnOnce(C::Output) -> Effect<D>,
+    ) -> Effect<impl Computation<R, Output = D::Output, Error = C::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
-        G: AsyncFnOnce(&R) -> Result<B, E>,
+        C: Computation<R>,
+        D: Computation<R, Error = C::Error>,
     {
-        Effect(async move |env: &R| {
-            let value = (self.0)(env).await?;
-            (next(value).0)(env).await
-        })
+        Effect(AndThen::new(self.0, next))
     }
 
     /// Runs this effect and, if it fails, the effect that `recover` builds from its error.
@@ -228,18 +267,15 @@ impl<F> Effect<F> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>(0));
     /// ```
-    pub fn or_else<R, A, E, E2, G>(
+    pub fn or_else<R, D>(
         self,
-        recover: impl FnOnce(E) -> Effect<G>,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<A, E2>>
+        recover: impl FnOnce(C::Error) -> Effect<D>,
+    ) -> Effect<impl Computation<R, Output = C::Output, Error = D::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
-        G: AsyncFnOnce(&R) -> Result<A, E2>,
+        C: Computation<R>,
+        D: Computation<R, Output = C::Output>,
     {
-        Effect(async move |env: &R| match (self.0)(env).await {
-            Ok(value) => Ok(value),
-            Err(error) => (recover(error).0)(env).await,
-        })
+        Effect(OrElse::new(self.0, recover))
     }
 
     /// Runs this effect, then `other`, and returns both outputs.
@@ -253,25 +289,21 @@ impl<F> Effect<F> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>((1, "one")));
     /// ```
-    pub fn zip<R, A, B, E, G>(
+    pub fn zip<R, D>(
         self,
-        other: Effect<G>,
-    ) -> Effect<impl AsyncFnOnce(&R) -> Result<(A, B), E>>
+        other: Effect<D>,
+    ) -> Effect<impl Computation<R, Output = (C::Output, D::Output), Error = C::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
-        G: AsyncFnOnce(&R) -> Result<B, E>,
+        C: Computation<R>,
+        D: Computation<R, Error = C::Error>,
     {
-        Effect(async move |env: &R| {
-            let first = (self.0)(env).await?;
-            let second = (other.0)(env).await?;
-            Ok((first, second))
-        })
+        Effect(Zip::new(self.0, other.0))
     }
 
     /// Supplies the whole environment, leaving an effect without requirements.
     ///
-    /// The effect takes ownership of `env` and lends it to the computation when it runs. The result
-    /// can run directly or join effects that use any other environment `S`.
+    /// The effect takes ownership of `env`, which does not need to be [`Clone`]. The result can run
+    /// directly or join effects that use any other environment `S`.
     ///
     /// ```
     /// use efekt::Effect;
@@ -280,40 +312,69 @@ impl<F> Effect<F> {
     ///
     /// assert_eq!(pollster::block_on(program.provide("efekt".to_owned()).run()), Ok(5));
     /// ```
-    pub fn provide<R, S, A, E>(self, env: R) -> Effect<impl AsyncFnOnce(&S) -> Result<A, E>>
+    pub fn provide<R, S>(
+        self,
+        env: R,
+    ) -> Effect<impl Computation<S, Output = C::Output, Error = C::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
+        C: Computation<R>,
     {
-        Effect(async move |_: &S| (self.0)(&env).await)
+        Effect(Provide::new(self.0, env))
     }
 
     /// Runs an effect that has no requirements.
     ///
     /// Nothing executes until the returned future is polled.
-    pub async fn run<A, E>(self) -> Result<A, E>
+    pub fn run(self) -> impl Future<Output = Result<C::Output, C::Error>>
     where
-        F: AsyncFnOnce(&()) -> Result<A, E>,
+        C: Computation<()>,
     {
-        (self.0)(&()).await
+        self.run_with(())
     }
 
-    /// Runs an effect in a borrowed environment.
+    /// Runs an effect in the environment `env`.
     ///
-    /// Use this instead of [`provide`](Self::provide) to keep the environment, for example to
-    /// inspect a test service afterwards or to run several effects in it.
+    /// The environment is any value that meets the requirements. Pass a reference to keep the
+    /// environment, for example to inspect a test service afterwards or to run several effects in it.
+    /// The accessor traits of the services must then be implemented for references:
     ///
     /// ```
-    /// use efekt::Effect;
+    /// use efekt::{Computation, Effect};
+    ///
+    /// trait HasName {
+    ///     fn name(&self) -> &str;
+    /// }
+    ///
+    /// impl HasName for String {
+    ///     fn name(&self) -> &str {
+    ///         self
+    ///     }
+    /// }
+    ///
+    /// impl<T: HasName> HasName for &T {
+    ///     fn name(&self) -> &str {
+    ///         T::name(self)
+    ///     }
+    /// }
+    ///
+    /// fn length<R: HasName>() -> Effect<impl Computation<R, Output = usize, Error = String>> {
+    ///     Effect::from_env(async |env: &R| Ok(env.name().len()))
+    /// }
     ///
     /// let name = "efekt".to_owned();
-    /// let program = Effect::from_env(async |name: &String| Ok::<_, String>(name.len()));
     ///
-    /// assert_eq!(pollster::block_on(program.run_with(&name)), Ok(name.len()));
+    /// assert_eq!(pollster::block_on(length().run_with(&name)), Ok(name.len()));
     /// ```
-    pub async fn run_with<R, A, E>(self, env: &R) -> Result<A, E>
+    ///
+    /// Nothing executes until the returned future is polled.
+    pub fn run_with<R>(self, env: R) -> impl Future<Output = Result<C::Output, C::Error>>
     where
-        F: AsyncFnOnce(&R) -> Result<A, E>,
+        C: Computation<R>,
     {
-        (self.0)(env).await
+        Provide::new(self.0, env)
+    }
+
+    pub(crate) fn into_computation(self) -> C {
+        self.0
     }
 }

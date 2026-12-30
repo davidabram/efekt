@@ -4,11 +4,17 @@ error[E0277]: the trait bound `(): HasDatabase` is not satisfied
 4 |     let _ = activate_user(42).run();
   |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasDatabase` is not implemented for `()`
   |
-help: the trait `HasDatabase` is implemented for `Env<D, M>`
+help: the following other types implement trait `HasDatabase`
  --> src/services.rs
   |
+  | impl<T: HasDatabase> HasDatabase for &T {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&T`
+...
+  | impl<T: HasDatabase> HasDatabase for Arc<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Arc<T>`
+...
   | impl<D: Database, M> HasDatabase for Env<D, M> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Env<D, M>`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |
@@ -21,11 +27,17 @@ error[E0277]: the trait bound `(): HasMailer` is not satisfied
 4 |     let _ = activate_user(42).run();
   |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `()`
   |
-help: the trait `HasMailer` is implemented for `Env<D, M>`
+help: the following other types implement trait `HasMailer`
  --> src/services.rs
   |
+  | impl<T: HasMailer> HasMailer for &T {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&T`
+...
+  | impl<T: HasMailer> HasMailer for Arc<T> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Arc<T>`
+...
   | impl<D, M: Mailer> HasMailer for Env<D, M> {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Env<D, M>`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |

@@ -1,0 +1,21 @@
+error: future cannot be sent between threads safely
+  --> tests/ui/spawn_non_send_service.rs:28:11
+   |
+28 |     spawn(activate_user(42).provide(env).run());
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+   = help: within `impl Future<Output = Result<<impl efekt::computation::Computation<(), Output = <impl efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>, Output = User, Error = ActivationError> as efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>>>::Output, Error = <impl efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>, Output = User, Error = ActivationError> as efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>>>::Error> as efekt::computation::Computation<()>>::Output, <impl efekt::computation::Computation<(), Output = <impl efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>, Output = User, Error = ActivationError> as efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>>>::Output, Error = <impl efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>, Output = User, Error = ActivationError> as efekt::computation::Computation<Env<InMemoryDatabase, LocalMailer>>>::Error> as efekt::computation::Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<String>`
+note: future is not `Send` as this value is used across an await
+  --> tests/ui/spawn_non_send_service.rs:10:32
+   |
+ 9 |         let email = Rc::new(user.email.clone());
+   |             ----- has type `Rc<String>` which is not `Send`
+10 |         std::future::ready(()).await;
+   |                                ^^^^^ await occurs here, with `email` maybe used later
+note: required by a bound in `spawn`
+  --> tests/ui/spawn_non_send_service.rs:18:31
+   |
+16 | fn spawn<F>(future: F)
+17 | where
+18 |     F: Future<Output: Send> + Send + 'static,
+   |                               ^^^^ required by this bound in `spawn`

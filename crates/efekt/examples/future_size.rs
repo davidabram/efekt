@@ -1,6 +1,6 @@
 //! Compares the size of composed effects with a handwritten `async fn`.
 
-use efekt::Effect;
+use efekt::{Computation, Effect};
 
 type Payload = [u8; 64];
 
@@ -8,14 +8,14 @@ async fn suspend() {
     std::future::ready(()).await;
 }
 
-fn load<R>(payload: Payload) -> Effect<impl AsyncFnOnce(&R) -> Result<u64, ()>> {
+fn load<R>(payload: Payload) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
     Effect::from_async(async move || {
         suspend().await;
         Ok(u64::from(payload[0]))
     })
 }
 
-fn add<R>(value: u64) -> Effect<impl AsyncFnOnce(&R) -> Result<u64, ()>> {
+fn add<R>(value: u64) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
     Effect::from_async(async move || {
         suspend().await;
         Ok(value + 1)
@@ -40,20 +40,20 @@ fn main() {
         pollster::block_on(handwritten(payload)),
     );
 
+    println!("{:<16} {:>12} {:>12}", "", "future", "effect");
     println!(
-        "handwritten future:   {:>4} bytes",
+        "{:<16} {:>6} bytes",
+        "handwritten",
         size_of_val(&handwritten(payload))
     );
-    println!(
-        "load:                 {:>4} bytes",
-        size_of_val(&load(payload).run())
-    );
-    println!(
-        "load, add:            {:>4} bytes",
-        size_of_val(&load(payload).and_then(add).run())
-    );
-    println!(
-        "load, add, add:       {:>4} bytes",
-        size_of_val(&composed().run())
-    );
+    report("load", load(payload));
+    report("load, map", load(payload).map(|value| value + 1));
+    report("load, add", load(payload).and_then(add));
+    report("load, add, add", composed());
+}
+
+fn report(name: &str, effect: Effect<impl Computation<()>>) {
+    let effect_size = size_of_val(&effect);
+    let future_size = size_of_val(&effect.run());
+    println!("{name:<16} {future_size:>6} bytes {effect_size:>6} bytes");
 }

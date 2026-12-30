@@ -12,7 +12,9 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 efekt = { path = "crates/efekt", version = "0.1.0" }
 efekt-macros = { path = "crates/efekt-macros", version = "0.1.0" }
+pin-project-lite = "0.2"
 pollster = "0.4"
+tokio = "1"
 trybuild = "1"
 
 [workspace.lints.rust]

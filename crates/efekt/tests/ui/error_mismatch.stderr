@@ -1,35 +1,31 @@
-error[E0271]: type mismatch resolving `<impl AsyncFnOnce(&_) -> Result<(), MailerError> as AsyncFnOnce<(&_,)>>::Output == Result<(), DatabaseError>`
+error[E0271]: type mismatch resolving `<impl Computation<_, Output = (), Error = MailerError> as Computation<_>>::Error == DatabaseError`
   --> tests/ui/error_mismatch.rs:15:20
    |
 15 |     let _ = load().and_then(send).run();
-   |                    ^^^^^^^^ expected `Result<(), DatabaseError>`, found `Result<(), MailerError>`
+   |                    ^^^^^^^^ expected `DatabaseError`, found `MailerError`
    |
-   = note: expected enum `Result<(), DatabaseError>`
-              found enum `Result<(), MailerError>`
-note: required by a bound in `Effect::<F>::and_then`
+note: required by a bound in `Effect::<C>::and_then`
   --> src/effect.rs
    |
-   | impl<F> Effect<F> {
+   | impl<C> Effect<C> {
 ...
-   |     pub fn and_then<R, A, B, E, G>(
+   |     pub fn and_then<R, D>(
 ...
-   |         G: AsyncFnOnce(&R) -> Result<B, E>,
-   |                               ^^^^^^^^^^^^ required by this bound in `Effect::<F>::and_then`
+   |         D: Computation<R, Error = C::Error>,
+   |                           ^^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::and_then`
 
-error[E0271]: type mismatch resolving `<impl AsyncFnOnce(&()) -> Result<(), MailerError> as AsyncFnOnce<(&(),)>>::Output == Result<(), DatabaseError>`
+error[E0271]: type mismatch resolving `<impl Computation<(), Output = (), Error = MailerError> as Computation<()>>::Error == DatabaseError`
   --> tests/ui/error_mismatch.rs:15:13
    |
 15 |     let _ = load().and_then(send).run();
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `Result<(), DatabaseError>`, found `Result<(), MailerError>`
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `DatabaseError`, found `MailerError`
    |
-   = note: expected enum `Result<(), DatabaseError>`
-              found enum `Result<(), MailerError>`
-note: required by a bound in `Effect::<F>::and_then`
+note: required by a bound in `Effect::<C>::and_then`
   --> src/effect.rs
    |
-   | impl<F> Effect<F> {
+   | impl<C> Effect<C> {
 ...
-   |     pub fn and_then<R, A, B, E, G>(
+   |     pub fn and_then<R, D>(
 ...
-   |         G: AsyncFnOnce(&R) -> Result<B, E>,
-   |                               ^^^^^^^^^^^^ required by this bound in `Effect::<F>::and_then`
+   |         D: Computation<R, Error = C::Error>,
+   |                           ^^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::and_then`
