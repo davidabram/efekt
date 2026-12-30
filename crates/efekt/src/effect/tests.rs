@@ -118,7 +118,7 @@ fn nothing_executes_before_the_future_is_polled() {
 #[test]
 fn an_eager_closure_does_not_execute_before_the_future_is_polled() {
     let executed = Cell::new(false);
-    let program = Effect::from_env(|_: &()| {
+    let program = Effect::from_env(|(): &()| {
         executed.set(true);
         async { Ok::<_, Failure>(()) }
     });
@@ -298,7 +298,7 @@ fn effects_can_move_to_another_thread() {
 fn combinators_do_not_copy_captures() {
     let load = || {
         let payload = [0_u8; 1024];
-        Effect::from_env(async move |_: &()| Ok::<_, Failure>(payload.len()))
+        Effect::from_env(async move |(): &()| Ok::<_, Failure>(payload.len()))
     };
     let composed = load()
         .map(|length| length + 1)

@@ -32,10 +32,6 @@ mod tests {
     struct Guard(&'static str);
 
     impl Guard {
-        fn temporary(&self) -> Guard {
-            Guard("temporary")
-        }
-
         fn len(&self) -> usize {
             self.0.len()
         }
@@ -53,7 +49,7 @@ mod tests {
             trait $service {
                 async fn length(&self, argument: Guard) -> usize {
                     let _local = Guard("local");
-                    argument.temporary().len()
+                    argument.len() + Guard("temporary").len()
                 }
             }
 
@@ -72,9 +68,9 @@ mod tests {
 
     #[test]
     fn temporaries_of_the_last_expression_outlive_the_local_variables() {
-        assert_eq!(block_on(Native::length(&(), Guard("argument"))), 9);
+        assert_eq!(block_on(Native::length(&(), Guard("argument"))), 17);
         let native = DROPPED.with(RefCell::take);
-        assert_eq!(block_on(Generated::length(&(), Guard("argument"))), 9);
+        assert_eq!(block_on(Generated::length(&(), Guard("argument"))), 17);
         let generated = DROPPED.with(RefCell::take);
 
         assert_eq!(native, ["local", "temporary", "argument"]);

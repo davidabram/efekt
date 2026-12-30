@@ -11,7 +11,7 @@ use proc_macro::TokenStream;
 #[expect(missing_docs, reason = "documented where `efekt` exports it")]
 #[proc_macro_attribute]
 pub fn service(options: TokenStream, item: TokenStream) -> TokenStream {
-    service::expand(options.into(), item.into()).into()
+    service::expand(options.into(), &item.into()).into()
 }
 
 #[expect(missing_docs, reason = "documented where `efekt` exports it")]

@@ -123,7 +123,7 @@ fn a_missing_user_stops_the_workflow() {
         Err(ActivationError::Database(DatabaseError::NotFound(7))),
     );
     assert_eq!(env.database.operations(), 1);
-    assert!(env.mailer.recipients().is_empty());
+    assert_eq!(env.mailer.recipients(), [] as [&str; 0]);
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn an_active_user_is_neither_saved_nor_welcomed() {
         Err(ActivationError::AlreadyActive(42)),
     );
     assert_eq!(env.database.operations(), 1);
-    assert!(env.mailer.recipients().is_empty());
+    assert_eq!(env.mailer.recipients(), [] as [&str; 0]);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn a_substituted_database_can_fail() {
         block_on(activate_user(42).run_with(&env)),
         Err(ActivationError::Database(DatabaseError::NotFound(42))),
     );
-    assert!(env.mailer.recipients().is_empty());
+    assert_eq!(env.mailer.recipients(), [] as [&str; 0]);
 }
 
 #[test]

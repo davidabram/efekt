@@ -54,7 +54,7 @@ fn provisions<'a>(fields: impl Iterator<Item = &'a Field>) -> syn::Result<Vec<(&
                     errors.push(Error::new_spanned(attribute, "expected a service"));
                 }
                 Ok(services) => {
-                    provisions.extend(services.into_iter().map(|service| (field, service)))
+                    provisions.extend(services.into_iter().map(|service| (field, service)));
                 }
                 Err(error) => errors.push(error),
             }

@@ -11,7 +11,7 @@ use syn::{
 
 use crate::names::Names;
 
-pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
+pub fn expand(options: TokenStream, item: &TokenStream) -> TokenStream {
     let expansion = match syn::parse2(item.clone()) {
         Ok(Item::Trait(service)) => expand_trait(options, service),
         Ok(_) => Err(Error::new(
@@ -114,6 +114,7 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
 
         #(#cfg)*
         #[doc = #key_doc]
+        #[allow(clippy::empty_enums)]
         #vis enum #key {}
 
         #(#cfg)*
@@ -357,11 +358,11 @@ mod tests {
     use super::*;
     use crate::environment::compact;
 
-    fn items(options: TokenStream, item: TokenStream) -> Vec<Item> {
+    fn items(options: TokenStream, item: &TokenStream) -> Vec<Item> {
         syn::parse2::<File>(expand(options, item)).unwrap().items
     }
 
-    fn declaration(options: TokenStream, item: TokenStream) -> String {
+    fn declaration(options: TokenStream, item: &TokenStream) -> String {
         compact(&items(options, item)[0])
     }
 
@@ -405,7 +406,7 @@ mod tests {
     fn a_local_service_keeps_its_declaration() {
         let actual = declaration(
             quote!(),
-            quote! {
+            &quote! {
                 /// Stores users.
                 #[must_use]
                 pub(crate) unsafe trait Database: Debug
@@ -448,7 +449,7 @@ mod tests {
     fn a_send_service_changes_only_async_methods() {
         let actual = declaration(
             quote!(send),
-            quote! {
+            &quote! {
                 trait Database {
                     /// Finds a user.
                     #[must_use]
@@ -485,7 +486,7 @@ mod tests {
     fn a_send_service_moves_every_parameter_into_the_default_future() {
         let actual = declaration(
             quote!(send),
-            quote! {
+            &quote! {
                 trait Database {
                     async fn find(&self, mut id: u64, _guard: Guard, (a, b): Range) {
                         id += a;
@@ -519,7 +520,7 @@ mod tests {
     fn a_send_service_captures_an_owned_receiver() {
         let actual = declaration(
             quote!(send),
-            quote! {
+            &quote! {
                 trait Connection {
                     async fn close(mut self) {}
                     async fn share(self: Arc<Self>) where Self: Sized {}
@@ -614,7 +615,7 @@ mod tests {
     fn a_send_service_repeats_conditions_and_lints_of_a_parameter() {
         let actual = declaration(
             quote!(send),
-            quote! {
+            &quote! {
                 trait Store {
                     async fn save(
                         #[cfg(a)] self,
@@ -664,7 +665,7 @@ mod tests {
     fn generated_items_share_the_visibility_and_conditions_of_the_service() {
         let items = items(
             quote!(accessor = "db"),
-            quote! {
+            &quote! {
                 #[doc = "Stores users."]
                 #[cfg(unix)]
                 pub(super) trait Database {}
@@ -685,6 +686,7 @@ mod tests {
         for attributes in [&key.attrs, &accessor.attrs, &forward.attrs] {
             assert_eq!(compact(&attributes[0]), "#[cfg(unix)]");
         }
+        assert_eq!(compact(&key.attrs[2]), "#[allow(clippy::empty_enums)]");
         assert!(compact(accessor).contains("fndb(&self)"));
     }
 
@@ -702,7 +704,7 @@ mod tests {
     fn the_annotated_item_survives_an_error() {
         let items = items(
             quote!(unknown),
-            quote!(
+            &quote!(
                 trait Database {}
             ),
         );

@@ -99,7 +99,7 @@ fn accessors_borrow_the_original_service_through_every_reference() {
     }
 
     let mut app = App::<LocalCounter, Total>::default();
-    let expected: *const LocalCounter = &app.counter;
+    let expected: *const LocalCounter = &raw const app.counter;
 
     assert!(is_same(app.sink(), &app.output));
     assert_eq!(counter(&app), expected);

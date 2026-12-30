@@ -198,6 +198,7 @@ macro_rules! observe_both {
     }};
 }
 
+const NOTHING: [&str; 0] = [];
 const SELF: [&str; 2] = ["self", "self.field"];
 
 #[test]
@@ -325,7 +326,7 @@ fn a_mutably_borrowed_receiver_can_change() {
             let mut token = Token::new(&log);
 
             let future = $service::borrowed_mutably(&mut token, Token::other(&log));
-            assert!(log.take().is_empty());
+            assert_eq!(log.take(), NOTHING);
 
             block_on(future);
             assert_eq!(log.take(), SELF);
@@ -355,7 +356,7 @@ fn a_method_that_owns_its_receiver_needs_no_bound_on_the_trait() {
     let log = Log::default();
 
     let future = consume(log.guard("self"));
-    assert!(log.take().is_empty());
+    assert_eq!(log.take(), NOTHING);
 
     drop(future);
     assert_eq!(log.take(), ["self"]);

@@ -103,7 +103,7 @@ fn constructors_are_send() {
         Ok(1),
     );
     assert_eq!(
-        run_send(Effect::from_env(async |_: &()| {
+        run_send(Effect::from_env(async |(): &()| {
             yield_now().await;
             Ok::<_, Failure>(1)
         })),
@@ -190,7 +190,7 @@ fn local_effects_compose_with_every_combinator() {
         .zip(record(3))
         .and_then(|_| Effect::fail::<_, Rc<u32>, _>(Rc::from("stop")))
         .map(|value| *value)
-        .or_else(|error: Rc<str>| Effect::succeed(error.len() as u32))
+        .or_else(|error: Rc<str>| Effect::succeed(u32::try_from(error.len()).unwrap()))
         .map_err(|error: Rc<str>| error);
 
     assert_eq!(block_on(program.provide(Rc::clone(&log)).run()), Ok(4));
