@@ -327,6 +327,47 @@ fn every_way_to_end_an_iteration_is_counted_exactly() {
     }));
 }
 
+/// A loop without a known number of iterations has a limit if nothing begins a second one.
+#[test]
+fn loops_that_never_repeat_are_counted_exactly() {
+    let value = || Box::new(number(1));
+    let statements = |jump: Expression| {
+        let jumps = [
+            jump,
+            Expression::Return(true, value()),
+            Expression::Return(false, value()),
+        ];
+        let statements = [
+            READ,
+            Expression::Operate(Operation::Read, Handling::Propagate),
+        ];
+        let statements = statements.into_iter().chain(jumps.clone());
+        statements
+            .chain(jumps.map(leave_if_decided))
+            .collect::<Vec<_>>()
+    };
+    let end_of_loop = || Expression::Break(None, Some(value()));
+    let end = || Expression::Break(None, None);
+    let mut programs = Vec::new();
+    for first in statements(end_of_loop()) {
+        for second in statements(end_of_loop()) {
+            let body = vec![first.clone(), second];
+            let iteration = Expression::Until(None, false, body, value());
+            programs.push(vec![iteration, READ]);
+        }
+    }
+    for condition in [number(1), READ] {
+        for first in statements(end()) {
+            for second in statements(end()) {
+                let body = vec![first.clone(), second, end()];
+                let condition = Box::new(condition.clone());
+                programs.push(vec![Expression::While(None, condition, body), READ]);
+            }
+        }
+    }
+    count_exactly(programs);
+}
+
 /// A jump can also end an iteration of the loop around the innermost one.
 #[test]
 fn nested_loops_are_counted_exactly() {
