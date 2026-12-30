@@ -8,8 +8,9 @@ services it needs. The compiler rejects a program that runs an effect without th
 uses stable Rust, static dispatch and native `async`/`await`. It is `no_std`, does not allocate and
 works with any executor, multithreaded or local.
 
-Quantitative effect tracking and formal verification are [planned](#planned), not implemented.
-`#[requires]` states which services a function uses, but not how often.
+A function can also have a [contract](#limit-how-often-effects-occur), such as "reads once and sends
+at most one email". The compiler checks it, also through other functions and crates, and nothing of
+it remains at run time. Formal verification is [planned](#planned), not implemented.
 
 ## Usage
 
@@ -219,6 +220,281 @@ Only such functions need a bound on `R`. `Copy` is enough for a borrowed environ
 `Clone` and `env.clone()`. Neither copies a service.
 
 `#[effect(env = "ctx")]` only chooses another name, for example if a parameter is called `env`.
+
+### Limit how often effects occur
+
+`#[requires]` states which services a function uses. `#[effects]` states what it does with them, and
+how often. You define the effects, as ordinary types. `#[emits]` assigns them to the methods of a
+service, and the compiler counts them from there:
+
+```rust
+use efekt::{effect, service};
+
+pub struct Read;
+pub struct Write;
+pub struct Email;
+pub struct Network;
+
+#[derive(Debug, PartialEq)]
+pub struct User {
+    id: u64,
+    active: bool,
+}
+
+#[service]
+pub trait Database {
+    #[emits(Read)]
+    async fn find_user(&self, id: u64) -> Result<User, String>;
+
+    #[emits(Write)]
+    async fn save_user(&self, user: &User) -> Result<(), String>;
+}
+
+#[service]
+pub trait Mailer {
+    #[emits(Email, Network)]
+    async fn send_welcome(&self, user: &User) -> Result<(), String>;
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(1))]
+pub async fn load_user(id: u64) -> Result<User, String> {
+    env.database().find_user(id).await
+}
+
+#[effect]
+#[requires(Database, Mailer)]
+#[effects(Read = exactly(1), Write = at_most(1), Email = at_most(1), Network = at_most(1))]
+pub async fn activate_user(id: u64) -> Result<User, String> {
+    let mut user = load_user(id).await?;
+    if user.active {
+        return Ok(user);
+    }
+    user.active = true;
+    env.database().save_user(&user).await?;
+    env.mailer().send_welcome(&user).await?;
+    Ok(user)
+}
+# struct Memory;
+# impl Database for Memory {
+#     async fn find_user(&self, id: u64) -> Result<User, String> { Ok(User { id, active: false }) }
+#     async fn save_user(&self, _: &User) -> Result<(), String> { Ok(()) }
+# }
+# impl Mailer for Memory { async fn send_welcome(&self, _: &User) -> Result<(), String> { Ok(()) } }
+# #[derive(efekt::Environment)]
+# struct App { #[provides(Database, Mailer)] memory: Memory }
+# let user = pollster::block_on(activate_user(1).run_with(&App { memory: Memory }));
+# assert_eq!(user, Ok(User { id: 1, active: true }));
+```
+
+The body of `activate_user` does not show that `load_user` reads, but its contract has to list `Read`.
+It could not send a second email either:
+
+```rust,compile_fail
+# use efekt::{effect, service};
+# pub struct Read;
+# pub struct Email;
+# #[service]
+# pub trait Mailer { #[emits(Email)] async fn send_welcome(&self, id: u64) -> Result<(), String>; }
+#[effect]
+#[requires(Mailer)]
+#[effects(Email = at_most(1))]
+pub async fn welcome_both(first: u64, second: u64) -> Result<(), String> {
+    env.mailer().send_welcome(first).await?;
+    env.mailer().send_welcome(second).await
+}
+```
+
+```text
+error[E0277]: effect budget exceeded: `Email` is declared as `AtMost<Times<1>>`, but may occur `Times<2>`
+  |     env.mailer().send_welcome(second).await
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^----- exceeds the budget for `Email`
+```
+
+Numbers in messages begin with the last digit. `Times<2>` is 2, and `Times<2, Times<1>>` is 12.
+
+| Bound           | Whenever the function returns | At any time |
+| --------------- | ----------------------------- | ----------- |
+| `exactly(N)`    | `N` occurrences               | At most `N` |
+| `at_most(N)`    |                               | At most `N` |
+| `at_least(N)`   | `N` or more                   |             |
+| `between(M, N)` | `M` or more                   | At most `N` |
+| `unlimited`     |                               |             |
+
+**Errors.** An effect occurs when execution reaches its `.await`, whether it succeeds or not. An error
+is a normal result, so a contract also holds for it. Because `?` can skip what follows, these two
+functions have different contracts:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+# #[effect]
+# #[requires(Database)]
+# #[effects(Read = exactly(1))]
+# pub async fn load_user(id: u64) -> Result<u64, String> { env.database().find_user(id).await }
+#[effect]
+#[requires(Database)]
+#[effects(Read = between(1, 2))]
+async fn load_pair(first: u64, second: u64) -> Result<(u64, u64), String> {
+    let first = load_user(first).await?;
+    let second = load_user(second).await?;
+    Ok((first, second))
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(2))]
+async fn attempt_both(first: u64, second: u64) -> Result<(), String> {
+    let _ = load_user(first).await;
+    let _ = load_user(second).await;
+    Ok(())
+}
+```
+
+A panic, an endless loop and a cancelled future are not results. The upper limits hold for them too,
+but the lower ones do not.
+
+**Branches and loops.** After an `if` or `match`, the compiler continues with the range that covers
+all branches. An operation in a loop has no upper limit, so its function needs `unlimited` or
+`at_least(N)`.
+
+**Unknown effects.** A function without `#[effects]` works as before, and nothing is known about it.
+This is not the same as `#[effects()]`, which allows no effects. A function with a contract cannot
+await an unknown effect or an ordinary future. That is an error, not an assumption:
+
+```rust,compile_fail
+# use efekt::effect;
+#[effect]
+async fn refresh() -> Result<(), String> {
+    Ok(())
+}
+
+#[effect]
+#[effects()]
+async fn start() -> Result<(), String> {
+    refresh().await
+}
+```
+
+```text
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  |     refresh().await
+  |     ^^^^^^^^^^----- nothing is known about the effects of this operation
+  = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+```
+
+If a future has nothing to do with the effects that you track, say so with `untracked`:
+
+```rust
+use std::future::ready;
+
+use efekt::{effect, untracked};
+
+#[effect]
+#[effects()]
+async fn wait() -> Result<u32, String> {
+    Ok(untracked(ready(42)).await)
+}
+```
+
+**Effects without the macro.** Combinators keep what is known about their parts. `grade!` writes a
+contract as a type, and `check_grade` compares an effect with it:
+
+```rust
+use efekt::{Computation, Effect, effect, grade, service};
+
+pub struct Read;
+
+#[service]
+pub trait Database {
+    #[emits(Read)]
+    async fn find_user(&self, id: u64) -> Result<u64, String>;
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(1))]
+pub async fn load_user(id: u64) -> Result<u64, String> {
+    env.database().find_user(id).await
+}
+
+type ReadTwice = grade!(Read = between(1, 2));
+
+pub fn load_either<R: HasDatabase>(
+    first: u64,
+    second: u64,
+) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = ReadTwice>> {
+    load_user(first).or_else(move |_| load_user(second)).check_grade()
+}
+```
+
+| Effect                             | Grade                                                        |
+| ---------------------------------- | ------------------------------------------------------------ |
+| `succeed`, `fail`                  | No effects                                                   |
+| `from_fn`, `from_async`, `from_env` | Unknown, because the closure can do anything                |
+| `map`, `map_err`, `provide`        | That of the original effect                                  |
+| `and_then`, `or_else`, `zip`       | That of the first effect, then optionally that of the second |
+| `check_grade()`                    | The contract in the signature, if the compiler can prove it  |
+| `assume_grade()`                   | The contract in the signature, **without a check**           |
+
+An effect that a function receives as an argument states its grade in the same way. The function runs
+it with `env.provide_to(effect).await`.
+
+**Across crates.** The contract is part of the type that a function returns, so callers in other
+crates see it, and nothing else about the body. Effects are compared as types: a renamed import, a
+re-export or an alias is the same effect, and another type with the same name is not.
+[`examples/graded-effects`](examples/graded-effects) spreads labels, services, domain, workflows and a
+program over five crates.
+
+#### What a contract guarantees
+
+There are four kinds of statements, and only two of them are checked:
+
+| Statement                                            | Checked by                                    |
+| ---------------------------------------------------- | --------------------------------------------- |
+| `#[requires(Database)]`: the function uses it        | The compiler                                  |
+| `#[effects(Read = exactly(1))]`: this is how often   | The compiler, given the statements below      |
+| `#[emits(Read)]`, `untracked`, `assume_grade`        | Nobody. These are what everything builds on   |
+| "Reads once for each item"                           | Nobody yet, see [planned](#planned)           |
+
+If `find_user` reads twice, every contract that depends on `#[emits(Read)]` is wrong. An
+implementation of a service also must not do anything before its future is polled.
+
+A contract covers the services in `env` and everything that the function awaits. It is no sandbox:
+any Rust function can open a file, or block on an effect with an environment of its own. What the
+compiler does rule out is that a function *accidentally* gets around its contract. In a function with
+`#[effects]`, `env` is not the environment, but an object with the same accessors, whose methods
+return operations. Only an `.await` of that function can perform them. Running effects by hand with
+`run_with(env)`, passing `env` or a service to a helper, and awaiting operations in an async block or
+in a macro do not compile.
+
+The compiler reports all of this in `cargo check`, and in generic functions without a caller.
+
+#### What does not work with a contract
+
+The compiler rejects these, and accepts them in functions without `#[effects]`:
+
+- `.await` in the arguments of a macro, or in a match guard. Bind the result to a variable first.
+- Macros that contain a `return`, `?` or `break`, such as `bail!`, and macros that declare variables
+  for the code after them. Every macro is evaluated in a closure, which also means that
+  `vec![Box::new(|x| x)]` does not see the type that is expected of it.
+- Functions that call themselves. They need a `Box`, which hides the grade. `assume_grade` can state
+  it.
+- Methods of services without `#[emits]`. `#[emits()]` states that a method has no effects.
+
+Some correct contracts are rejected as well, because the compiler only sees the shape of the code:
+
+- `return Ok(load_user(id).await?)` in a loop counts as unlimited, although it runs once. Leave the
+  loop with `break`, and load the user after it.
+- `if ready && load_user(id).await.is_ok() { … }` does not remember in the first branch that the user
+  has been loaded.
+- A number cannot depend on a value, as in `exactly(ids.len())`.
+
+If two services have accessors with the same name, `env` provides only the one that is listed first.
+Without a contract, that is an ambiguity error.
 
 ### Compose with combinators
 
@@ -731,6 +1007,37 @@ corresponds to `Effect<A, E, R>`.
 - **Awaiting.** `Perform` is a hidden trait with one implementation for effects and one for
   everything that is a future. No type is both, so the choice is never ambiguous, and an operation
   with an unmet requirement does not compile. The macro does not guess from names or signatures.
+- **Grades.** Every effect has an associated type `Grade`, next to its plan. For a function with
+  `#[effects]`, it is the contract. A signature that does not mention it makes it opaque, so unknown
+  effects need no special case: no rule applies to them. `#[effect]` records the type of each awaited
+  operation in a zero-sized slot, and describes the control flow of the body as function calls:
+
+  ```rust,ignore
+  let slot0 = Slot::NEW;
+  let slot1 = Slot::NEW;
+  let future = async move {
+      let env = <__Env as HasDatabase>::track(&environment, ());
+      let first = Perform::perform(recorded(load_user(first), slot0), &environment).await?;
+      let second = Perform::perform(recorded(load_user(second), slot1), &environment).await?;
+      Ok((first, second))
+  };
+  if false {
+      let state = start::<(Occurs<Read, Between<Times<1>, Times<2>>>, ())>();
+      let state = after(&state, &slot0);
+      within_budget(&state, &slot0);
+      can_end(&state);
+      let state = after(&state, &slot1);
+      within_budget(&state, &slot1);
+      can_end(&state);
+      can_end(&state);
+  }
+  future
+  ```
+
+  A state is a type with the least and the greatest number of occurrences of each label. The trait
+  solver computes the next one, so mistakes are type errors and the calls never have to run. They do
+  not exist in the compiled program, not even in debug builds. The macro rejects every expression
+  whose control flow it does not know. The documentation of `efekt::grade` lists the rules.
 - **`Send`.** Each combinator is a struct that contains the effects it combines, and the future
   contains the whole program. The compiler therefore infers `Send` from the parts, even behind
   `impl Computation`. No API requires it.
@@ -752,6 +1059,16 @@ corresponds to `Effect<A, E, R>`.
   their signatures match. To choose between them, await them in an effectful function.
 - **Requirements are written down.** The macro sees one function at a time, so it cannot collect the
   services of the effects that a function awaits. The compiler reports the ones that are missing.
+- **Contracts are types instead of constants.** Checking them with associated constants would be
+  simpler and give shorter messages. But the compiler evaluates such constants only when it compiles
+  a caller with concrete types. A wrong contract in a generic library function would pass
+  `cargo check`, and fail in somebody else's crate.
+- **A contract is written down, not inferred.** The compiler could derive the grade of a body, but
+  then a change in one function would change the types of all its callers, and an error would appear
+  far from its cause.
+- **Labels are found by position.** Stable Rust cannot express that two types differ. The compiler
+  therefore infers at which position of the contract a label is. If it is at two positions, because of
+  an alias, it reports an ambiguity.
 - **An effect that calls itself names its environment.** Each nested effect borrows the environment of
   the one that runs it, so a recursive function would need endlessly many reference types. With
   `#[effect(env = "env: R")]` and `R: Copy`, it can call itself with `run_with(*env)` in a `Box`.
@@ -813,6 +1130,11 @@ builds and 32 MiB in debug builds.
 An owned environment is part of the future, and moves with it. Three steps with an environment of
 4096 bytes take 4136 bytes, and 48 with a reference to it.
 
+A contract adds no data to an effect that has not started. A function with one that calls services
+keeps a reference to each of them in its future, instead of one to the environment. Each function in
+the first table takes 8 more bytes with a contract, and so does a chain of 12 functions as a whole. A
+function that receives an effect as an argument needs 8 more bytes per level.
+
 **Speed.** Nanoseconds for a whole program, whose innermost calls are ready at once or suspend three
 times:
 
@@ -822,6 +1144,9 @@ times:
 | 10 nested `from_env`s      | 20                | 26             | 28                     | 71                  |
 | 10 steps with `and_then`   | 40                | 46             | 158                    | 232                 |
 | 6 wrappers                 | 79                | 18             | 87                     | 30                  |
+
+A contract makes a difference of about 10% in either direction, because the optimizer sees slightly
+different code.
 
 A resumed future polls every level above the one that waits. For effects, that is up to two functions
 per level. The optimizer decides how much of it remains.
@@ -835,6 +1160,20 @@ Cargo. Dependencies are already compiled:
 | `#[effect]`, debug   | 110 | 153 | 196 | 293 |
 | `async fn`, release  | 93  | 116 | 144 | 269 |
 | `#[effect]`, release | 112 | 180 | 272 | 680 |
+
+Without contracts, efekt compiles as fast as before it had them. With contracts, the compiler has more
+to do:
+
+| Levels                    | 4   | 12  | 20  | 40  |
+| ------------------------- | --- | --- | --- | --- |
+| `async fn`, check         | 48  | 55  | 62  | 77  |
+| `#[effect]`, check        | 51  | 77  | 101 | 163 |
+| `#[effects]`, check       | 61  | 93  | 121 | 212 |
+| `#[effects]`, debug       | 120 | 173 | 214 | 351 |
+| `#[effects]`, release     | 120 | 195 | 302 | 746 |
+
+That is about one more millisecond per `.await`, also if a single function has 40 of them, and less than
+two if the contract has 16 labels. Contracts do not change how deeply functions can await each other.
 
 Effects that are passed to effects take 145 milliseconds for 12 levels in a release build, but a second
 in a debug build. Above ten levels, each further one takes several times longer there, because of full
@@ -922,12 +1261,14 @@ cargo run --release -p efekt --example compile_scaling -- check debug release in
 
 None of this exists yet:
 
-- Quantitative effect grades, which would limit how often an effect uses a service.
-- Optional verification of those grades with Verus.
+- Counts that depend on values, such as `Read = exactly(ids.len())`. `#[effects]` and `grade!` accept
+  only literals now, so there is room for expressions.
+- Optional verification of such counts with Verus. It could also check what is trusted today: that
+  the implementations of a service do what `#[emits]` says.
 
-Grades have to respect what makes the numbers above possible. They may add a type parameter or an
-associated type, but no data to a plan or a computation, no future around an effect, and no type that
-names the effect it belongs to more than once.
+Both have to respect what makes the numbers above possible. A grade is an associated type. It adds no
+data to a plan or a computation, no future around an effect, and no type that names the effect it
+belongs to more than once.
 
 ## Setup
 

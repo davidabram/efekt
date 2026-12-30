@@ -82,6 +82,41 @@
 //! let result = pollster::block_on(now().run());
 //! ```
 //!
+//! # Contracts
+//!
+//! `#[requires]` states which services a function uses. `#[effects]` states how often it does what
+//! they are for. The effects are types that you define, `#[emits]` says which method has which effect,
+//! and the compiler checks every contract, also through functions of other crates:
+//!
+//! ```
+//! use efekt::{effect, service};
+//!
+//! pub struct Read;
+//!
+//! #[service]
+//! pub trait Database {
+//!     #[emits(Read)]
+//!     async fn find_user(&self, id: u64) -> Result<String, String>;
+//! }
+//!
+//! #[effect]
+//! #[requires(Database)]
+//! #[effects(Read = exactly(1))]
+//! pub async fn load_user(id: u64) -> Result<String, String> {
+//!     env.database().find_user(id).await
+//! }
+//!
+//! #[effect]
+//! #[requires(Database)]
+//! #[effects(Read = at_most(2))]
+//! pub async fn load_pair(first: u64, second: u64) -> Result<(String, String), String> {
+//!     Ok((load_user(first).await?, load_user(second).await?))
+//! }
+//! ```
+//!
+//! With `at_most(1)`, `load_pair` would not compile. [`#[effect]`](macro@effect#effects) describes
+//! what a contract guarantees, and [`mod@grade`] how the compiler checks it.
+//!
 //! # Executors and allocation
 //!
 //! The crate has no runtime and works with any executor. The future of a program is [`Send`] whenever
@@ -294,6 +329,131 @@ pub mod __private {
 /// Other macros work as usual, and can contain `return` and `?`. They only make the future of the
 /// function a few bytes larger.
 ///
+/// # Effects
+///
+/// `#[effects(...)]` below `#[effect]` is a contract. It lists every effect that the function can
+/// have, and how often each of them occurs:
+///
+/// ```
+/// use efekt::{effect, service};
+///
+/// pub struct Read;
+/// pub struct Write;
+///
+/// #[service]
+/// pub trait Database {
+///     #[emits(Read)]
+///     async fn find_user(&self, id: u64) -> Result<String, String>;
+///
+///     #[emits(Write)]
+///     async fn save_user(&self, name: &str) -> Result<(), String>;
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(Read = exactly(1), Write = at_most(1))]
+/// pub async fn trim_name(id: u64) -> Result<(), String> {
+///     let name = env.database().find_user(id).await?;
+///     if name.trim() != name {
+///         env.database().save_user(name.trim()).await?;
+///     }
+///     Ok(())
+/// }
+/// ```
+///
+/// An effect is any type, by any path. Two paths to the same type are the same effect, and two types
+/// with the same name are different ones. [`#[service]`](macro@service#effects) describes how methods
+/// declare their effects.
+///
+/// | Bound | Whenever the function returns | At any time |
+/// |---|---|---|
+/// | `exactly(N)` | `N` occurrences | At most `N` |
+/// | `at_most(N)` | | At most `N` |
+/// | `at_least(N)` | `N` or more | |
+/// | `between(M, N)` | `M` or more | At most `N` |
+/// | `unlimited` | | |
+///
+/// `M` and `N` are integer literals. `#[effects()]` allows no effects.
+///
+/// ## What counts
+///
+/// - An effect occurs when execution reaches the `.await` of the operation, **even if the operation
+///   fails**. Creating or dropping an operation is no occurrence.
+/// - Returning an error is a normal way to return. A `?` can end the function after one of two
+///   operations, so `exactly(2)` does not hold for them, but `between(1, 2)` does. The compiler only
+///   sees types: a `?` can end the function even if the error never happens.
+/// - A panic, an endless loop, and dropping the future before it completes are not normal ways to
+///   return. The upper limits hold then too, but the lower ones do not.
+/// - An operation in a loop has no upper limit, and might not run at all. This also applies if the
+///   loop ends right after it.
+///
+/// ## What can be awaited
+///
+/// Every operation needs a known grade. These have one:
+///
+/// - Methods of services with `#[emits]`.
+/// - Functions with `#[effects]`, and effects whose signature states a
+///   [`Grade`](Planned::Grade).
+/// - Combinations of such effects, for example with `map` or `and_then`.
+/// - A future in [`untracked`], which states that the future has no tracked effects.
+///
+/// Everything else is an error, including effects without a contract and ordinary futures. **A
+/// function without `#[effects]` has an unknown grade.** That is not the same as no effects, and no
+/// contract accepts it, not even `unlimited`.
+///
+/// ## The environment
+///
+/// `env` provides the services, but it is not an environment itself. `env.database()` returns an
+/// object with the methods of the service, which return an [`Operation`]. Only an `.await` of the
+/// function itself performs it. Therefore `load_user(id).run_with(env)`, a function that expects the
+/// environment or the service, and `env` in an async block do not compile.
+///
+/// An effect that is an argument runs with [`env.provide_to(effect)`](Tracked::provide_to), if the
+/// function names its environment.
+///
+/// ## Unsupported code
+///
+/// - `.await` in the arguments of a macro or in a match guard. Bind the result to a variable before.
+/// - `return` and `?` in the arguments of a standard macro.
+/// - A macro that expands to a `return`, `?` or `break`, such as `bail!`, or that declares variables
+///   for the code after it. Each macro is evaluated in a closure, so it cannot leave the function
+///   unnoticed.
+/// - `x.await += y.await`, whose order depends on the types.
+/// - A function that calls itself. It needs a `Box`, which hides the grade.
+/// - Two services whose accessors have the same name. `env` only provides the one that is listed
+///   first.
+///
+/// All of this works in functions without `#[effects]`.
+///
+/// ## Messages
+///
+/// Numbers appear as types that begin with the last digit: `Times<2>` is 2, and `Times<2, Times<1>>`
+/// is 12.
+///
+/// ```text
+/// error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<2>`
+///    |     let second = load_user(second).await?;
+///    |                  ^^^^^^^^^^^^^^^^^^----- exceeds the budget for `Read`
+/// ```
+///
+/// | Message | Meaning |
+/// |---|---|
+/// | effect budget exceeded | This operation can be one too many. |
+/// | effect count mismatch | The function can return here, before the effect has occurred often enough. |
+/// | undeclared effect | The contract does not list this effect. |
+/// | cannot establish the effect count | Nothing is known about this operation. |
+/// | type annotations needed | The contract lists the same type twice, for example through an alias. |
+///
+/// All of these are errors of the type checker. `cargo check` reports them, also in generic functions
+/// that nobody calls.
+///
+/// ## What a contract does not say
+///
+/// A contract is about the effects that services declare. **Nothing checks `#[emits]`,
+/// [`untracked`] or [`Effect::assume_grade`].** A contract is as true as those that it depends on. It
+/// also does not cover code that uses other means than `env` and `.await`: a closure can write a file,
+/// and a synchronous call can block on an effect in some other environment.
+///
 /// # The environment
 ///
 /// `#[effect(env = "ctx")]` gives the environment another name, for example because a parameter is
@@ -368,7 +528,51 @@ pub mod __private {
 /// `fx`, add `extern crate fx as efekt;` to the crate root.
 pub use efekt_macros::effect;
 
-/// States how often an effect occurs, as a type.
+/// States how often effects occur, as a type.
+///
+/// It accepts what [`#[effects]`](macro@effect#effects) accepts. The result is the
+/// [`Grade`](Planned::Grade) of a function that is not written with [`#[effect]`](macro@effect), or
+/// of an effect that a function receives:
+///
+/// ```
+/// use efekt::{Computation, Effect, effect, grade, service};
+///
+/// pub struct Read;
+///
+/// #[service]
+/// pub trait Cache {
+///     #[emits(Read)]
+///     async fn find(&self, key: &str) -> Result<u64, String>;
+/// }
+///
+/// type ReadOnce = grade!(Read = exactly(1));
+/// type ReadTwice = grade!(Read = between(1, 2));
+///
+/// #[effect]
+/// #[requires(Cache)]
+/// #[effects(Read = exactly(1))]
+/// pub async fn find(key: &str) -> Result<u64, String> {
+///     env.cache().find(key).await
+/// }
+///
+/// pub fn find_either<R: HasCache>(
+///     first: &str,
+///     second: &str,
+/// ) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = ReadTwice>> {
+///     find(first).or_else(|_| find(second)).check_grade()
+/// }
+///
+/// #[effect(env = "env: R")]
+/// #[effects(Read = exactly(1))]
+/// pub async fn or_zero<R: Clone>(
+///     load: Effect<impl Computation<R, Output = u64, Error = String, Grade = ReadOnce>>,
+/// ) -> Result<u64, String> {
+///     Ok(env.provide_to(load).await.unwrap_or(0))
+/// }
+/// ```
+///
+/// [`check_grade`](Effect::check_grade) compares a grade with a contract. A signature with another
+/// grade than that of the effect does not compile.
 pub use efekt_macros::grade;
 
 /// Declares a service, which environments provide and effects require.
@@ -489,6 +693,46 @@ pub use efekt_macros::grade;
 ///
 /// Prefer a bound on the method to `trait Counter: Send`. A service that is `Sync` but not `Send` can
 /// then implement the trait and use its other methods.
+///
+/// # Effects
+///
+/// `#[emits(...)]` states which effects a method has. An effect is any type of your own, with or
+/// without a value. Functions with [`#[effects]`](macro@effect#effects) build on it:
+///
+/// ```
+/// use efekt::service;
+///
+/// pub struct Read;
+/// pub struct Email;
+/// pub struct Network;
+///
+/// #[service]
+/// pub trait Mailer {
+///     #[emits(Email, Network)]
+///     async fn send(&self, message: &str) -> Result<(), String>;
+///
+///     #[emits(Email = at_most(10), Network = 2)]
+///     async fn send_all(&self, messages: &[&str]) -> Result<(), String>;
+///
+///     #[emits()]
+///     fn sender(&self) -> &str;
+///
+///     async fn log_in(&self) -> Result<(), String>;
+/// }
+/// ```
+///
+/// Each effect occurs once for every call that is awaited, whether it succeeds or not. `Network = 2`
+/// means twice, and the bounds of `#[effects]` work as well.
+///
+/// `#[emits()]` states that a method has no effects. A method without the attribute, such as
+/// `log_in`, has unknown effects: functions with `#[effects]` cannot use it, and others can.
+///
+/// **Nothing checks these statements.** They are where counting begins, so every implementation of
+/// the service has to respect them, and so do default methods. In particular, a method that returns a
+/// future must not do anything before the future is polled.
+///
+/// A method with effects takes `&self`, and is an `async fn` or returns a future. The attribute
+/// cannot be in a `#[cfg_attr]`. The trait stays the same with and without it.
 ///
 /// # Supported traits
 ///
