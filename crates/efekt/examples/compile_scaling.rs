@@ -1,0 +1,390 @@
+//! Measures how long programs of different shapes take to compile when they become deeper.
+//!
+//! ```sh
+//! cargo run --release -p efekt --example compile_scaling
+//! cargo run --release -p efekt --example compile_scaling -- release incremental
+//! cargo run --release -p efekt --example compile_scaling -- --efekt ../old/crates/efekt
+//! ```
+//!
+//! The modes are `check`, `debug`, `release` and `incremental`, which edits a program and checks it
+//! again. Each number is the median of three runs, in milliseconds, with every dependency already
+//! compiled. It includes Cargo, which `async fn` shows. The last column is the deepest program that
+//! compiles with the default recursion limit. The others compile with a higher one.
+//!
+//! A program that takes longer than ten seconds counts as one that does not compile.
+//!
+//! Compile times depend on the machine and on what else runs on it, so nothing tests them.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use std::{env, fs, io, process, thread};
+
+const DEPTHS: [usize; 6] = [1, 4, 8, 12, 20, 40];
+const DEEPEST: usize = 64;
+const RUNS: usize = 3;
+const TIME_LIMIT: Duration = Duration::from_secs(10);
+
+const LIBRARY: &str = r"
+use efekt::{Computation, Effect, effect, service};
+
+#[service]
+pub trait Clock {
+    async fn now(&self) -> u32;
+}
+
+#[service]
+pub trait Store {
+    async fn save(&self, value: u32);
+}
+
+#[effect]
+#[requires(Clock)]
+pub async fn load(id: u32) -> Result<u32, ()> {
+    Ok(env.clock().now().await + id)
+}
+
+#[effect(env = 'env: R')]
+pub async fn wrap<R: Copy, A: Default, E>(
+    operation: Effect<impl Computation<R, Output = A, Error = E>>,
+) -> Result<A, E> {
+    Ok(operation.run_with(*env).await.unwrap_or_default())
+}
+";
+
+const PROGRAM: &str = r"
+use efekt::{Computation, Effect, Environment, effect};
+use other::{Clock, HasClock, HasStore, Store};
+
+struct Memory(u32);
+
+impl Clock for Memory {
+    async fn now(&self) -> u32 {
+        std::future::ready(self.0).await
+    }
+}
+
+impl Store for Memory {
+    async fn save(&self, _: u32) {
+        std::future::ready(()).await;
+    }
+}
+
+#[derive(Environment)]
+struct App {
+    #[provides(Clock)]
+    clock: Memory,
+    #[provides(Store)]
+    store: Memory,
+}
+
+#[effect]
+#[requires(Clock)]
+async fn load(id: u32) -> Result<u32, ()> {
+    Ok(env.clock().now().await + id)
+}
+
+#[effect(env = 'env: R')]
+async fn wrap<R: Copy, A: Default, E>(
+    operation: Effect<impl Computation<R, Output = A, Error = E>>,
+) -> Result<A, E> {
+    Ok(operation.run_with(*env).await.unwrap_or_default())
+}
+
+fn assert_send<T: Send>(value: T) -> T {
+    value
+}
+
+fn main() {
+    let app = App { clock: Memory(1), store: Memory(2) };
+    let mut future = std::pin::pin!(assert_send(program(&app)));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(future.as_mut().poll(&mut context).is_ready());
+}
+";
+
+struct Shape {
+    name: &'static str,
+    /// Functions that every program of this shape shares.
+    prelude: &'static str,
+    /// A function of each level, where `{level}` calls `{inner}`.
+    level: &'static str,
+    /// What precedes and follows the innermost operation, once for each level.
+    around: (&'static str, &'static str),
+    innermost: &'static str,
+    run: &'static str,
+}
+
+const EFFECT: Shape = Shape {
+    name: "",
+    prelude: "",
+    level: "",
+    around: ("", ""),
+    innermost: "load(1)",
+    run: ".run_with(app)",
+};
+
+const SHAPES: [Shape; 10] = [
+    Shape {
+        name: "async fn",
+        prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
+                  Ok(app.clock().now().await + id) }",
+        level: "async fn level_{level}(app: &App, id: u32) -> Result<u32, ()> { \
+                Ok(level_{inner}(app, id).await? + 1) }",
+        innermost: "level_{depth}(app, 1)",
+        run: "",
+        ..EFFECT
+    },
+    Shape {
+        name: "#[effect]",
+        prelude: "use load as level_0;",
+        level: "#[effect] #[requires(Clock)] async fn level_{level}(id: u32) -> Result<u32, ()> { \
+                Ok(level_{inner}(id).await? + 1) }",
+        innermost: "level_{depth}(1)",
+        ..EFFECT
+    },
+    Shape {
+        name: "from_env",
+        prelude: "use load as level_0;",
+        level: "fn level_{level}<R: HasClock>(id: u32) \
+                -> Effect<impl Computation<R, Output = u32, Error = ()>> { \
+                Effect::from_env(async move |env: &R| \
+                Ok(level_{inner}(id).run_with(env).await? + 1)) }",
+        innermost: "level_{depth}(1)",
+        ..EFFECT
+    },
+    Shape {
+        name: "and_then",
+        around: ("", ".and_then(|id| load(id))"),
+        ..EFFECT
+    },
+    Shape {
+        name: "map",
+        around: ("", ".map(|value| value + 1)"),
+        ..EFFECT
+    },
+    Shape {
+        name: "or_else",
+        around: ("", ".or_else(|()| load(1))"),
+        ..EFFECT
+    },
+    Shape {
+        name: "argument",
+        around: ("wrap(", ")"),
+        ..EFFECT
+    },
+    Shape {
+        name: "passed on",
+        prelude: "use wrap as level_0;",
+        level: "#[effect(env = 'env: R')] async fn level_{level}<R: Copy, A: Default, E>(\
+                operation: Effect<impl Computation<R, Output = A, Error = E>>) -> Result<A, E> { \
+                level_{inner}(operation).run_with(*env).await }",
+        innermost: "level_{depth}(load(1))",
+        ..EFFECT
+    },
+    Shape {
+        name: "two services",
+        prelude: "#[effect(env = 'env: R')] #[requires(Clock, Store)] async fn stored<R: Copy, E>(\
+                  operation: Effect<impl Computation<R, Output = u32, Error = E>>) \
+                  -> Result<u32, E> { let value = operation.run_with(*env).await?; \
+                  env.store().save(value).await; Ok(value + env.clock().now().await) }",
+        around: ("stored(", ")"),
+        ..EFFECT
+    },
+    Shape {
+        name: "other crate",
+        around: ("other::wrap(", ")"),
+        innermost: "other::load(1)",
+        ..EFFECT
+    },
+];
+
+impl Shape {
+    fn program(&self, depth: usize, recursion_limit: Option<usize>) -> String {
+        let mut program = String::from("#![allow(dead_code, unused_imports)]\n");
+        if let Some(limit) = recursion_limit {
+            _ = writeln!(program, "#![recursion_limit = \"{limit}\"]");
+        }
+        program.push_str(PROGRAM);
+        program.push_str(self.prelude);
+        for level in 1..=depth {
+            let function = self.level.replace("{level}", &level.to_string());
+            program.push_str(&function.replace("{inner}", &(level - 1).to_string()));
+        }
+        let (before, after) = self.around;
+        let innermost = self.innermost.replace("{depth}", &depth.to_string());
+        let run = self.run;
+        _ = write!(
+            program,
+            "\nfn program(app: &App) -> impl Future<Output = Result<u32, ()>> {{ {}{innermost}{}{run} }}\n",
+            before.repeat(depth),
+            after.repeat(depth),
+        );
+        program.replace('\'', "\"")
+    }
+}
+
+/// A package outside of the workspace, whose only binary changes for each measurement.
+struct Package(PathBuf);
+
+impl Package {
+    fn create(efekt: &Path) -> io::Result<Self> {
+        let package =
+            Self(env::temp_dir().join(format!("efekt-compile-scaling-{}", process::id())));
+        let efekt = efekt.canonicalize()?;
+        let dependency = format!("efekt = {{ path = {:?} }}\n", efekt.display().to_string());
+        let header = "version = \"0.0.0\"\nedition = \"2024\"\n\n[dependencies]\n";
+        fs::create_dir_all(package.0.join("src"))?;
+        fs::create_dir_all(package.0.join("other/src"))?;
+        fs::write(
+            package.0.join("Cargo.toml"),
+            format!(
+                "[package]\nname = \"program\"\n{header}{dependency}other = {{ path = \"other\" }}\n\
+                 \n[workspace]\n"
+            ),
+        )?;
+        fs::write(
+            package.0.join("other/Cargo.toml"),
+            format!("[package]\nname = \"other\"\n{header}{dependency}"),
+        )?;
+        fs::write(
+            package.0.join("other/src/lib.rs"),
+            LIBRARY.replace('\'', "\""),
+        )?;
+        Ok(package)
+    }
+
+    fn write(&self, program: &str) -> io::Result<()> {
+        fs::write(self.0.join("src/main.rs"), program)
+    }
+
+    /// Returns how long Cargo took, or nothing if it failed or exceeded the time limit.
+    fn cargo(&self, arguments: &[&str], incremental: bool) -> io::Result<Option<Duration>> {
+        let start = Instant::now();
+        let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut cargo = command
+            .args(arguments)
+            .arg("--quiet")
+            .current_dir(&self.0)
+            .env("CARGO_TARGET_DIR", self.0.join("target"))
+            .env("CARGO_INCREMENTAL", if incremental { "1" } else { "0" })
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        while start.elapsed() < TIME_LIMIT {
+            if let Some(status) = cargo.try_wait()? {
+                return Ok(status.success().then(|| start.elapsed()));
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        if cfg!(unix) {
+            let group = format!("-{}", cargo.id());
+            Command::new("kill")
+                .args(["-KILL", "--", &group])
+                .status()?;
+        }
+        cargo.kill()?;
+        cargo.wait()?;
+        Ok(None)
+    }
+
+    fn measure(&self, mode: &str, program: &str) -> io::Result<Option<Duration>> {
+        let arguments: &[&str] = match mode {
+            "debug" => &["build"],
+            "release" => &["build", "--release"],
+            _ => &["check"],
+        };
+        let incremental = mode == "incremental";
+        let mut times = Vec::new();
+        for run in 0..RUNS {
+            if incremental {
+                self.write(program)?;
+                self.cargo(arguments, true)?;
+            }
+            self.write(&format!("{program}\nfn edited_{run}() {{}}\n"))?;
+            let Some(time) = self.cargo(arguments, incremental)? else {
+                return Ok(None);
+            };
+            times.push(time);
+        }
+        times.sort();
+        Ok(Some(times[RUNS / 2]))
+    }
+
+    /// Finds the deepest program that compiles with the default recursion limit.
+    fn deepest(&self, shape: &Shape) -> io::Result<usize> {
+        let (mut compiles, mut fails) = (0, DEEPEST + 1);
+        while fails - compiles > 1 {
+            let depth = usize::midpoint(compiles, fails);
+            self.write(&shape.program(depth, None))?;
+            if self.cargo(&["build"], false)?.is_some() {
+                compiles = depth;
+            } else {
+                fails = depth;
+            }
+        }
+        Ok(compiles)
+    }
+}
+
+impl Drop for Package {
+    fn drop(&mut self) {
+        _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn main() -> io::Result<()> {
+    let mut modes = Vec::new();
+    let mut efekt = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut arguments = env::args().skip(1);
+    while let Some(argument) = arguments.next() {
+        match &*argument {
+            "check" | "debug" | "release" | "incremental" => modes.push(argument),
+            "--efekt" => efekt = arguments.next().map(PathBuf::from).unwrap_or(efekt),
+            _ => {
+                let message = format!("unknown argument `{argument}`");
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+            }
+        }
+    }
+    if modes.is_empty() {
+        modes.extend(["check", "debug"].map(String::from));
+    }
+
+    let package = Package::create(&efekt)?;
+    for mode in &modes {
+        package.measure(mode, &SHAPES[0].program(1, None))?;
+        print!("\n{mode:<14}");
+        for depth in DEPTHS {
+            print!("{depth:>8}");
+        }
+        println!("{}", if *mode == modes[0] { "   deepest" } else { "" });
+        for shape in &SHAPES {
+            print!("{:<14}", shape.name);
+            let mut is_too_deep = false;
+            for depth in DEPTHS {
+                let time = if is_too_deep {
+                    None
+                } else {
+                    package.measure(mode, &shape.program(depth, Some(4096)))?
+                };
+                is_too_deep = time.is_none();
+                match time {
+                    Some(time) => print!("{:>8}", time.as_millis()),
+                    None => print!("{:>8}", "-"),
+                }
+            }
+            if *mode == modes[0] {
+                match package.deepest(shape)? {
+                    DEEPEST => print!("{DEEPEST:>9}+"),
+                    depth => print!("{depth:>10}"),
+                }
+            }
+            println!();
+        }
+    }
+    Ok(())
+}
