@@ -1,7 +1,7 @@
 use std::mem;
 
-use proc_macro2::{Span, TokenStream};
-use quote::{format_ident, quote};
+use proc_macro2::{Group, Span, TokenStream, TokenTree};
+use quote::{ToTokens, TokenStreamExt, format_ident, quote};
 use syn::parse::Parser;
 use syn::{
     Attribute, Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent,
@@ -260,14 +260,27 @@ fn target(ty: &Type) -> Option<&Type> {
 /// `self` cannot be bound again like a parameter. Borrowing it makes the `async move` block capture
 /// it, whereas `let _ = self` would not.
 fn capture(receiver: &Receiver) -> TokenStream {
-    let conditions = conditions(&receiver.attrs);
+    let conditions = receiver
+        .attrs
+        .iter()
+        .filter(|attribute| is_condition(attribute));
+    let conditions = conditions.map(allow_expected);
     let receiver = &receiver.self_token;
     quote!(#(#conditions)* let _ = &#receiver;)
 }
 
 /// Binds a parameter inside the future, so that it lives as long as it does in an `async fn`.
+///
+/// Lint attributes of a parameter apply to its pattern, so they move into the future with it. The
+/// parameter that stays behind allows what the pattern is expected to violate, because the compiler
+/// would otherwise check the expectation twice.
 fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
-    let conditions = conditions(&parameter.attrs);
+    let remaining = parameter.attrs.iter().map(allow_expected).collect();
+    let attributes = mem::replace(&mut parameter.attrs, remaining);
+    let conditions = parameter
+        .attrs
+        .iter()
+        .filter(|attribute| is_condition(attribute));
     let (name, capture) = match &*parameter.pat {
         Pat::Ident(PatIdent {
             by_ref: None,
@@ -282,21 +295,57 @@ fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
         }
     };
     let pattern = mem::replace(&mut *parameter.pat, parse_quote!(#name));
+    let attributes = attributes
+        .iter()
+        .filter(|attribute| is_condition(attribute) || is_lint(attribute));
     quote! {
         #capture
-        #(#conditions)*
+        #(#attributes)*
         let #pattern = #name;
     }
 }
 
-/// Returns the attributes that decide whether a parameter exists.
-///
-/// A statement that uses the parameter must repeat them. Other attributes stay on the parameter.
-fn conditions(attributes: &[Attribute]) -> Vec<&Attribute> {
-    let is_condition = |attribute: &&Attribute| {
-        attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr")
-    };
-    attributes.iter().filter(is_condition).collect()
+/// Returns whether an attribute can remove a parameter, and has to remove its uses as well.
+fn is_condition(attribute: &Attribute) -> bool {
+    ["cfg", "cfg_attr"]
+        .iter()
+        .any(|name| attribute.path().is_ident(name))
+}
+
+/// Returns whether an attribute sets the level of a lint.
+fn is_lint(attribute: &Attribute) -> bool {
+    let levels = ["allow", "deny", "expect", "forbid", "warn"];
+    levels.iter().any(|name| attribute.path().is_ident(name))
+}
+
+/// Replaces `expect` by `allow`, also if the attribute is conditional.
+fn allow_expected(attribute: &Attribute) -> Attribute {
+    let mut attribute = attribute.clone();
+    if is_condition(&attribute) || is_lint(&attribute) {
+        let meta = allow_expected_in(attribute.meta.to_token_stream());
+        attribute.meta = parse_quote!(#meta);
+    }
+    attribute
+}
+
+fn allow_expected_in(tokens: TokenStream) -> TokenStream {
+    let mut tokens = tokens.into_iter().peekable();
+    let mut allowed = TokenStream::new();
+    while let Some(token) = tokens.next() {
+        let has_arguments = matches!(tokens.peek(), Some(TokenTree::Group(_)));
+        allowed.append(match token {
+            TokenTree::Ident(name) if name == "expect" && has_arguments => {
+                Ident::new("allow", name.span()).into()
+            }
+            TokenTree::Group(group) => {
+                let mut inner = Group::new(group.delimiter(), allow_expected_in(group.stream()));
+                inner.set_span(group.span());
+                inner.into()
+            }
+            token => token,
+        });
+    }
+    allowed
 }
 
 #[cfg(test)]
@@ -560,15 +609,15 @@ mod tests {
     }
 
     #[test]
-    fn a_send_service_repeats_only_the_conditions_of_a_parameter() {
+    fn a_send_service_repeats_conditions_and_lints_of_a_parameter() {
         let actual = declaration(
             quote!(send),
             quote! {
                 trait Store {
                     async fn save(
                         #[cfg(a)] self,
-                        #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] key: u64,
-                        #[cfg(e)] _: String
+                        #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] #[other] key: u64,
+                        #[cfg(e)] #[expect(unused)] #[cfg_attr(expect, expect(unused))] _: String
                     ) {}
                 }
             },
@@ -579,8 +628,9 @@ mod tests {
             {
                 fn save(
                     #[cfg(a)] self,
-                    #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] key: u64,
-                    #[cfg(e)] __parameter2: String
+                    #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] #[other] key: u64,
+                    #[cfg(e)] #[allow(unused)] #[cfg_attr(expect, allow(unused))]
+                    __parameter2: String
                 ) -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 where
                     Self: ::core::marker::Send
@@ -589,11 +639,15 @@ mod tests {
                         #[cfg(a)]
                         let _ = &self;
                         #[cfg(b)]
+                        #[allow(unused)]
                         #[cfg_attr(c, cfg(d))]
                         let key = key;
                         #[cfg(e)]
+                        #[cfg_attr(expect, allow(unused))]
                         let __parameter2 = __parameter2;
                         #[cfg(e)]
+                        #[expect(unused)]
+                        #[cfg_attr(expect, expect(unused))]
                         let _ = __parameter2;
                     }
                 }

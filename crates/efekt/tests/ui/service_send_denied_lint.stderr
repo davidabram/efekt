@@ -1,0 +1,11 @@
+error: unused variable: `key`
+ --> tests/ui/service_send_denied_lint.rs:5:52
+  |
+5 |     async fn save(&self, #[deny(unused_variables)] key: u64) {}
+  |                                                    ^^^ help: if this is intentional, prefix it with an underscore: `_key`
+  |
+note: the lint level is defined here
+ --> tests/ui/service_send_denied_lint.rs:5:33
+  |
+5 |     async fn save(&self, #[deny(unused_variables)] key: u64) {}
+  |                                 ^^^^^^^^^^^^^^^^
