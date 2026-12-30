@@ -26,7 +26,8 @@ enum Change {
     Exchange,
     /// Adds statements that do not exist in the compiled program.
     Disabled(usize),
-    /// Allows one more and one less.
+    /// Allows the last function one effect more and one less. For the others, this would also add
+    /// effects to the functions that call them.
     Weaken,
 }
 
@@ -97,7 +98,12 @@ impl Change {
                 }
             }
             Self::Weaken => {
-                for bound in contracts.iter_mut().flat_map(|contract| &mut contract.0) {
+                for bound in contracts
+                    .iter_mut()
+                    .rev()
+                    .take(1)
+                    .flat_map(|last| &mut last.0)
+                {
                     let (least, greatest) = bound.range();
                     let least = least.saturating_sub(1);
                     *bound = match greatest.checked_add(1) {
