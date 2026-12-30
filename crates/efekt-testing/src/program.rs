@@ -80,6 +80,19 @@ pub enum Pair {
     Comparison,
 }
 
+/// Every expression with two operands.
+pub const PAIRS: [Pair; 9] = [
+    Pair::Binary,
+    Pair::Function,
+    Pair::Method,
+    Pair::Tuple,
+    Pair::Array,
+    Pair::Struct,
+    Pair::Range,
+    Pair::Index,
+    Pair::Comparison,
+];
+
 /// What a compound assignment changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -322,7 +335,8 @@ struct Context {
     scopes: Vec<Scope>,
     /// How deeply expressions can still nest.
     depth: u8,
-    /// Whether almost every expression matters for the effects.
+    /// Whether almost every expression matters for the effects. Loops are rare then, because the
+    /// compiler does not count their iterations, and rejects most of the contracts for that reason.
     is_focused: bool,
 }
 
@@ -476,7 +490,13 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
         _ => {}
     }
     let part = || Box::new(operand(tc, context));
+    let is_loop_allowed = !context.is_focused || number(tc, 7) == 7;
     match number(tc, 19) {
+        7..=9 if !is_loop_allowed => {
+            let label = label(tc);
+            let inner = context.within(label, Kind::Block);
+            Expression::Block(label, Vec::new(), Box::new(operand(tc, &inner)))
+        }
         0 => Expression::If(part(), part()),
         1 => Expression::Lazy(flag(tc), part(), part()),
         2 => Expression::LetChain(part(), part(), part()),
@@ -507,20 +527,7 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
             let inner = context.within(label, Kind::Iteration);
             Expression::For(label, count, nested(tc, &inner))
         }
-        10 | 11 => {
-            let pairs = [
-                Pair::Binary,
-                Pair::Function,
-                Pair::Method,
-                Pair::Tuple,
-                Pair::Array,
-                Pair::Struct,
-                Pair::Range,
-                Pair::Index,
-                Pair::Comparison,
-            ];
-            Expression::Pair(choose(tc, &pairs), part(), part())
-        }
+        10 | 11 => Expression::Pair(choose(tc, &PAIRS), part(), part()),
         12 => Expression::Assign(part(), part()),
         13 | 14 => Expression::Wrap(choose(tc, &WRAPPERS), part()),
         15 => Expression::Conditional(number(tc, CONDITIONS.len() - 1), part()),
