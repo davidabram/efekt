@@ -1,27 +1,9 @@
-use proc_macro2::{Ident, Span};
-use quote::{ToTokens, quote};
-use syn::parse::ParseStream;
-use syn::punctuated::Punctuated;
+use proc_macro2::{Span, TokenStream};
+use quote::ToTokens;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, Token, parse_quote_spanned};
+use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, parse_quote_spanned};
 
-/// Standard macros that evaluate their arguments as part of the function that calls them.
-const TRANSPARENT: [&str; 14] = [
-    "assert_eq",
-    "assert_ne",
-    "debug_assert_eq",
-    "debug_assert_ne",
-    "eprint",
-    "eprintln",
-    "format",
-    "format_args",
-    "panic",
-    "print",
-    "println",
-    "vec",
-    "write",
-    "writeln",
-];
+use crate::invocation;
 
 /// Lets a body await effects, which run in the environment, as well as futures.
 ///
@@ -29,11 +11,11 @@ const TRANSPARENT: [&str; 14] = [
 /// within the body remain as they are, because they would otherwise borrow the environment without
 /// saying so. A macro does not tell how it uses its arguments, so only the arguments of well-known
 /// macros are considered.
-pub fn share_environment(body: &mut Block, environment: &Ident) {
+pub fn share_environment(body: &mut Block, environment: &TokenStream) {
     ShareEnvironment(environment).visit_block_mut(body);
 }
 
-struct ShareEnvironment<'a>(&'a Ident);
+struct ShareEnvironment<'a>(&'a TokenStream);
 
 impl VisitMut for ShareEnvironment<'_> {
     fn visit_expr_mut(&mut self, expression: &mut Expr) {
@@ -58,30 +40,10 @@ impl VisitMut for ShareEnvironment<'_> {
     }
 
     fn visit_macro_mut(&mut self, invocation: &mut Macro) {
-        let is_transparent = |name: &Ident| TRANSPARENT.iter().any(|known| name == known);
-        if !invocation.path.get_ident().is_some_and(is_transparent) {
-            return;
-        }
-        let list = Punctuated::<Expr, Token![,]>::parse_terminated;
-        if let Ok(mut arguments) = invocation.parse_body_with(list) {
-            for argument in &mut arguments {
-                self.visit_expr_mut(argument);
-            }
-            invocation.tokens = arguments.into_token_stream();
-        } else if let Ok((mut element, semicolon, mut length)) = invocation.parse_body_with(repeat)
-        {
-            self.visit_expr_mut(&mut element);
-            self.visit_expr_mut(&mut length);
-            invocation.tokens = quote!(#element #semicolon #length);
-        }
+        invocation::transform_arguments(invocation, |argument| self.visit_expr_mut(argument));
     }
 
     fn visit_item_mut(&mut self, _: &mut Item) {}
-}
-
-/// Parses the arguments of `vec![element; length]`.
-fn repeat(input: ParseStream) -> syn::Result<(Expr, Token![;], Expr)> {
-    Ok((input.parse()?, input.parse()?, input.parse()?))
 }
 
 /// The span of generated code that starts where an expression does.
@@ -97,15 +59,14 @@ fn generated_before(expression: &Expr) -> Span {
 
 #[cfg(test)]
 mod tests {
-    use proc_macro2::TokenStream;
-    use quote::{format_ident, quote};
+    use quote::quote;
 
     use super::*;
     use crate::environment::compact;
 
     fn shared(body: &TokenStream) -> String {
         let mut body = syn::parse2(quote!({ #body })).unwrap();
-        share_environment(&mut body, &format_ident!("environment"));
+        share_environment(&mut body, &quote!(environment));
         compact(body)
     }
 

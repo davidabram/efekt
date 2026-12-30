@@ -7,7 +7,7 @@ error[E0271]: type mismatch resolving `<impl Computation<_, Output = (), Error =
 note: required by a bound in `Effect::<C>::and_then`
   --> src/effect.rs
    |
-   | impl<C> Effect<C> {
+   | impl<C: Planned> Effect<C> {
 ...
    |     pub fn and_then<R, D>(
 ...
@@ -23,7 +23,7 @@ error[E0271]: type mismatch resolving `<impl Computation<(), Output = (), Error 
 note: required by a bound in `Effect::<C>::and_then`
   --> src/effect.rs
    |
-   | impl<C> Effect<C> {
+   | impl<C: Planned> Effect<C> {
 ...
    |     pub fn and_then<R, D>(
 ...

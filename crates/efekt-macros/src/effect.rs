@@ -1,6 +1,7 @@
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, format_ident, quote};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream, Parser};
+use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Error, FnArg, GenericArgument, Ident, ItemFn, LitStr, PatIdent, PathArguments, ReturnType,
@@ -8,6 +9,7 @@ use syn::{
 };
 
 use crate::capture;
+use crate::exit::Exits;
 use crate::perform;
 use crate::requirements::Requirements;
 
@@ -125,7 +127,12 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     sig.asyncness = None;
     sig.output = parse_quote! {
         -> ::efekt::Effect<
-            impl ::efekt::Computation<#environment, Output = #output, Error = #error>
+            impl ::efekt::Computation<
+                #environment,
+                Output = #output,
+                Error = #error,
+                Plan = impl ::core::marker::Sized
+            >
         >
     };
     let parameters = sig.inputs.iter_mut().enumerate();
@@ -134,19 +141,36 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         FnArg::Receiver(_) => None,
     });
     let moves: TokenStream = moves.collect();
-    let shared = Ident::new("environment", Span::mixed_site());
-    perform::share_environment(&mut block, &shared);
-    let body = capture::isolate(&mut block, &result);
+    let owned = Ident::new("environment", Span::mixed_site().located_at(result.span()));
+    let bindings = |environment: &TokenStream| {
+        quote! {
+            #(#imports)*
+            #[allow(unused_variables)]
+            let #variable = #environment;
+            #moves
+        }
+    };
+    let body = if let Some(Exits { label, mut body }) = Exits::find(&block, &result, &error) {
+        let shared = quote_spanned!(owned.span()=> &#owned);
+        perform::share_environment(&mut body, &shared);
+        let bindings = bindings(&shared);
+        let label = label.map(|label| quote!(#label:));
+        quote!({ #bindings #label { match () { () => #body } } })
+    } else {
+        let shared = Ident::new("shared", Span::mixed_site()).into_token_stream();
+        perform::share_environment(&mut block, &shared);
+        let bindings = bindings(&shared);
+        let body = capture::isolate(&mut block, &result);
+        quote!({ let #shared = &#owned; async move { #bindings #body }.await })
+    };
 
     Ok(quote! {
         #(#attrs)*
         #vis #sig {
-            ::efekt::Effect::from_env(async move |#shared: &#environment| -> #result {
-                #(#imports)*
-                #[allow(unused_variables)]
-                let #variable = #shared;
-                #moves
-                #body
+            ::efekt::__private::suspended(move |#owned: #environment| async move {
+                let result: #result = #body;
+                #[allow(unreachable_code)]
+                return (#owned, result);
             })
         }
     })
@@ -297,14 +321,20 @@ mod tests {
                 __parameter1: Guard,
                 #[cfg(test)] __parameter2: Pair<'a, N>,
             ) -> ::efekt::Effect<
-                impl ::efekt::Computation<__Env, Output = User<T>, Error = LoadError>
+                impl ::efekt::Computation<
+                    __Env,
+                    Output = User<T>,
+                    Error = LoadError,
+                    Plan = impl ::core::marker::Sized
+                >
             >
             where
                 T: Copy,
             {
-                ::efekt::Effect::from_env(async move |environment: &__Env| -> Result<User<T>, LoadError> {
+                ::efekt::__private::suspended(move |environment: __Env| async move {
+                    let result: Result<User<T>, LoadError> = {
                     #[allow(unused_variables)]
-                    let env = environment;
+                    let env = &environment;
                     let mut id = id;
                     let __parameter1 = __parameter1;
                     let _ = __parameter1;
@@ -312,11 +342,16 @@ mod tests {
                     let __parameter2 = __parameter2;
                     #[cfg(test)]
                     let (a, b) = __parameter2;
-                    let result: Result<User<T>, LoadError> = match () {
-                        () => { ::efekt::__private::Perform::perform(find(id), environment).await }
+                    {
+                        match () {
+                            () => {
+                                ::efekt::__private::Perform::perform(find(id), &environment).await
+                            }
+                        }
+                    }
                     };
                     #[allow(unreachable_code)]
-                    return result;
+                    return (environment, result);
                 })
             }
         };
@@ -335,11 +370,11 @@ mod tests {
         let typed = compact(expand(quote!(env = "ctx: R"), function));
 
         assert!(named.contains("fncount<T,R:Copy,__Env>()"));
-        assert!(named.contains("letctx=environment;"));
+        assert!(named.contains("letctx=&environment;"));
         assert!(typed.contains("fncount<T,R:Copy>()"));
         assert!(typed.contains("impl::efekt::Computation<R,"));
-        assert!(typed.contains("|environment:&R|"));
-        assert!(typed.contains("letctx=environment;"));
+        assert!(typed.contains("|environment:R|"));
+        assert!(typed.contains("letctx=&environment;"));
     }
 
     #[test]
@@ -347,7 +382,7 @@ mod tests {
         let bounds = |options: TokenStream, function: TokenStream| {
             let function = compact(expand(options, function));
             let start = function.find("where").unwrap();
-            let end = function.find("{::efekt::Effect::from_env").unwrap();
+            let end = function.find("{::efekt::__private::suspended").unwrap();
             function[start..end].to_owned()
         };
 

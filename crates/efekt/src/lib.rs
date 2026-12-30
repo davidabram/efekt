@@ -104,7 +104,7 @@ mod environment;
 mod outcome;
 mod perform;
 
-pub use computation::Computation;
+pub use computation::{Computation, Planned};
 pub use effect::Effect;
 pub use environment::{Provides, Service};
 
@@ -185,6 +185,7 @@ pub use efekt_macros::Environment;
 /// What generated code refers to. It is not part of the interface of this crate.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::effect::suspended;
     pub use crate::outcome::Outcome;
     pub use crate::perform::Perform;
 }

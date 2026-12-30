@@ -2,7 +2,7 @@ error[E0382]: use of moved value: `program`
  --> tests/ui/run_twice.rs:6:13
   |
 4 |     let program = Effect::from_env(async |_: &()| Ok::<_, ()>(1));
-  |         ------- move occurs because `program` has type `Effect<impl Computation<(), Output = i32, Error = ()>>`, which does not implement the `Copy` trait
+  |         ------- move occurs because `program` has type `Effect<impl Computation<(), Output = i32, Error = ()> + Planned<Plan = impl Sized>>`, which does not implement the `Copy` trait
 5 |     let _ = program.run();
   |                     ----- `program` moved due to this method call
 6 |     let _ = program.run();
@@ -11,7 +11,7 @@ error[E0382]: use of moved value: `program`
 note: `efekt::Effect::<C>::run` takes ownership of the receiver `self`, which moves `program`
  --> src/effect.rs
   |
-  | impl<C> Effect<C> {
+  | impl<C: Planned> Effect<C> {
 ...
   |     pub fn run(self) -> impl Future<Output = Result<C::Output, C::Error>>
   |                ^^^^

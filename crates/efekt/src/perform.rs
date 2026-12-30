@@ -1,4 +1,4 @@
-use crate::computation::Provide;
+use crate::computation::Run;
 use crate::{Computation, Effect};
 
 /// What an effectful function can await.
@@ -32,9 +32,9 @@ impl<R, F: IntoFuture> Perform<R> for F {
 
 impl<R, C: Computation<R>> Perform<R> for Effect<C> {
     type Output = Result<C::Output, C::Error>;
-    type Future = Provide<C, R>;
+    type Future = Run<C, R>;
 
-    fn perform(self, env: R) -> Provide<C, R> {
-        Provide::new(self.into_computation(), env)
+    fn perform(self, env: R) -> Run<C, R> {
+        Run::new(self.start(env))
     }
 }

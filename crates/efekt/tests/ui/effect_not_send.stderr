@@ -4,7 +4,7 @@ error: future cannot be sent between threads safely
 52 |     spawn(load_twice(1).provide(app).run());
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
    |
-   = help: within `impl Future<Output = Result<<impl Computation<(), Output = <impl Computation<App, Output = String, Error = String> as Computation<App>>::Output, Error = <impl Computation<App, Output = String, Error = String> as Computation<App>>::Error> as Computation<()>>::Output, <impl Computation<(), Output = <impl Computation<App, Output = String, Error = String> as Computation<App>>::Output, Error = <impl Computation<App, Output = String, Error = String> as Computation<App>>::Error> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u64>`
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = <impl Computation<App, Output = String, Error = String> + Planned<Plan = impl Sized> as Computation<App>>::Output, Error = <impl Computation<App, Output = String, Error = String> + Planned<Plan = impl Sized> as Computation<App>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = <impl Computation<App, Output = String, Error = String> + Planned<Plan = impl Sized> as Computation<App>>::Output, Error = <impl Computation<App, Output = String, Error = String> + Planned<Plan = impl Sized> as Computation<App>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u64>`
 note: future is not `Send` as this value is used across an await
   --> tests/ui/effect_not_send.rs:15:32
    |
@@ -24,7 +24,7 @@ error: future cannot be sent between threads safely
 53 |     spawn(hold(1).run());
    |           ^^^^^^^^^^^^^ future created by async block is not `Send`
    |
-   = help: within `impl Future<Output = Result<<impl Computation<(), Output = u64, Error = String> as Computation<()>>::Output, <impl Computation<(), Output = u64, Error = String> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u64>`
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = u64, Error = String> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = u64, Error = String> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u64>`
 note: future is not `Send` as this value is used across an await
   --> tests/ui/effect_not_send.rs:42:28
    |

@@ -1,5 +1,7 @@
 use crate::Computation;
-use crate::computation::{AndThen, Immediate, Map, MapErr, OrElse, Provide, Suspended, Zip};
+use crate::computation::{
+    AndThen, Immediate, Map, MapErr, OrElse, Planned, Provide, Run, Suspended, Zip,
+};
 
 #[cfg(test)]
 mod tests;
@@ -65,11 +67,14 @@ mod tests;
 /// # Limitations
 ///
 /// - The output cannot borrow from the environment. It can borrow from anything else.
-/// - The compiler limits how deeply effects can nest. By default, that is about 13 levels of effects
-///   that run each other, or 50 combinators in a row. A program that exceeds the limit needs a higher
-///   `#![recursion_limit]`.
+/// - The compiler limits how deeply effects can nest. By default, that is about 19 levels of
+///   functions with [`#[effect]`](macro@crate::effect) that await each other, 11 levels of
+///   [`from_env`](Self::from_env), or 50 combinators in a row. A program that exceeds the limit needs
+///   a higher `#![recursion_limit]`.
+/// - Full debug information takes the compiler exponentially long for effects that are passed to
+///   other effects. More than ten levels of those need `debug = "line-tables-only"` in the profile.
 #[must_use = "effects do nothing until they are run"]
-pub struct Effect<C>(C);
+pub struct Effect<C: Planned>(C::Plan);
 
 impl Effect<()> {
     /// Creates an effect that succeeds with `value`.
@@ -83,8 +88,10 @@ impl Effect<()> {
     ///
     /// assert_eq!(result, Ok(42));
     /// ```
-    pub fn succeed<R, A, E>(value: A) -> Effect<impl Computation<R, Output = A, Error = E>> {
-        Effect(Immediate::new(move || Ok(value)))
+    pub fn succeed<R, A, E>(
+        value: A,
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
+        Self::from_fn(move || Ok(value))
     }
 
     /// Creates an effect that fails with `error`.
@@ -98,8 +105,10 @@ impl Effect<()> {
     ///
     /// assert_eq!(result, Err("invalid"));
     /// ```
-    pub fn fail<R, A, E>(error: E) -> Effect<impl Computation<R, Output = A, Error = E>> {
-        Effect(Immediate::new(move || Err(error)))
+    pub fn fail<R, A, E>(
+        error: E,
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
+        Self::from_fn(move || Err(error))
     }
 
     /// Creates an effect from a synchronous computation.
@@ -113,8 +122,8 @@ impl Effect<()> {
     /// ```
     pub fn from_fn<R, A, E>(
         f: impl FnOnce() -> Result<A, E>,
-    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
-        Effect(Immediate::new(f))
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
+        Effect::<Immediate<_, _>>(f)
     }
 
     /// Creates an effect from an asynchronous computation.
@@ -132,14 +141,17 @@ impl Effect<()> {
     /// ```
     pub fn from_async<R, A, E>(
         f: impl AsyncFnOnce() -> Result<A, E>,
-    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
-        Effect(Suspended::new(move |env: R| async move {
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
+        suspended(move |env: R| async move {
             let result = f().await;
             (env, result)
-        }))
+        })
     }
 
     /// Creates an effect from an asynchronous computation that uses the environment.
+    ///
+    /// The effect only contains what the closure captures. While it runs, it also contains the
+    /// environment, which the closure borrows.
     ///
     /// Annotate the closure's parameter as a reference, so that it accepts any lifetime.
     ///
@@ -178,15 +190,15 @@ impl Effect<()> {
     /// ```
     pub fn from_env<R, A, E>(
         f: impl AsyncFnOnce(&R) -> Result<A, E>,
-    ) -> Effect<impl Computation<R, Output = A, Error = E>> {
-        Effect(Suspended::new(move |env: R| async move {
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
+        suspended(move |env: R| async move {
             let result = f(&env).await;
             (env, result)
-        }))
+        })
     }
 }
 
-impl<C> Effect<C> {
+impl<C: Planned> Effect<C> {
     /// Transforms the output and leaves a failure unchanged.
     ///
     /// ```
@@ -199,11 +211,11 @@ impl<C> Effect<C> {
     pub fn map<R, B>(
         self,
         f: impl FnOnce(C::Output) -> B,
-    ) -> Effect<impl Computation<R, Output = B, Error = C::Error>>
+    ) -> Effect<impl Computation<R, Output = B, Error = C::Error, Plan = impl Sized>>
     where
         C: Computation<R>,
     {
-        Effect(Map::new(self.0, f))
+        Effect::<Map<C, _>>((self.0, f))
     }
 
     /// Transforms the error and leaves a success unchanged.
@@ -228,11 +240,11 @@ impl<C> Effect<C> {
     pub fn map_err<R, E>(
         self,
         f: impl FnOnce(C::Error) -> E,
-    ) -> Effect<impl Computation<R, Output = C::Output, Error = E>>
+    ) -> Effect<impl Computation<R, Output = C::Output, Error = E, Plan = impl Sized>>
     where
         C: Computation<R>,
     {
-        Effect(MapErr::new(self.0, f))
+        Effect::<MapErr<C, _>>((self.0, f))
     }
 
     /// Runs this effect, then the effect that `next` builds from its output.
@@ -249,12 +261,12 @@ impl<C> Effect<C> {
     pub fn and_then<R, D>(
         self,
         next: impl FnOnce(C::Output) -> Effect<D>,
-    ) -> Effect<impl Computation<R, Output = D::Output, Error = C::Error>>
+    ) -> Effect<impl Computation<R, Output = D::Output, Error = C::Error, Plan = impl Sized>>
     where
         C: Computation<R>,
         D: Computation<R, Error = C::Error>,
     {
-        Effect(AndThen::new(self.0, next))
+        Effect::<AndThen<C, _, D>>((self.0, next))
     }
 
     /// Runs this effect and, if it fails, the effect that `recover` builds from its error.
@@ -271,12 +283,12 @@ impl<C> Effect<C> {
     pub fn or_else<R, D>(
         self,
         recover: impl FnOnce(C::Error) -> Effect<D>,
-    ) -> Effect<impl Computation<R, Output = C::Output, Error = D::Error>>
+    ) -> Effect<impl Computation<R, Output = C::Output, Error = D::Error, Plan = impl Sized>>
     where
         C: Computation<R>,
         D: Computation<R, Output = C::Output>,
     {
-        Effect(OrElse::new(self.0, recover))
+        Effect::<OrElse<C, _, D>>((self.0, recover))
     }
 
     /// Runs this effect, then `other`, and returns both outputs.
@@ -293,12 +305,14 @@ impl<C> Effect<C> {
     pub fn zip<R, D>(
         self,
         other: Effect<D>,
-    ) -> Effect<impl Computation<R, Output = (C::Output, D::Output), Error = C::Error>>
+    ) -> Effect<
+        impl Computation<R, Output = (C::Output, D::Output), Error = C::Error, Plan = impl Sized>,
+    >
     where
         C: Computation<R>,
         D: Computation<R, Error = C::Error>,
     {
-        Effect(Zip::new(self.0, other.0))
+        Effect::<Zip<C, D, C::Output>>((self.0, other.0))
     }
 
     /// Supplies the whole environment, leaving an effect without requirements.
@@ -316,11 +330,11 @@ impl<C> Effect<C> {
     pub fn provide<R, S>(
         self,
         env: R,
-    ) -> Effect<impl Computation<S, Output = C::Output, Error = C::Error>>
+    ) -> Effect<impl Computation<S, Output = C::Output, Error = C::Error, Plan = impl Sized>>
     where
         C: Computation<R>,
     {
-        Effect(Provide::new(self.0, env))
+        Effect::<Provide<C, R, S>>((self.0, env))
     }
 
     /// Runs an effect that has no requirements.
@@ -373,10 +387,25 @@ impl<C> Effect<C> {
     where
         C: Computation<R>,
     {
-        Provide::new(self.0, env)
+        Run::new(self.start(env))
     }
 
-    pub(crate) fn into_computation(self) -> C {
-        self.0
+    pub(crate) fn start<R>(self, env: R) -> C
+    where
+        C: Computation<R>,
+    {
+        C::start(self.0, env)
     }
+}
+
+/// Creates an effect from a function that builds the future of the effect.
+///
+/// The function runs when the effect starts, which is before it is polled. It must not do anything
+/// but create the future.
+pub fn suspended<R, A, E, F, X>(f: F) -> Effect<Suspended<F, R>>
+where
+    F: FnOnce(R) -> X,
+    X: Future<Output = (R, Result<A, E>)>,
+{
+    Effect(f)
 }

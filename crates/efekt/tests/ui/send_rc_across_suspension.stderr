@@ -4,7 +4,7 @@ error: future cannot be sent between threads safely
 13 |     spawn(program.run());
    |     ^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
    |
-   = help: within `impl Future<Output = Result<<impl Computation<(), Output = i32, Error = ()> as Computation<()>>::Output, <impl Computation<(), Output = i32, Error = ()> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<i32>`
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = i32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = i32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<i32>`
 note: future is not `Send` as this value is used across an await
   --> tests/ui/send_rc_across_suspension.rs:10:32
    |

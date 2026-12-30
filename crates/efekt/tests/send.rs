@@ -37,16 +37,18 @@ async fn yield_now() {
 }
 
 fn run_send<A: Send, E: Send>(
-    effect: Effect<impl Computation<(), Output = A, Error = E> + Send>,
+    effect: Effect<impl Computation<(), Output = A, Error = E, Plan = impl Send> + Send>,
 ) -> Result<A, E> {
     block_on(assert_send(assert_send(effect).run()))
 }
 
-fn succeed<R>(value: u32) -> Effect<impl Computation<R, Output = u32, Error = Failure>> {
+fn succeed<R>(
+    value: u32,
+) -> Effect<impl Computation<R, Output = u32, Error = Failure, Plan = impl Sized>> {
     Effect::succeed(value)
 }
 
-fn fail<R>() -> Effect<impl Computation<R, Output = u32, Error = Failure>> {
+fn fail<R>() -> Effect<impl Computation<R, Output = u32, Error = Failure, Plan = impl Sized>> {
     Effect::fail(Failure("failed"))
 }
 
@@ -66,7 +68,9 @@ impl<T: HasCounter> HasCounter for &T {
     }
 }
 
-fn increment<R: HasCounter>(by: u32) -> Effect<impl Computation<R, Output = u32, Error = Failure>> {
+fn increment<R: HasCounter>(
+    by: u32,
+) -> Effect<impl Computation<R, Output = u32, Error = Failure, Plan = impl Sized>> {
     Effect::from_env(async move |env: &R| {
         yield_now().await;
         Ok(env.counter().fetch_add(by, Ordering::Relaxed) + by)

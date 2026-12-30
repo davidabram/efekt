@@ -16,7 +16,7 @@ help: the return type of this call is `&'static str` due to the type of the argu
 note: method defined here
  --> src/effect.rs
   |
-  | impl<C> Effect<C> {
+  | impl<C: Planned> Effect<C> {
 ...
   |     pub fn provide<R, S>(
   |            ^^^^^^^

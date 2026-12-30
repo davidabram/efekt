@@ -48,9 +48,10 @@ error[E0277]: `?` couldn't convert the error to `LoadError`
   --> tests/ui/effect_wrong_types.rs:21:31
    |
 21 |     let id = id.parse::<u64>()?;
-   |                 --------------^ the trait `From<ParseIntError>` is not implemented for `LoadError`
-   |                 |
-   |                 this can't be annotated with `?` because it has type `Result<_, ParseIntError>`
+   |                               ^
+   |                               |
+   |                               this can't be annotated with `?` because it has type `Result<_, ParseIntError>`
+   |                               the trait `From<ParseIntError>` is not implemented for `LoadError`
    |
 note: `LoadError` needs to implement `From<ParseIntError>`
   --> tests/ui/effect_wrong_types.rs:4:1

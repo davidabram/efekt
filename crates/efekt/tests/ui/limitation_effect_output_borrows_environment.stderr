@@ -1,10 +1,70 @@
-error: lifetime may not live long enough
+error[E0716]: temporary value dropped while borrowed
+  --> tests/ui/limitation_effect_output_borrows_environment.rs:20:1
+   |
+20 | #[effect]
+   | ^^^^^^^^-
+   | |       |
+   | |       temporary value is freed at the end of this statement
+   | creates a temporary value which is freed while still in use
+21 | #[requires(Label)]
+22 | async fn label<'a>() -> Result<&'a str, ()> {
+   |                --       ------------------- type annotation requires that borrow lasts for `'a`
+   |                |
+   |                lifetime `'a` defined here
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0505]: cannot move out of value because it is borrowed
   --> tests/ui/limitation_effect_output_borrows_environment.rs:22:25
    |
 20 | #[effect]
-   | - let's call the lifetime of this reference `'1`
+   | --------- in this attribute macro expansion
 21 | #[requires(Label)]
 22 | async fn label<'a>() -> Result<&'a str, ()> {
-   |                --       ^^^^^^^^^^^^^^^^^^^ type annotation requires that `'1` must outlive `'a`
-   |                |
+   |                --       ^^^^^^-------------
+   |                |        |
+   |                |        move out of value occurs here
+   |                |        borrow of value occurs here
+   |                |        type annotation requires that borrow lasts for `'a`
    |                lifetime `'a` defined here
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0309]: the parameter type `__Env` may not live long enough
+  --> tests/ui/limitation_effect_output_borrows_environment.rs:23:8
+   |
+22 | async fn label<'a>() -> Result<&'a str, ()> {
+   |                -- the parameter type `__Env` must be valid for the lifetime `'a` as defined here...
+23 |     Ok(env.label().label())
+   |        ^^^^^^^^^^^ ...so that the type `__Env` will meet its required lifetime bounds
+   |
+help: consider adding an explicit lifetime bound
+   |
+21 | #[requires(Label + 'a)]
+   |                  ++++
+
+error[E0309]: the associated type `<__Env as HasLabel>::Label` may not live long enough
+  --> tests/ui/limitation_effect_output_borrows_environment.rs:23:8
+   |
+22 | async fn label<'a>() -> Result<&'a str, ()> {
+   |                -- the associated type `<__Env as HasLabel>::Label` must be valid for the lifetime `'a` as defined here...
+23 |     Ok(env.label().label())
+   |        ^^^^^^^^^^^ ...so that the type `<__Env as HasLabel>::Label` will meet its required lifetime bounds
+   |
+help: consider adding an explicit lifetime bound
+   |
+20 | #[effect], <__Env as HasLabel>::Label: 'a
+   |          ++++++++++++++++++++++++++++++++
+
+error[E0309]: the associated type `<__Env as HasLabel>::Label` may not live long enough
+  --> tests/ui/limitation_effect_output_borrows_environment.rs:23:8
+   |
+22 | async fn label<'a>() -> Result<&'a str, ()> {
+   |                -- the associated type `<__Env as HasLabel>::Label` must be valid for the lifetime `'a` as defined here...
+23 |     Ok(env.label().label())
+   |        ^^^^^^^^^^^^^^^^^^^ ...so that the type `<__Env as HasLabel>::Label` will meet its required lifetime bounds
+   |
+help: consider adding an explicit lifetime bound
+   |
+20 | #[effect], <__Env as HasLabel>::Label: 'a
+   |          ++++++++++++++++++++++++++++++++

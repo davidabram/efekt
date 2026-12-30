@@ -9,9 +9,9 @@ error[E0277]: `impl Future<Output = Result<User, DatabaseError>>` cannot be sent
   ::: $WORKSPACE/crates/efekt/src/effect.rs
    |
    |     pub fn run_with<R>(self, env: R) -> impl Future<Output = Result<C::Output, C::Error>>
-   |                                         ------------------------------------------------- within this `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Error>>`
+   |                                         ------------------------------------------------- within this `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Error>>`
    |
-   = help: within `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Error>>`, the trait `Send` is not implemented for `impl Future<Output = Result<User, DatabaseError>>`
+   = help: within `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Error>>`, the trait `Send` is not implemented for `impl Future<Output = Result<User, DatabaseError>>`
 note: `<<R as HasDatabase>::Database as user_activation::Database>::find_user` is an `async fn` in trait, which does not automatically imply that its future is `Send`
   --> src/services.rs
    |
@@ -24,37 +24,27 @@ note: `<<R as HasDatabase>::Database as user_activation::Database>::find_user` i
    |     async fn save_user(&self, user: &User) -> Result<(), DatabaseError>;
    | }
    |
-note: required because it's used within this `async` closure body
-  --> src/effects.rs
-   |
-   | #[effect]
-   | ^^^^^^^^^
 note: required because it's used within this `async` block
-  --> $WORKSPACE/crates/efekt/src/effect.rs
-   |
-   |         Effect(Suspended::new(move |env: R| async move {
-   |                                             ^^^^^^^^^^
-note: required because it appears within the type `efekt::computation::Suspended<{closure@efekt::effect::Effect<()>::from_env<R, User, DatabaseError, {async closure@load_user<R>::{closure#0}}>::{closure#0}}, {async block@efekt::effect::Effect<()>::from_env<R, User, DatabaseError, {async closure@load_user<R>::{closure#0}}>::{closure#0}::{closure#0}}>`
-  --> $WORKSPACE/crates/efekt/src/computation.rs
-   |
-   |     pub(crate) enum Suspended<F, X> {
-   |                     ^^^^^^^^^
-note: required because it appears within the type `impl efekt::computation::Computation<R, Output = User, Error = DatabaseError>`
-  --> $WORKSPACE/crates/efekt/src/effect.rs
-   |
-   |     ) -> Effect<impl Computation<R, Output = A, Error = E>> {
-   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `impl efekt::computation::Computation<R, Output = User, Error = DatabaseError>`
   --> src/effects.rs
    |
    | #[effect]
    | ^^^^^^^^^
-note: required because it appears within the type `efekt::computation::Provide<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError>, R>`
+note: required because it appears within the type `efekt::computation::Suspended<{closure@load_user<R>::{closure#0}}, R>`
   --> $WORKSPACE/crates/efekt/src/computation.rs
    |
-   |     pub struct Provide<C, R> {
-   |                ^^^^^^^
-note: required because it appears within the type `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Error>>`
+   |     pub struct Suspended<F, R>
+   |                ^^^^^^^^^
+note: required because it appears within the type `impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized>`
+  --> src/effects.rs
+   |
+   | #[effect]
+   | ^^^^^^^^^
+note: required because it appears within the type `efekt::computation::Run<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized>, R>`
+  --> $WORKSPACE/crates/efekt/src/computation.rs
+   |
+   |     pub struct Run<C, R> {
+   |                ^^^
+note: required because it appears within the type `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized> as efekt::computation::Computation<R>>::Error>>`
   --> $WORKSPACE/crates/efekt/src/effect.rs
    |
    |     pub fn run_with<R>(self, env: R) -> impl Future<Output = Result<C::Output, C::Error>>
@@ -67,3 +57,8 @@ note: required by a bound in `spawn`
  5 |     F: Future<Output: Send> + Send + 'static,
    |                               ^^^^ required by this bound in `spawn`
    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider removing this method call, as the receiver has type `efekt::effect::Effect<impl efekt::computation::Computation<_, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized>>` and `efekt::effect::Effect<impl efekt::computation::Computation<_, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized>>: Send` trivially holds
+   |
+14 -     spawn(load_user(42).run_with(env));
+14 +     spawn(load_user(42));
+   |
