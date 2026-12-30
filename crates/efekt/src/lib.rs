@@ -281,6 +281,9 @@ pub mod __private {
 /// macro that is imported as `std::vec as list` counts as another macro. One that has the name of a
 /// standard macro counts as that one if its arguments look the same.
 ///
+/// Other macros work as usual, and can contain `return` and `?`. They only make the future of the
+/// function a few bytes larger.
+///
 /// # The environment
 ///
 /// `#[effect(env = "ctx")]` gives the environment another name, for example because a parameter is

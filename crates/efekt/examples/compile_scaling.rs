@@ -11,7 +11,7 @@
 //! compiled. It includes Cargo, which `async fn` shows. The last column is the deepest program that
 //! compiles with the default recursion limit. The others compile with a higher one.
 //!
-//! A program that takes longer than ten seconds counts as one that does not compile.
+//! A program that takes longer than five seconds counts as one that does not compile.
 //!
 //! Compile times depend on the machine and on what else runs on it, so nothing tests them.
 
@@ -24,7 +24,7 @@ use std::{env, fs, io, process, thread};
 const DEPTHS: [usize; 6] = [1, 4, 8, 12, 20, 40];
 const DEEPEST: usize = 64;
 const RUNS: usize = 3;
-const TIME_LIMIT: Duration = Duration::from_secs(10);
+const TIME_LIMIT: Duration = Duration::from_secs(5);
 
 const LIBRARY: &str = r"
 use efekt::{Computation, Effect, effect, service};

@@ -30,13 +30,22 @@ mod tests;
 /// Execution consumes the effect. `Effect` never implements [`Clone`], so running it twice is a
 /// compile error.
 ///
+/// # Size
+///
+/// An effect contains what it captures, and nothing for its execution. Passing it to another effect
+/// takes no more space than that. The future also contains the environment and the state of the steps
+/// that are running. To keep a large environment out of it, run the effect with a reference or an
+/// `Arc`.
+///
 /// # `Send`
 ///
 /// Nothing in this crate requires [`Send`]. The compiler infers it, also through functions that
 /// return `impl Computation`:
 ///
-/// - An effect and its future are `Send` if the environment, everything that the effect captures and
+/// - The future of an effect is `Send` if the environment, everything that the effect captures and
 ///   everything that its async closures hold across an `.await` are `Send`.
+/// - An effect that has not started is `Send` if everything that it captures is. A signature has to
+///   include `Plan = impl Sized` to show that, as [`Computation`] describes.
 /// - [`from_env`](Self::from_env) lends the environment across an `.await`, so it also needs the
 ///   environment to be [`Sync`].
 ///

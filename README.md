@@ -179,9 +179,17 @@ assert_eq!(names.unwrap(), ["user 1", "user 2", "user 7"]);
 
 This applies to every `.await` of the function itself. Closures and async blocks borrow the
 environment explicitly with `run_with(env)`, as `last` does above. Otherwise a block that only awaits
-futures could no longer be spawned. Macros also need `run_with(env)`, except for standard ones that
-evaluate their arguments in place, such as `vec!`, `println!` and `assert_eq!`. If you forget it, the
-program does not compile, because an effect is not a future.
+futures could no longer be spawned. Macros also need `run_with(env)`, except for these standard ones,
+which are also recognized with a path such as `std::vec!`:
+
+- `assert!`, `assert_eq!`, `assert_ne!` and their `debug_` variants
+- `vec!`, `format!`, `format_args!`, `write!`, `writeln!`
+- `print!`, `println!`, `eprint!`, `eprintln!`
+- `panic!`, `todo!`, `unimplemented!`, `unreachable!`, `matches!`
+
+`#[effect]` knows them by name, because a macro cannot see where a name comes from. If you import
+`std::vec as list`, `list!` needs `run_with(env)`. If you forget it, the program does not compile,
+because an effect is not a future.
 
 ### Pass effects to effects
 
@@ -674,9 +682,14 @@ that is not `Send`.
 
 ## Design
 
-`Effect<C>` contains a `Computation<R>`: a state machine that is polled with an environment `R` and
-produces `Result<Output, Error>`. Functions name it as
-`impl Computation<R, Output = A, Error = E>`, which corresponds to `Effect<A, E, R>`.
+In `Effect<C>`, `C` is a `Computation<R>`: a state machine that owns an environment `R` and produces
+`Result<Output, Error>`. Functions name it as `impl Computation<R, Output = A, Error = E>`, which
+corresponds to `Effect<A, E, R>`.
+
+- **Plans.** An effect does not contain its computation, but only the plan for it: what the effect
+  captures. `run_with` builds the computation from the plan and the environment. An effect that is
+  passed to another one therefore takes the space of its captures there, and not that of its whole
+  execution.
 
 - **Laziness.** Constructing, composing and providing an effect only moves values. Nothing executes
   until the future returned by `run` or `run_with` is polled. Both consume the effect, and `Effect`
@@ -689,24 +702,31 @@ produces `Result<Output, Error>`. Functions name it as
   trait at that path and implements `Provides<DatabaseKey>` for the environment. `HasDatabase` is
   implemented for everything that implements `Provides<DatabaseKey>`. The derive therefore never
   guesses the name of an accessor, and efekt itself forwards `Provides` through references.
-- **Effectful functions.** `#[effect]` moves the body of a function into the async closure of
-  `Effect::from_env` and adds a type parameter for the environment. `#[requires(Database)]` becomes
-  the bound `HasDatabase`. For `load_user` above, it generates this, shortened:
+- **Effectful functions.** `#[effect]` moves the body of a function into a future that owns the
+  environment, and adds a type parameter for it. `#[requires(Database)]` becomes the bound
+  `HasDatabase`. For `load_user` above, it generates this, shortened:
 
   ```rust,ignore
   pub fn load_user<__Env>(
       id: u64,
-  ) -> Effect<impl Computation<__Env, Output = User, Error = DatabaseError>>
+  ) -> Effect<impl Computation<__Env, Output = User, Error = DatabaseError, Plan = impl Sized>>
   where
       __Env: HasDatabase,
   {
-      Effect::from_env(async move |environment: &__Env| -> Result<User, DatabaseError> {
-          let env = environment;
-          let id = id;
-          Perform::perform(env.database().find_user(id), environment).await
+      suspended(move |environment: __Env| async move {
+          let result: Result<User, DatabaseError> = {
+              let env = &environment;
+              let id = id;
+              Perform::perform(env.database().find_user(id), &environment).await
+          };
+          (environment, result)
       })
   }
   ```
+
+  In a longer body, `return` and `?` leave the block instead of the function. If the body invokes a
+  macro that might contain a `return`, it stays in an `async` block of its own, which costs a few
+  bytes and one more level of nesting.
 
 - **Awaiting.** `Perform` is a hidden trait with one implementation for effects and one for
   everything that is a future. No type is both, so the choice is never ambiguous, and an operation
@@ -735,55 +755,168 @@ produces `Result<Output, Error>`. Functions name it as
 - **An effect that calls itself names its environment.** Each nested effect borrows the environment of
   the one that runs it, so a recursive function would need endlessly many reference types. With
   `#[effect(env = "env: R")]` and `R: Copy`, it can call itself with `run_with(*env)` in a `Box`.
-- **An effect reserves space for its execution.** It is about as large as its future, and it is only
-  `Send` if its future is.
-- **Very deep programs need a higher recursion limit.** By default, simple effectful functions can
-  await each other about 13 levels deep, and about 50 combinators can follow each other. Plain async
-  functions reach about 40 levels. `#![recursion_limit = "256"]` doubles this.
+- **A handwritten signature hides whether the plan is `Send`.** The compiler sees through
+  `impl Computation`, but not to the plan behind it. This matters only if an effect has to be `Send`
+  before it runs. Then add `Plan = impl Sized`, as `#[effect]` does:
+
+  ```rust
+  use efekt::{Computation, Effect};
+
+  fn answer<R>() -> Effect<impl Computation<R, Output = u32, Error = String, Plan = impl Sized>> {
+      Effect::succeed(42)
+  }
+
+  let program = answer();
+  let thread = std::thread::spawn(|| pollster::block_on(program.run()));
+  assert_eq!(thread.join().unwrap(), Ok(42));
+  ```
+
+- **Very deep programs need a higher recursion limit.** By default, effectful functions can await each
+  other about 19 levels deep, functions with `Effect::from_env` 11 levels, and about 60 combinators
+  can follow each other. Plain async functions reach 40 levels. The compiler limits how deeply types
+  contain each other, and a level of effects counts about twice as much as one of async functions.
+  `#![recursion_limit = "256"]` doubles all of these.
 - **`pin-project-lite` is a dependency.** Polling nested state machines requires pin projections,
   which stable Rust cannot express in safe code. The macro generates them, and efekt itself forbids
   `unsafe`. Combinators built only from closures and `async` blocks avoid the dependency, but their
   compile time grows exponentially with nesting.
 
-### Overhead
+### Performance
 
-Combinators reuse the space of the effects that have finished, and do not copy captures:
+All numbers are from x86-64 and Rust 1.101. They depend on the program and the machine, so measure
+your own with the examples at the end of this section.
 
-| Program with a 64-byte capture            | Future    | Effect    |
-| ----------------------------------------- | --------- | --------- |
-| Handwritten `async fn` with three steps   | 160 bytes |           |
-| One effect                                | 134 bytes | 133 bytes |
-| With one `and_then`                       | 144 bytes | 136 bytes |
-| With two `and_then`s                      | 152 bytes | 144 bytes |
+**Memory.** A program of effects is one future. It contains each environment once, reuses the space of
+steps that have finished, and allocates nothing. Functions with `#[effect]` take the same space as
+`async fn`s that receive the environment as a reference:
 
-`cargo run --release -p efekt --example future_size` prints these sizes, here for x86-64 and Rust
-1.101. They depend on the program, so they do not show that efekt is always as small as handwritten
-code.
+| Function                                | `async fn` | `Effect::from_env` | `#[effect]` |
+| --------------------------------------- | ---------- | ------------------ | ----------- |
+| `load`, which uses one service          | 56 bytes   | 80 bytes           | 56 bytes    |
+| `update`, which awaits `load`           | 88 bytes   | 136 bytes          | 88 bytes    |
+| `update_all`, which awaits it in a loop | 144 bytes  | 224 bytes          | 136 bytes   |
 
-Functions that await each other cost more than plain async functions, because each effect owns or
-borrows its environment separately. This compares three functions that call each other:
+An effect that has not started takes the space of its captures. Effects that are passed to effects
+therefore grow by 16 bytes per level here. An `async fn` that receives a future reserves space for it
+twice, as an argument and while it runs, so it doubles. The last column is efekt before plans:
 
-| Function                          | `async fn` | `Effect::from_env` | `#[effect]` |
-| --------------------------------- | ---------- | ------------------ | ----------- |
-| `load`, which uses one service    | 56 bytes   | 96 bytes           | 96 bytes    |
-| `update`, which awaits `load`     | 88 bytes   | 168 bytes          | 176 bytes   |
-| `update_all`, which awaits it in a loop | 144 bytes | 272 bytes      | 280 bytes   |
+| Wrappers | Effect   | Future    | `or_else` | `async fn`    | Future without plans |
+| -------- | -------- | --------- | --------- | ------------- | -------------------- |
+| 0        | 16 bytes | 48 bytes  | 48 bytes  | 48 bytes      | 80 bytes             |
+| 4        | 16 bytes | 112 bytes | 80 bytes  | 888 bytes     | 7760 bytes           |
+| 8        | 16 bytes | 176 bytes | 112 bytes | 14,328 bytes  | 629,840 bytes        |
+| 12       | 16 bytes | 240 bytes | 144 bytes | 229,368 bytes | 51,018,320 bytes     |
 
-`#[effect]` can take 8 bytes more than the handwritten form, for a second reference to the
-environment. The size grows by the same amount with every level. Large arguments are stored up to
-three times while a function runs. An array of 1024 bytes takes 3112 bytes, compared with 2050 in an
-`async fn`.
+Ten wrappers run on a stack of 16 KiB, also in debug builds. Before, they needed 4 MiB in release
+builds and 32 MiB in debug builds.
 
-In a benchmark of ten nested calls that are ready at once, a call took about 4 nanoseconds longer than
-in plain async functions, with and without the macros. Nothing is allocated and no environment is
-cloned.
+An owned environment is part of the future, and moves with it. Three steps with an environment of
+4096 bytes take 4136 bytes, and 48 with a reference to it.
 
-Compile time grows about linearly for functions that await each other. 40 of them took 0.4 seconds to
-compile, compared with 0.2 seconds for plain async functions. Effects that are passed to effects are
-an exception: seven that wrap each other took 2 seconds, and each further one takes several times
-longer.
+**Speed.** Nanoseconds for a whole program, whose innermost calls are ready at once or suspend three
+times:
 
-The accessors of services and environments compile to the same instructions as handwritten ones.
+| Program                    | Ready: `async fn` | Ready: effects | Suspending: `async fn` | Suspending: effects |
+| -------------------------- | ----------------- | -------------- | ---------------------- | ------------------- |
+| 10 nested `#[effect]`s     | 20                | 12             | 28                     | 35                  |
+| 10 nested `from_env`s      | 20                | 26             | 28                     | 71                  |
+| 10 steps with `and_then`   | 40                | 46             | 158                    | 232                 |
+| 6 wrappers                 | 79                | 18             | 87                     | 30                  |
+
+A resumed future polls every level above the one that waits. For effects, that is up to two functions
+per level. The optimizer decides how much of it remains.
+
+**Compile time.** Milliseconds for a small program with functions that await each other, including
+Cargo. Dependencies are already compiled:
+
+| Levels               | 4   | 12  | 20  | 40  |
+| -------------------- | --- | --- | --- | --- |
+| `async fn`, debug    | 95  | 110 | 122 | 155 |
+| `#[effect]`, debug   | 110 | 153 | 196 | 293 |
+| `async fn`, release  | 93  | 116 | 144 | 269 |
+| `#[effect]`, release | 112 | 180 | 272 | 680 |
+
+Effects that are passed to effects take 145 milliseconds for 12 levels in a release build, but a second
+in a debug build. Above ten levels, each further one takes several times longer there, because of full
+debug information. The compiler checks whether a struct contains itself with ever larger type
+parameters, and compares those without remembering what it has seen. A closure that captures a generic
+argument and returns a future mentions the type of that argument four times.
+
+If you nest that many, reduce the debug information. Backtraces keep their line numbers:
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+```
+
+<details>
+<summary>The same behaviour without efekt</summary>
+
+```rust,no_run
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
+struct Later<F>(F);
+
+struct Running<X>(Pin<Box<X>>);
+
+impl<X: Future> Future for Running<X> {
+    type Output = X::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<X::Output> {
+        self.0.as_mut().poll(cx)
+    }
+}
+
+trait Start {
+    type Future: Future<Output = u32>;
+
+    fn start(self) -> Self::Future;
+}
+
+impl<X: Future<Output = u32>, F: FnOnce() -> X> Start for F {
+    type Future = X;
+
+    fn start(self) -> X {
+        self()
+    }
+}
+
+fn wrap<S: Start>(inner: Later<S>) -> Later<impl Start> {
+    Later(move || async move { Running(Box::pin(inner.0.start())).await + 1 })
+}
+
+// With full debug information, fourteen levels take a second longer to compile than three, and each
+// further one takes about four times as long.
+let program = wrap(wrap(wrap(Later(|| async { 0 }))));
+drop(program.0.start());
+```
+
+</details>
+
+**Recommendations** for code that has to be small or fast:
+
+- Lend the environment with `run_with(&app)`, or provide an `Arc`. Provide an owned environment if it is
+  small, or if the future has to own everything.
+- Prefer `#[effect]` to `Effect::from_env`, which needs a second future to lend the environment to a
+  closure. Prefer either to long chains of combinators.
+- Pass effects to effects freely. For a single transformation, `map` and `or_else` are smaller.
+- Do not hold large values across an `.await`, as in any `async fn`. Arguments count, because they
+  live until the function ends.
+- In an effectful function, avoid macros other than the standard ones above if the function is nested
+  deeply. They keep the body in a future of its own.
+
+These commands print the numbers of this section. The last one takes a few minutes, and accepts
+`--efekt PATH` to measure another checkout of `crates/efekt`:
+
+```sh
+cargo run --release -p efekt --example future_size
+cargo run --release -p efekt --example scaling
+cargo run --release -p efekt --example compile_scaling -- check debug release incremental
+```
+
+`cargo test -p efekt --test representation` checks the growth of futures and the use of the stack.
 
 ### Planned
 
@@ -791,6 +924,10 @@ None of this exists yet:
 
 - Quantitative effect grades, which would limit how often an effect uses a service.
 - Optional verification of those grades with Verus.
+
+Grades have to respect what makes the numbers above possible. They may add a type parameter or an
+associated type, but no data to a plan or a computation, no future around an effect, and no type that
+names the effect it belongs to more than once.
 
 ## Setup
 

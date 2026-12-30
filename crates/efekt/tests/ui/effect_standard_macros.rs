@@ -17,7 +17,12 @@ async fn number(value: usize) -> Result<usize, Error> {
 #[effect]
 async fn unqualified(text: &mut String) -> Result<usize, Error> {
     assert!(number(1).await? == 1);
-    assert!(number(1).await? == 1, "{} {last}", number(2).await?, last = number(3).await?,);
+    assert!(
+        number(1).await? == 1,
+        "{} {last}",
+        number(2).await?,
+        last = number(3).await?,
+    );
     debug_assert!(number(1).await? == 1,);
     assert_eq!(number(1).await?, 1);
     assert_ne!(number(1).await?, 2, "{}", number(2).await?);
