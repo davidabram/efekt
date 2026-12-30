@@ -747,7 +747,7 @@ impl Tracer {
         }
         let count = iterations::Count::of(expr, &self.variables, self.is_unsafe).map(|count| {
             let slot = self.slot();
-            **expr = Expr::Verbatim(count.wrap(expr, &slot));
+            **expr = count.wrap(expr, &slot);
             slot
         });
         self.repeat(scope, Head::For(count), body);

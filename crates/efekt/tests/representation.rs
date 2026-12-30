@@ -3,6 +3,7 @@
 //! The effects nest at most ten levels, because full debug information takes long to generate for
 //! more. The `scaling` example measures deeper programs.
 
+use std::convert::identity;
 use std::process::Command;
 use std::thread;
 
@@ -187,6 +188,55 @@ fn a_contract_costs_one_reference_for_each_service() {
         block_on(graded_sum().run_with(app)),
         block_on(sum().run_with(app))
     );
+}
+
+#[test]
+fn counting_the_iterations_of_a_loop_costs_nothing() {
+    struct Read;
+
+    const COUNT: u64 = 4;
+
+    #[service]
+    trait Numbers {
+        #[emits(Read)]
+        async fn read(&self, index: u64) -> Result<u64, u64>;
+    }
+
+    impl Numbers for u64 {
+        async fn read(&self, index: u64) -> Result<u64, u64> {
+            std::future::ready(Ok(*self + index)).await
+        }
+    }
+
+    #[derive(Environment)]
+    struct App {
+        #[provides(Numbers)]
+        numbers: u64,
+    }
+
+    macro_rules! size_with {
+        ($range:expr) => {{
+            #[effect(env = "env")]
+            #[requires(Numbers)]
+            #[effects(Read = unlimited)]
+            async fn sum(offset: u64) -> Result<u64, u64> {
+                let mut sum = 0;
+                for index in $range {
+                    sum += env.numbers().read(index + offset).await?;
+                }
+                Ok(sum)
+            }
+
+            let app = App { numbers: 1 };
+            assert_eq!(block_on(sum(0).run_with(&app)), Ok(10));
+            size_of_val(&sum(0).run_with(&app))
+        }};
+    }
+
+    assert_eq!(size_with!(0..4), size_with!(identity(0..4)));
+    assert_eq!(size_with!(0..COUNT), size_with!(identity(0..COUNT)));
+    assert_eq!(size_with!(0..=3), size_with!(identity(0..=3)));
+    assert_eq!(size_with!([0, 1, 2, 3]), size_with!(identity([0, 1, 2, 3])));
 }
 
 #[test]

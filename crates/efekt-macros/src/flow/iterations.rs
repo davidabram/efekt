@@ -13,7 +13,7 @@ use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     BinOp, Block, Expr, ExprLit, ExprPath, GenericParam, Lit, Pat, PatIdent, RangeLimits,
-    Signature, Type, UnOp,
+    Signature, Type, UnOp, parse_quote_spanned,
 };
 
 use crate::{grade, names};
@@ -134,7 +134,9 @@ impl Count {
     }
 
     /// Returns an iterator that puts its number of elements into the slot.
-    pub fn wrap(&self, iterator: &Expr, slot: &Ident) -> TokenStream {
+    ///
+    /// This is no [`Expr::Verbatim`], because the function would then need a future within its future.
+    pub fn wrap(&self, iterator: &Expr, slot: &Ident) -> Expr {
         let first = iterator.to_token_stream().into_iter().next();
         let span = first.map_or_else(Span::call_site, |token| token.span());
         let span = span.resolved_at(Span::call_site());
@@ -147,7 +149,7 @@ impl Count {
                 } else {
                     quote_spanned!(span=> ::efekt::__private::Never)
                 };
-                return quote_spanned! {span=>
+                return parse_quote_spanned! {span=>
                     ::efekt::__private::counted::<#count, #greatest, _>(#iterator, #slot)
                 };
             }
@@ -161,7 +163,7 @@ impl Count {
         let extra = u128::from(*is_inclusive);
         let positions = 0..DIGITS;
         let zero = grade::number(0, span);
-        quote_spanned! {span=>
+        parse_quote_spanned! {span=>
             {
                 const __EFEKT_ITERATIONS: u128 = {
                     let [#first, #second] = [#least, #greatest];
