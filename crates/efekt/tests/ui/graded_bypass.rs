@@ -1,6 +1,6 @@
 //! Attempts to use the environment of a graded function without being noticed.
 
-use efekt::{effect, service};
+use efekt::{Operation, effect, service, untracked};
 
 struct Read;
 
@@ -74,6 +74,39 @@ async fn awaits_a_stored_operation() -> Result<u64, String> {
     }
 }
 
+#[effect]
+async fn performs<F: Future<Output = Result<u64, String>>, G>(
+    operation: Operation<F, G>,
+) -> Result<u64, String> {
+    operation.await
+}
+
+#[effect]
+#[requires(Database)]
+#[effects()]
+async fn passes_an_operation_to_an_ungraded_function() -> Result<u64, String> {
+    performs(env.database().find_user(1)).await
+}
+
+#[effect]
+#[requires(Database)]
+#[effects()]
+async fn calls_an_operation_untracked() -> Result<u64, String> {
+    untracked(env.database().find_user(1)).await
+}
+
+#[effect]
+#[effects()]
+async fn uses_another_environment(app: &impl HasDatabase) -> Result<u64, String> {
+    app.database().find_user(1).await
+}
+
+#[effect]
+#[effects()]
+async fn provides_another_environment(app: &impl HasDatabase) -> Result<u64, String> {
+    load(1).provide(app).await
+}
+
 macro_rules! leave {
     ($value:expr) => {
         return Ok($value)
@@ -88,6 +121,45 @@ async fn leaves_in_a_macro(id: u64) -> Result<u64, String> {
         leave!(0);
     }
     load(id).await
+}
+
+macro_rules! skip {
+    ($label:lifetime) => {
+        break $label
+    };
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(1))]
+async fn skips_in_a_macro(id: u64) -> Result<u64, String> {
+    'load: {
+        if id == 0 {
+            skip!('load);
+        }
+        load(id).await?;
+    }
+    Ok(id)
+}
+
+mod harmless {
+    macro_rules! todo {
+        () => {
+            ()
+        };
+    }
+
+    pub(crate) use todo;
+}
+
+#[effect]
+#[requires(Database)]
+#[effects()]
+async fn continues_after_a_macro_that_looks_like_a_panic() -> Result<u64, String> {
+    use harmless::todo;
+
+    todo!();
+    load(1).await
 }
 
 macro_rules! find {
