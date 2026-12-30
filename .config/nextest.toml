@@ -1,0 +1,8 @@
+# nextest runs every test in its own process. The compile-fail tests share one directory, and the lock
+# of trybuild counts as abandoned if its owner stalls for 1.5 seconds. So only one of them runs at a time.
+[test-groups]
+trybuild = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(compile)"
+test-group = "trybuild"
