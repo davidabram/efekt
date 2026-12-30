@@ -38,7 +38,7 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
-| Every small program of a certain form | all 11,900 | the same | the same |
+| Every small program of a certain form | all 14,900 | the same | the same |
 
 The contracts of random programs are tried in two languages, so there are twice as many: once with the
 expressions of the first version of the generator, and once with all of them. The first one never
@@ -179,7 +179,21 @@ Copy the repository, change one rule of the checker in the copy, and point `EFEK
 it. At least one test has to fail. A mutation that does not compile, a crash and a timeout do not count
 as detected. Never commit a mutation.
 
-When these tests were written, `fast` detected 36 of 37 mutations in the order of evaluation, branches,
-loops, labels, macros, `#[cfg]`, arithmetic, combinators and accessors. The remaining one ignores a
-`break` whose label is unknown. This cannot happen in a program that compiles, so nothing can detect it.
+The last time, there were 84 mutations: 59 in the rules for loops and 25 in the order of evaluation,
+branches, labels, macros, `#[cfg]`, arithmetic, combinators and accessors. Among those for loops were one
+iteration more or less, `..` and `..=` confused, a `break`, `continue`, `return` or `?` that is ignored,
+wrong counts of nested loops, and unreachable code that counts as code without effects.
+
+| Result | Mutations |
+|---|---|
+| Detected by `fast` | 78 |
+| Detected only by the tests of `efekt` and `efekt-macros` | 5 |
+| Not detected | 1 |
+
+The remaining one lets an unlabeled `break` end a labeled block. The compiler rejects such a `break`
+(E0695), so nothing can detect it.
+
+Three of the 78 were not detected at first: a loop whose body always leaves, its last condition, and a
+jump in a guard. Two of them made the checker accept contracts that programs violate. There was no such
+mistake in the checker itself, but there was no test for it either; now there is one for each.
 
