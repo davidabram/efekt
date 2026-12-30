@@ -23,7 +23,7 @@ pub enum Unknown {}
 /// The number of iterations of a loop that states none.
 pub const UNKNOWN: Slot<Unknown> = Slot::NEW;
 
-/// The state in which nothing has occurred yet, or [`Unreachable`] if this one is.
+/// The state in which nothing has occurred yet, or `Unreachable` if this one is.
 #[must_use]
 pub fn fresh<S: Fresh>(state: &State<S>) -> State<S::Output> {
     let _ = state;
@@ -287,7 +287,7 @@ integers! {
 /// A digit of a number of iterations that a constant determines.
 ///
 /// The digit at the position 0 is the last one. For a number `n` this returns the digits of `n - 1`,
-/// and [`NEVER`] or [`TOO_MANY`] as the last one if there is no such number, or if it is too long.
+/// and `NEVER` or `TOO_MANY` as the last one if there is no such number, or if it is too long.
 #[must_use]
 pub const fn digit(iterations: u128, position: u32) -> u8 {
     let Some(repetitions) = iterations.checked_sub(1) else {
