@@ -429,13 +429,17 @@ async fn repair() -> Result<(), String> {
 
 These are the loops whose iterations it knows:
 
-| Loop                                             | Iterations                                    |
-| ------------------------------------------------ | --------------------------------------------- |
-| `for id in 0..4`, `2..6`, `1..=4`, `-2..2`       | 4. Suffixes and other notations make no difference |
-| `for id in 4..4`, `5..2`                         | None, so nothing in the loop occurs           |
-| `for id in 0..(2 + 3)`, `0..2 * BATCH`           | The result of `+`, `-`, `*`, `/` and `%`      |
-| `for id in 0..BATCH`, `1..=limits::MAX`, `0..u8::MAX` | The value of the constant, in any crate  |
-| `for id in [1, 2, 3]`                            | The number of elements                        |
+| Loop                                                  | Iterations                                         |
+| ----------------------------------------------------- | -------------------------------------------------- |
+| `for id in 0..4`, `2..6`, `1..=4`, `-2..2`            | 4. Suffixes and other notations make no difference |
+| `for id in 4..4`, `5..2`                              | None, so nothing in the loop occurs                |
+| `for id in 0..(2 + 3)`, `0..2 * BATCH`                | The result of `+`, `-`, `*`, `/` and `%`           |
+| `for id in 0..BATCH`, `1..=limits::MAX`, `0..u8::MAX` | The value of the constant, in any crate            |
+| `for id in [1, 2, 3]`                                 | The number of elements                             |
+
+The compiler evaluates the constants, so they can be as complex as you like. A range with constants has
+to contain at least one literal, like the `0` in `0..BATCH`. More than 10,000,000,000 iterations count
+as unknown.
 
 All others can have any number of iterations: `while`, `loop`, and `for` with a variable, a function
 argument, a generic parameter, a function call, or an iterator such as `(0..4).rev()`. An operation in
