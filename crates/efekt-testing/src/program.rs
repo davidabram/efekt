@@ -211,11 +211,90 @@ pub enum Expression {
     Compound(usize, Target, Box<Self>, Box<Self>),
 }
 
+impl Expression {
+    /// The parts of this expression.
+    pub fn parts(&mut self) -> Vec<&mut Self> {
+        match self {
+            Self::Number(_)
+            | Self::Decide
+            | Self::Operate(..)
+            | Self::Discard(_)
+            | Self::Call(..)
+            | Self::Combine(..)
+            | Self::Continue(_)
+            | Self::Panic
+            | Self::Hidden(_) => Vec::new(),
+            Self::If(first, second)
+            | Self::Lazy(_, first, second)
+            | Self::LetElse(first, second)
+            | Self::Pair(_, first, second)
+            | Self::Assign(first, second)
+            | Self::Compound(_, _, first, second) => vec![first, second],
+            Self::LetChain(first, second, third) => vec![first, second, third],
+            Self::Match(value, guard, arms) => {
+                let parts = [&mut **value, &mut **guard].into_iter();
+                parts.chain(arms.iter_mut()).collect()
+            }
+            Self::Block(_, statements, value) | Self::While(_, value, statements) => {
+                let value = [&mut **value].into_iter();
+                value.chain(statements).collect()
+            }
+            Self::Loop(_, statements) | Self::For(_, _, statements) => {
+                statements.iter_mut().collect()
+            }
+            Self::Break(_, value) => value.iter_mut().map(|value| &mut **value).collect(),
+            Self::Return(_, value) | Self::Wrap(_, value) | Self::Conditional(_, value) => {
+                vec![value]
+            }
+        }
+    }
+
+    /// Applies a function to the parts of this expression, their parts and so on, and to itself.
+    pub fn visit(&mut self, visitor: &mut impl FnMut(&mut Self)) {
+        for part in self.parts() {
+            part.visit(visitor);
+        }
+        visitor(self);
+    }
+}
+
 /// A list of functions, each of which can call those before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Program {
     /// The bodies of the functions. The last one is where the program starts.
     pub functions: Vec<Vec<Expression>>,
+    /// Whether the functions list their services and effects in reverse.
+    pub is_reversed: bool,
+}
+
+impl Program {
+    /// Applies a function to all expressions.
+    pub fn visit(&mut self, visitor: &mut impl FnMut(&mut Expression)) {
+        for statement in self.functions.iter_mut().flatten() {
+            statement.visit(visitor);
+        }
+    }
+
+    /// The labels of all operations, including those that never run.
+    #[must_use]
+    pub fn labels(&self) -> Vec<usize> {
+        let mut is_used = [false; LABELS];
+        self.clone().visit(&mut |expression| {
+            let labels: &[usize] = match expression {
+                Expression::Operate(Operation::Read | Operation::Cached, _)
+                | Expression::Hidden(Hidden::Read) => &[0],
+                Expression::Operate(Operation::Write, _) => &[1],
+                Expression::Operate(Operation::Fetch, _) => &[2],
+                Expression::Operate(Operation::Send, _) => &[3],
+                Expression::Operate(Operation::Synchronize, _) => &[0, 1],
+                _ => &[],
+            };
+            for label in labels {
+                is_used[*label] = true;
+            }
+        });
+        (0..LABELS).filter(|label| is_used[*label]).collect()
+    }
 }
 
 /// A scope that a `break` can leave.
@@ -243,6 +322,8 @@ struct Context {
     scopes: Vec<Scope>,
     /// How deeply expressions can still nest.
     depth: u8,
+    /// Whether almost every expression matters for the effects.
+    is_focused: bool,
 }
 
 impl Context {
@@ -291,19 +372,29 @@ impl Context {
 }
 
 /// Generates a program.
+///
+/// Half of the programs are small and full of jumps. Larger ones are often rejected for several
+/// reasons, which would hide that one of them is missing.
 #[must_use]
 pub fn draw(tc: &TestCase, largest: usize, depth: u8) -> Program {
-    let helpers = number(tc, 2);
+    let is_focused = !flag(tc);
+    let helpers = if is_focused {
+        number(tc, 3) / 3
+    } else {
+        number(tc, 2)
+    };
     let functions = (0..=helpers).map(|functions| {
         let context = Context {
             functions,
             scopes: Vec::new(),
-            depth,
+            depth: if is_focused { 2 } else { depth },
+            is_focused,
         };
-        body(tc, &context, largest)
+        body(tc, &context, if is_focused { 2 } else { largest })
     });
     Program {
         functions: functions.collect(),
+        is_reversed: flag(tc),
     }
 }
 
@@ -351,8 +442,15 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
         .filter(|(_, kind)| *kind != Kind::Block)
         .collect();
     let has_functions = context.functions > 0;
-    let greatest = if context.depth == 0 { 19 } else { 39 };
-    match number(tc, greatest) {
+    let is_jump = context.is_focused && number(tc, 3) == 3;
+    let choice = match (context.depth, context.is_focused) {
+        _ if is_jump => 3 + number(tc, 7),
+        (0, _) => number(tc, 19),
+        (2, true) => 20,
+        (_, true) => 10 + number(tc, 19),
+        _ => number(tc, 39),
+    };
+    match choice {
         0 | 1 => return Expression::Number(u8::try_from(number(tc, 3)).unwrap_or_default()),
         2 => return Expression::Discard(choose(tc, &OPERATIONS)),
         3 => {
@@ -362,7 +460,6 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
                 hidden(tc, &targets)
             };
         }
-        15 => return Expression::Decide,
         4 | 5 => return Expression::Return(!flag(tc), Box::new(operand(tc, context))),
         6..=8 if !targets.is_empty() => {
             let (label, kind) = choose(tc, &targets);
@@ -374,6 +471,7 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
         12 | 13 if has_functions => {
             return Expression::Call(number(tc, context.functions - 1), handling(tc));
         }
+        15 => return Expression::Decide,
         6..=19 => return Expression::Operate(choose(tc, &OPERATIONS), handling(tc)),
         _ => {}
     }

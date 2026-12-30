@@ -13,5 +13,6 @@ pub mod profile;
 pub mod program;
 pub mod render;
 pub mod search;
+pub mod subject;
 
 pub use program::Program;

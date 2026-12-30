@@ -28,14 +28,14 @@ static COMPILERS: AtomicUsize = AtomicUsize::new(0);
 const TIME_LIMIT: Duration = Duration::from_mins(2);
 
 /// The number of programs that are compiled together.
-const BATCH: usize = 48;
+pub const BATCH: usize = 48;
 
 /// The greatest number of compilers that run at the same time.
 const PROCESSES: usize = 8;
 
 /// The messages with which `efekt` rejects a contract. The last ones appear if a macro hides a jump or an
 /// `.await`, because `#[effect]` puts macros into closures.
-const REASONS: [&str; 11] = [
+pub const REASONS: [&str; 11] = [
     "effect budget exceeded",
     "effect count mismatch",
     "undeclared effect",
@@ -111,12 +111,20 @@ impl Subject {
     /// The functions of the program with their contracts.
     #[must_use]
     pub fn source(&self) -> String {
-        render::functions(&self.program, Form::Graded, &self.contracts).concat()
+        self.functions().concat()
+    }
+
+    /// Each function of the program with its contract.
+    #[must_use]
+    pub fn functions(&self) -> Vec<String> {
+        render::functions(&self.program, Form::Graded, &self.contracts)
     }
 }
 
 /// A compiler with a compiled `efekt`.
 pub struct Compiler {
+    /// Where all compilers of this process have their directories.
+    parent: PathBuf,
     directory: PathBuf,
     arguments: Vec<String>,
     runs: AtomicUsize,
@@ -159,12 +167,43 @@ impl Compiler {
                 }
             }
         }
+        Ok(Self::create(directory.to_owned(), arguments))
+    }
+
+    fn create(parent: PathBuf, arguments: Vec<String>) -> Self {
         let number = COMPILERS.fetch_add(1, Ordering::Relaxed);
-        Ok(Self {
-            directory: directory.join(format!("programs-{}-{number}", process::id())),
+        Self {
+            directory: parent.join(format!("programs-{}-{number}", process::id())),
+            parent,
             arguments,
             runs: AtomicUsize::new(0),
-        })
+        }
+    }
+
+    /// Compiles a library, and returns a compiler whose crates can use it with this name.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the library does not compile.
+    pub fn with_library(&self, name: &str, source: &str) -> Result<Self, Failure> {
+        let mut compiler = Self::create(self.parent.clone(), self.arguments.clone());
+        let library = Directory(compiler.directory.join("library"));
+        fs::create_dir_all(&library.0)?;
+        let options = [
+            "--crate-type=lib",
+            "--crate-name=library",
+            "--emit=metadata",
+        ];
+        let messages = compiler.compile_in(&library, source, &options)?;
+        if messages.lines().any(|message| error(message).is_some()) {
+            return Err(Failure::InvalidProgram(messages));
+        }
+        let file = compiler.directory.join("liblibrary.rmeta");
+        fs::rename(library.0.join("liblibrary.rmeta"), &file)?;
+        compiler
+            .arguments
+            .push(format!("--extern={name}={}", file.display()));
+        Ok(compiler)
     }
 
     /// The number of times the compiler was started.
@@ -441,7 +480,7 @@ pub fn in_batches<T: Sync, R: Send>(
 
 /// Writes a program into a module, and returns the line in which its last function starts.
 fn module((index, subject): (usize, &Subject)) -> (String, usize) {
-    let mut functions = render::functions(&subject.program, Form::Graded, &subject.contracts);
+    let mut functions = subject.functions();
     let last = functions.pop().unwrap_or_default();
     let mut source = format!("pub mod p{index} {{ use super::*;\n{}", functions.concat());
     let line = source.lines().count() + 1;

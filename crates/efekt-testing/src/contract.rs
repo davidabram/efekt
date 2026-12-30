@@ -1,9 +1,8 @@
 //! Contracts, and whether executions fulfill them.
 
-use std::fmt::{self, Display, Formatter};
-
 use hegel::{TestCase, generators as gs};
 
+use crate::Program;
 use crate::interpreter::{Execution, Outcome};
 use crate::program::{LABEL_NAMES, LABELS};
 
@@ -71,18 +70,18 @@ impl Contract {
 
     /// Generates a contract, which one of the executions usually violates as narrowly as possible.
     ///
-    /// Only one label has a bound. The others are unlimited, so that they give the compiler no other
-    /// reason to reject the program.
+    /// Only one label has a bound, which is one that the program mentions. The others are unlimited, so
+    /// that they give the compiler no other reason to reject the program.
     #[must_use]
-    pub fn draw(tc: &TestCase, executions: &[Execution]) -> Self {
+    pub fn draw(tc: &TestCase, program: &Program, executions: &[Execution]) -> Self {
         let number = |greatest: usize| {
             tc.draw_silent(gs::integers::<usize>().min_value(0).max_value(greatest))
         };
         let ranges = ranges(executions);
-        let occurring: Vec<_> = (0..LABELS).filter(|label| ranges[*label].1 > 0).collect();
-        let label = match occurring.len() {
+        let labels = program.labels();
+        let label = match labels.len() {
             0 => number(LABELS - 1),
-            length => occurring[number(length - 1)],
+            length => labels[number(length - 1)],
         };
         let (least, greatest) = ranges[label];
         let near = |value: usize| (value + number(2)).saturating_sub(1);
@@ -102,22 +101,23 @@ impl Contract {
     }
 }
 
-impl Display for Contract {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let mut separator = "";
-        for (name, bound) in LABEL_NAMES.iter().zip(self.0) {
+impl Contract {
+    /// The bounds as `#[effects]` states them.
+    #[must_use]
+    pub fn entries(&self) -> Vec<String> {
+        let entries = LABEL_NAMES.iter().zip(self.0);
+        let entries = entries.filter_map(|(name, bound)| {
             let bound = match bound {
-                Bound::Undeclared => continue,
+                Bound::Undeclared => return None,
                 Bound::Exactly(number) => format!("exactly({number})"),
                 Bound::AtMost(number) => format!("at_most({number})"),
                 Bound::AtLeast(number) => format!("at_least({number})"),
                 Bound::Between(least, greatest) => format!("between({least}, {greatest})"),
                 Bound::Unlimited => "unlimited".to_owned(),
             };
-            write!(formatter, "{separator}{name} = {bound}")?;
-            separator = ", ";
-        }
-        Ok(())
+            Some(format!("{name} = {bound}"))
+        });
+        entries.collect()
     }
 }
 

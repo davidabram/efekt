@@ -53,6 +53,12 @@ impl Form {
 /// Writes the functions `f0`, `f1` and so on. Only [`Form::Graded`] uses the contracts.
 #[must_use]
 pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<String> {
+    let list = |mut entries: Vec<String>| {
+        if program.is_reversed {
+            entries.reverse();
+        }
+        entries.join(", ")
+    };
     let bodies = program.functions.iter().enumerate();
     let functions = bodies.map(|(index, body)| {
         let mut text = String::new();
@@ -62,10 +68,11 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
             ""
         };
         if form != Form::Plain {
-            text.push_str("#[effect]\n#[requires(Store, Remote, Oracle)]\n");
+            let services = list(["Store", "Remote", "Oracle"].map(str::to_owned).to_vec());
+            let _ = writeln!(text, "#[effect]\n#[requires({services})]");
         }
         if form == Form::Graded {
-            let _ = writeln!(text, "#[effects({})]", contracts[index]);
+            let _ = writeln!(text, "#[effects({})]", list(contracts[index].entries()));
         }
         let _ = writeln!(
             text,
