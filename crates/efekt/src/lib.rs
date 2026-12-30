@@ -420,10 +420,11 @@ pub mod __private {
 /// - A macro that expands to a `return`, `?` or `break`, such as `bail!`, or that declares variables
 ///   for the code after it. Each macro is evaluated in a closure, so it cannot leave the function
 ///   unnoticed.
-/// - `x.await += y.await`, whose order depends on the types.
+/// - `a[x.await?] += y.await?`, and other compound assignments with an effect or a jump such as `?`,
+///   `break` or `panic!` on both sides. The types decide which side is evaluated first.
 /// - A function that calls itself. It needs a `Box`, which hides the grade.
-/// - Two services whose accessors have the same name. `env` only provides the one that is listed
-///   first.
+/// - Calling an accessor whose name two services of the function share. Each of them can be used in a
+///   function of its own.
 ///
 /// All of this works in functions without `#[effects]`.
 ///
@@ -443,6 +444,7 @@ pub mod __private {
 /// | effect budget exceeded | This operation can be one too many. |
 /// | effect count mismatch | The function can return here, before the effect has occurred often enough. |
 /// | undeclared effect | The contract does not list this effect. |
+/// | ambiguous service accessor | Two required services have accessors with this name. |
 /// | cannot establish the effect count | Nothing is known about this operation. |
 /// | type annotations needed | The contract lists the same type twice, for example through an alias. |
 ///

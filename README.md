@@ -472,6 +472,8 @@ return operations. Only an `.await` of that function can perform them. Running e
 in a macro do not compile.
 
 The compiler reports all of this in `cargo check`, and in generic functions without a caller.
+[`docs/effect-checker.md`](docs/effect-checker.md) describes how the checker works, and what its
+correctness depends on.
 
 #### What does not work with a contract
 
@@ -483,6 +485,8 @@ The compiler rejects these, and accepts them in functions without `#[effects]`:
   `vec![Box::new(|x| x)]` does not see the type that is expected of it.
 - Functions that call themselves. They need a `Box`, which hides the grade. `assume_grade` can state
   it.
+- Compound assignments such as `a[x.await?] += y.await?`, if effects or jumps such as `break` occur on
+  both sides. The types decide which side is evaluated first. Bind one of them to a variable first.
 - Methods of services without `#[emits]`. `#[emits()]` states that a method has no effects.
 
 Some correct contracts are rejected as well, because the compiler only sees the shape of the code:
@@ -493,8 +497,9 @@ Some correct contracts are rejected as well, because the compiler only sees the 
   has been loaded.
 - A number cannot depend on a value, as in `exactly(ids.len())`.
 
-If two services have accessors with the same name, `env` provides only the one that is listed first.
-Without a contract, that is an ambiguity error.
+If two services of a function have accessors with the same name, calling that accessor is an error, as
+it is without a contract. Choose another name with `#[service(accessor = "...")]`, or use each service
+in a function of its own. A third function can require both and await the two.
 
 ### Compose with combinators
 
