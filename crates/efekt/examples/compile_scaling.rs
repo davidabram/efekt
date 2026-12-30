@@ -12,7 +12,9 @@
 //! compiled. It includes Cargo, which `async fn` shows. The last column is the deepest program that
 //! compiles with the default recursion limit. The others compile with a higher one.
 //!
-//! In the shapes that begin with "steps", the depth is the number of calls in a single function.
+//! In the shapes that begin with "steps" or "branches", the depth is the number of calls or branches
+//! in a single function. "iterations" shows how many times a loop runs instead of a depth, and
+//! "services" how many services a function requires.
 //!
 //! A program that takes longer than five seconds counts as one that does not compile.
 //!
@@ -24,7 +26,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, process, thread};
 
-const DEPTHS: [usize; 6] = [1, 4, 8, 12, 20, 40];
+const DEPTHS: &[usize] = &[1, 4, 8, 12, 20, 40];
 const DEEPEST: usize = 64;
 const RUNS: usize = 3;
 const TIME_LIMIT: Duration = Duration::from_secs(5);
@@ -119,6 +121,9 @@ struct Shape {
     around: (&'static str, &'static str),
     innermost: &'static str,
     run: &'static str,
+    depths: &'static [usize],
+    /// Returns what a program needs in addition to the parts that all depths share.
+    generate: fn(usize) -> String,
 }
 
 const EFFECT: Shape = Shape {
@@ -129,14 +134,41 @@ const EFFECT: Shape = Shape {
     around: ("", ""),
     innermost: "load(1)",
     run: ".run_with(app)",
+    depths: DEPTHS,
+    generate: |_| String::new(),
 };
+
+/// Declares a number of services and a function with a contract that uses each of them.
+fn services(count: usize) -> String {
+    let mut text = String::new();
+    let list = |item: fn(usize) -> String| (0..count).map(item).collect::<String>();
+    for service in 0..count {
+        _ = write!(
+            text,
+            "struct Label{service}; #[efekt::service] trait Service{service} {{ \
+             #[emits(Label{service})] async fn call(&self) -> u32; }} \
+             impl Service{service} for Memory {{ async fn call(&self) -> u32 {{ self.0 }} }}"
+        );
+    }
+    _ = write!(
+        text,
+        "#[derive(Environment)] struct Services {{ #[provides({})] memory: Memory }} \
+         #[effect] #[requires({})] #[effects({})] async fn all() -> Result<u32, ()> {{ \
+         let mut sum = 0; {} Ok(sum) }}",
+        list(|service| format!("Service{service}, ")),
+        list(|service| format!("Service{service}, ")),
+        list(|service| format!("Label{service} = exactly(1), ")),
+        list(|service| format!("sum += env.service{service}().call().await; ")),
+    );
+    text
+}
 
 const GRADED: &str = "pub struct Read; type Once = efekt::grade!(Read = exactly(1)); \
                       fn level_0<R: HasClock>(id: u32) \
                       -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Once>> { \
                       load(id).assume_grade() }";
 
-const SHAPES: [Shape; 15] = [
+const SHAPES: [Shape; 21] = [
     Shape {
         name: "async fn",
         prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
@@ -255,6 +287,72 @@ const SHAPES: [Shape; 15] = [
         innermost: "Ok(sum) } steps()",
         ..EFFECT
     },
+    Shape {
+        name: "steps, loops",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = unlimited)] \
+                async fn steps() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("for id in 0..4 { sum += level_0(id).await?; } ", ""),
+        innermost: "Ok(sum) } steps()",
+        ..EFFECT
+    },
+    Shape {
+        name: "branches",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = at_most(100))] \
+                async fn branches() -> Result<u32, ()> { let mut sum = 0; ",
+        around: (
+            "if sum % 2 == 0 { sum += level_0(1).await?; } \
+             else if level_0(2).await? > 9 { return Ok(sum); } ",
+            "",
+        ),
+        innermost: "Ok(sum) } branches()",
+        depths: &[1, 4, 8, 16, 32],
+        ..EFFECT
+    },
+    Shape {
+        name: "nested loops",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = unlimited)] \
+                async fn nested() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("for id in 0..4 { ", "}"),
+        innermost: "sum += level_0(id).await?;",
+        run: " Ok(sum) } nested().run_with(app)",
+        depths: &[1, 2, 4, 8],
+        ..EFFECT
+    },
+    Shape {
+        name: "nested jumps",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = unlimited)] \
+                async fn nested() -> Result<u32, ()> { let mut sum = 0; ",
+        around: (
+            "for id in 0..4 { if level_0(id).await? > 9 { continue; } ",
+            "if level_0(id).await? > 9 { break; } }",
+        ),
+        innermost: "sum += level_0(id).await?;",
+        run: " Ok(sum) } nested().run_with(app)",
+        depths: &[1, 2, 4, 8],
+        ..EFFECT
+    },
+    Shape {
+        name: "iterations",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = exactly({depth}))] \
+                async fn repeat() -> Result<u32, ()> { let mut sum = 0; \
+                for id in 0..{depth} { sum += level_0(id).await.unwrap_or(1); if sum > 9 { sum = 0; } } ",
+        innermost: "Ok(sum) } repeat()",
+        depths: &[1, 10, 100, 1_000, 10_000, 1_000_000, 1_000_000_000],
+        ..EFFECT
+    },
+    Shape {
+        name: "services",
+        innermost: "async { all().run_with(&Services { memory: Memory(1) }).await }",
+        run: "",
+        depths: &[1, 5, 10, 20, 40],
+        generate: services,
+        ..EFFECT
+    },
 ];
 
 impl Shape {
@@ -265,18 +363,26 @@ impl Shape {
         }
         program.push_str(PROGRAM);
         program.push_str(self.prelude);
-        for level in 1..=depth {
+        program.push_str(&(self.generate)(depth));
+        let levels = if self.level.is_empty() { 0 } else { depth };
+        for level in 1..=levels {
             let function = self.level.replace("{level}", &level.to_string());
             program.push_str(&function.replace("{inner}", &(level - 1).to_string()));
         }
         let (before, after) = self.around;
-        let innermost = self.innermost.replace("{depth}", &depth.to_string());
-        let Self { start, run, .. } = self;
+        let repetitions = if before.is_empty() && after.is_empty() {
+            0
+        } else {
+            depth
+        };
+        let [start, innermost] =
+            [self.start, self.innermost].map(|text| text.replace("{depth}", &depth.to_string()));
         _ = write!(
             program,
-            "\nfn program(app: &App) -> impl Future<Output = Result<u32, ()>> {{ {start}{}{innermost}{}{run} }}\n",
-            before.repeat(depth),
-            after.repeat(depth),
+            "\nfn program(app: &App) -> impl Future<Output = Result<u32, ()>> {{ {start}{}{innermost}{}{} }}\n",
+            before.repeat(repetitions),
+            after.repeat(repetitions),
+            self.run,
         );
         program.replace('\'', "\"")
     }
@@ -421,27 +527,33 @@ fn main() -> io::Result<()> {
     let package = Package::create(&efekt)?;
     for mode in &modes {
         package.measure(mode, &SHAPES[0].program(1, None))?;
-        print!("\n{mode:<14}");
-        for depth in DEPTHS {
-            print!("{depth:>8}");
-        }
-        println!("{}", if *mode == modes[0] { "   deepest" } else { "" });
+        let mut depths: &[usize] = &[];
         for shape in &shapes {
+            if depths != shape.depths {
+                depths = shape.depths;
+                print!("\n{mode:<14}");
+                for depth in depths {
+                    print!(
+                        "{depth:>width$}",
+                        width = 8.max(depth.to_string().len() + 1)
+                    );
+                }
+                let has_deepest = *mode == modes[0] && depths == DEPTHS;
+                println!("{}", if has_deepest { "   deepest" } else { "" });
+            }
             print!("{:<14}", shape.name);
             let mut is_too_deep = false;
-            for depth in DEPTHS {
+            for &depth in depths {
                 let time = if is_too_deep {
                     None
                 } else {
                     package.measure(mode, &shape.program(depth, Some(4096)))?
                 };
                 is_too_deep = time.is_none();
-                match time {
-                    Some(time) => print!("{:>8}", time.as_millis()),
-                    None => print!("{:>8}", "-"),
-                }
+                let time = time.map_or("-".to_owned(), |time| time.as_millis().to_string());
+                print!("{time:>width$}", width = 8.max(depth.to_string().len() + 1));
             }
-            if *mode == modes[0] {
+            if *mode == modes[0] && depths == DEPTHS {
                 match package.deepest(shape)? {
                     DEEPEST => print!("{DEEPEST:>9}+"),
                     depth => print!("{depth:>10}"),
