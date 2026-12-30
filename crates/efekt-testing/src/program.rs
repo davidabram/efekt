@@ -65,6 +65,15 @@ pub enum Combination {
     Zip,
 }
 
+/// Every combination, the simplest one first.
+pub const COMBINATIONS: [Combination; 5] = [
+    Combination::Map,
+    Combination::MapErr,
+    Combination::AndThen,
+    Combination::OrElse,
+    Combination::Zip,
+];
+
 /// An expression that evaluates two operands from left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the names say it")]
@@ -551,14 +560,7 @@ fn hidden(tc: &TestCase, targets: &[(Option<Label>, Kind)]) -> Expression {
 }
 
 fn combination(tc: &TestCase, context: &Context) -> Expression {
-    let combinations = [
-        Combination::Map,
-        Combination::MapErr,
-        Combination::AndThen,
-        Combination::OrElse,
-        Combination::Zip,
-    ];
-    let combination = choose(tc, &combinations);
+    let combination = choose(tc, &COMBINATIONS);
     let first = number(tc, context.functions - 1);
     let second = number(tc, context.functions - 1);
     Expression::Combine(combination, first, second, handling(tc))

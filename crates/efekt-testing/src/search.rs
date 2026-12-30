@@ -7,9 +7,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::process::Command;
 use std::time::{Duration, Instant};
+use std::{env, thread};
 
 use hegel::{Hegel, Settings, TestCase};
+
+use crate::{compiler, profile};
 
 /// How long a failure is shrunk. The smallest one until then is reported.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
@@ -22,6 +26,24 @@ pub fn collect<C>(settings: Settings, draw: impl Fn(&TestCase) -> C) -> Vec<C> {
         .settings(settings)
         .run();
     cases.into_inner()
+}
+
+/// Describes how to run the current test again.
+fn reproduction() -> String {
+    let version = Command::new(env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .arg("--version")
+        .output();
+    let version = version.map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let thread = thread::current();
+    let variables = [profile::VARIABLE, compiler::SOURCE, "HEGEL_SEED"].into_iter();
+    let variables = variables
+        .filter_map(|name| env::var(name).ok().map(|value| format!("{name}={value} ")))
+        .collect::<String>();
+    format!(
+        "toolchain: {}\nreproduce: {variables}cargo test -p efekt-testing {} -- --nocapture",
+        version.as_deref().unwrap_or("unknown").trim(),
+        thread.name().unwrap_or_default(),
+    )
 }
 
 /// Shrinks the first case that fails, and reports it. Does nothing if there is none.
@@ -42,6 +64,7 @@ pub fn report<C: Debug>(
         return;
     };
     println!("the first failure, before it is shrunk:\n{first}");
+    println!("{}", reproduction());
     let results = known
         .iter()
         .map(|(case, failure)| (format!("{case:?}"), failure.clone()));

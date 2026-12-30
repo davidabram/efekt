@@ -5,7 +5,8 @@ use efekt_testing::compiler::{Decision, Subject};
 use efekt_testing::contract::Bound;
 use efekt_testing::interpreter::explore;
 use efekt_testing::program::{
-    CONDITIONS, Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS, Target, WRAPPERS,
+    COMBINATIONS, CONDITIONS, Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS,
+    Target, WRAPPERS,
 };
 use efekt_testing::subject::{UNLIMITED, compiler};
 
@@ -31,11 +32,15 @@ fn block(value: Expression) -> Expression {
 
 /// Contracts for the number of reads, which are too narrow by one.
 fn narrow_contracts(statements: Vec<Expression>) -> Vec<Subject> {
+    narrow_contracts_of_last(vec![statements])
+}
+
+fn narrow_contracts_of_last(functions: Vec<Vec<Expression>>) -> Vec<Subject> {
     let program = Program {
-        functions: vec![statements],
+        functions,
         is_reversed: false,
     };
-    let counts = explore(&program, 0).all;
+    let counts = explore(&program, program.functions.len() - 1).all;
     let greatest = counts.iter().map(|execution| execution.counts()[0]).max();
     let bounds = [
         greatest
@@ -209,6 +214,30 @@ fn an_effect_after_every_expression_matters() {
     let subjects = expressions.into_iter();
     let subjects = subjects.flat_map(|expression| narrow_contracts(vec![expression, READ]));
     reject(&subjects.collect::<Vec<_>>());
+}
+
+/// The second effect of a combinator runs only if the first one ends as the combinator requires.
+#[test]
+fn both_parts_of_every_combinator_matter() {
+    let fail = || Expression::Return(false, Box::new(number(1)));
+    let bodies = [
+        Vec::new(),
+        vec![READ],
+        vec![fail()],
+        vec![READ, fail()],
+        vec![Expression::Operate(Operation::Read, Handling::Propagate)],
+    ];
+    let mut subjects = Vec::new();
+    for combination in COMBINATIONS {
+        for first in &bodies {
+            for second in &bodies {
+                let last = Expression::Combine(combination, 0, 1, Handling::Ignore);
+                let functions = vec![first.clone(), second.clone(), vec![last]];
+                subjects.extend(narrow_contracts_of_last(functions));
+            }
+        }
+    }
+    reject(&subjects);
 }
 
 /// The minimal programs that Hegel found in an earlier version, or that led to a rule of the checker.
