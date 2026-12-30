@@ -1,0 +1,74 @@
+error[E0277]: cannot establish the number of iterations: a bound of this range is too large for `u8`
+  --> tests/ui/graded_overflowing_literals.rs:25:15
+   |
+21 | #[effect]
+   | --------- in this attribute macro expansion
+...
+25 |     for id in 0..300 {
+   |               ^ the trait `grade::iteration::Fits<u8>` is not implemented for `grade::count::Greater`
+   |
+help: the following other types implement trait `grade::iteration::Fits<T>`
+  --> src/grade/iteration.rs
+   |
+   | impl<T> Fits<T> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<T> Fits<T> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `std::ops::Range<u8>` to implement `grade::iteration::Countable<Times<0, Times<0, Times<3>>>>`
+note: required by a bound in `efekt::__private::counted`
+  --> src/grade/iteration.rs
+   |
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   |                         ^^^^^^^^^^^^ required by this bound in `counted`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: cannot establish the number of iterations: a bound of this range is too large for `u8`
+  --> tests/ui/graded_overflowing_literals.rs:36:15
+   |
+32 | #[effect]
+   | --------- in this attribute macro expansion
+...
+36 |     for id in 0..256 - 250 {
+   |               ^ the trait `grade::iteration::Fits<u8>` is not implemented for `grade::count::Greater`
+   |
+help: the following other types implement trait `grade::iteration::Fits<T>`
+  --> src/grade/iteration.rs
+   |
+   | impl<T> Fits<T> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<T> Fits<T> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `std::ops::Range<u8>` to implement `grade::iteration::Countable<Times<6, Times<5, Times<2>>>>`
+note: required by a bound in `efekt::__private::counted`
+  --> src/grade/iteration.rs
+   |
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   |                         ^^^^^^^^^^^^ required by this bound in `counted`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: cannot establish the number of iterations: a bound of this range is too large for `i8`
+  --> tests/ui/graded_overflowing_literals.rs:47:15
+   |
+43 | #[effect]
+   | --------- in this attribute macro expansion
+...
+47 |     for id in -129..=0 {
+   |               ^ the trait `grade::iteration::Fits<i8>` is not implemented for `grade::count::Greater`
+   |
+help: the following other types implement trait `grade::iteration::Fits<T>`
+  --> src/grade/iteration.rs
+   |
+   | impl<T> Fits<T> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<T> Fits<T> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `std::ops::RangeInclusive<i8>` to implement `grade::iteration::Countable<Times<8, Times<2, Times<1>>>>`
+note: required by a bound in `efekt::__private::counted`
+  --> src/grade/iteration.rs
+   |
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   |                         ^^^^^^^^^^^^ required by this bound in `counted`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

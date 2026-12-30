@@ -357,9 +357,136 @@ async fn attempt_both(first: u64, second: u64) -> Result<(), String> {
 A panic, an endless loop and a cancelled future are not results. The upper limits hold for them too,
 but the lower ones do not.
 
-**Branches and loops.** After an `if` or `match`, the compiler continues with the range that covers
-all branches. An operation in a loop has no upper limit, so its function needs `unlimited` or
-`at_least(N)`.
+**Branches.** After an `if` or `match`, the compiler continues with the range that covers all
+branches that can reach this point. It does not remember which one it was.
+
+**Loops.** The compiler multiplies if the number of iterations is part of the code:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# pub struct Write;
+# #[service]
+# pub trait Database {
+#     #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>;
+#     #[emits(Write)] async fn save_user(&self, id: u64) -> Result<(), String>;
+# }
+const BATCH: u64 = 5;
+
+/// Loads the whole batch, also if some users are missing.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(5))]
+async fn load_batch(first: u64) -> Result<Vec<u64>, String> {
+    let mut users = Vec::new();
+    for offset in 0..BATCH {
+        users.extend(env.database().find_user(first + offset).await);
+    }
+    Ok(users)
+}
+
+/// Loads two batches. If the first one fails, `?` ends the function after five reads.
+#[effect]
+#[requires(Database)]
+#[effects(Read = between(5, 10))]
+async fn load_two_batches(first: u64) -> Result<Vec<u64>, String> {
+    let mut users = load_batch(first).await?;
+    users.extend(load_batch(first + BATCH).await?);
+    Ok(users)
+}
+
+/// Tries up to four times.
+#[effect]
+#[requires(Database)]
+#[effects(Write = between(1, 4))]
+async fn save_with_retries(user: u64) -> Result<(), String> {
+    for _ in 0..=3 {
+        if env.database().save_user(user).await.is_ok() {
+            return Ok(());
+        }
+    }
+    Err("unavailable".to_owned())
+}
+
+/// Visits three records with two fields each, and saves some of them.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(6), Write = at_most(3))]
+async fn repair() -> Result<(), String> {
+    for record in [10, 20, 30] {
+        let mut sum = 0;
+        for field in 0..2 {
+            sum += env.database().find_user(record + field).await.unwrap_or(0);
+        }
+        if sum == 0 {
+            continue;
+        }
+        let _ = env.database().save_user(sum).await;
+    }
+    Ok(())
+}
+```
+
+These are the loops whose iterations it knows:
+
+| Loop                                             | Iterations                                    |
+| ------------------------------------------------ | --------------------------------------------- |
+| `for id in 0..4`, `2..6`, `1..=4`, `-2..2`       | 4. Suffixes and other notations make no difference |
+| `for id in 4..4`, `5..2`                         | None, so nothing in the loop occurs           |
+| `for id in 0..(2 + 3)`, `0..2 * BATCH`           | The result of `+`, `-`, `*`, `/` and `%`      |
+| `for id in 0..BATCH`, `1..=limits::MAX`, `0..u8::MAX` | The value of the constant, in any crate  |
+| `for id in [1, 2, 3]`                            | The number of elements                        |
+
+All others can have any number of iterations: `while`, `loop`, and `for` with a variable, a function
+argument, a generic parameter, a function call, or an iterator such as `(0..4).rev()`. An operation in
+such a loop needs `unlimited` or `at_least(N)`, unless the loop ends right after it:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(1))]
+async fn load_first_even(ids: &[u64]) -> Result<Option<u64>, String> {
+    for id in ids {
+        if id % 2 == 0 {
+            return Ok(Some(env.database().find_user(*id).await?));
+        }
+    }
+    Ok(None)
+}
+```
+
+`break`, `continue`, `return` and `?` count where they are, also with labels and within nested loops.
+A loop that can end early has a lower limit of what happens until then:
+
+```rust,compile_fail
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(4))]
+async fn load_until_missing() -> Result<u64, String> {
+    let mut sum = 0;
+    for id in 0..4 {
+        sum += env.database().find_user(id).await?;
+    }
+    Ok(sum)
+}
+```
+
+```text
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  |         sum += env.database().find_user(id).await?;
+  |                                                  ^ the function can end here
+```
+
+`between(1, 4)` is right here. `exactly(4)` is a number in the code. A count that depends on a value, as
+in `exactly(ids.len())`, is [not possible yet](#planned).
 
 **Unknown effects.** A function without `#[effects]` works as before, and nothing is known about it.
 This is not the same as `#[effects()]`, which allows no effects. A function with a contract cannot
@@ -485,16 +612,20 @@ The compiler rejects these, and accepts them in functions without `#[effects]`:
   `vec![Box::new(|x| x)]` does not see the type that is expected of it.
 - Functions that call themselves. They need a `Box`, which hides the grade. `assume_grade` can state
   it.
-- Compound assignments such as `a[x.await?] += y.await?`, if effects or jumps such as `break` occur on
-  both sides. The types decide which side is evaluated first. Bind one of them to a variable first.
+- More than three compound assignments such as `a[x.await?] += y.await?` within each other. The types
+  decide which side is evaluated first, so the contract has to hold for both orders. Bind one side to
+  a variable first.
 - Methods of services without `#[emits]`. `#[emits()]` states that a method has no effects.
 
 Some correct contracts are rejected as well, because the compiler only sees the shape of the code:
 
-- `return Ok(load_user(id).await?)` in a loop counts as unlimited, although it runs once. Leave the
-  loop with `break`, and load the user after it.
-- `if ready && load_user(id).await.is_ok() { … }` does not remember in the first branch that the user
-  has been loaded.
+- Two conditions are independent of each other, even if they are the same. After `if ready { … }`,
+  another `if ready { … }` can go the other way.
+- `while` and `loop` have no known number of iterations, even if a variable counts them.
+- `load_batch(id).await?` continues with what the contract of `load_batch` says about successes *and*
+  errors. If it is `between(1, 4)`, the compiler does not know that a success means 4.
+- An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
+  if the loop is within another loop.
 - A number cannot depend on a value, as in `exactly(ids.len())`.
 
 If two services of a function have accessors with the same name, calling that accessor is an error, as
@@ -1180,6 +1311,19 @@ to do:
 That is about one more millisecond per `.await`, also if a single function has 40 of them, and less than
 two if the contract has 16 labels. Contracts do not change how deeply functions can await each other.
 
+The number of iterations does not matter: `cargo check` takes between 52 and 59 milliseconds for a loop
+with 1 iteration, with 1,000,000 and with 1,000,000,000. Nested loops matter if each of them has a
+`break`, a `continue` and a `?`, because the compiler has to describe the inner ones for each outer one:
+
+| Nested loops                 | 1   | 2   | 4   | 8   |
+| ---------------------------- | --- | --- | --- | --- |
+| Operations only, check       | 53  | 56  | 63  | 87  |
+| With jumps, check            | 60  | 68  | 104 | 260 |
+| Operations only, release     | 102 | 106 | 122 | 160 |
+| With jumps, release          | 117 | 137 | 196 | 445 |
+
+A contract with loops needs up to 21 MB more memory for the compiler here, and nothing at run time.
+
 Effects that are passed to effects take 145 milliseconds for 12 levels in a release build, but a second
 in a debug build. Above ten levels, each further one takes several times longer there, because of full
 debug information. The compiler checks whether a struct contains itself with ever larger type
@@ -1268,10 +1412,12 @@ None of this exists yet:
 
 - Counts that depend on values, such as `Read = exactly(ids.len())`. `#[effects]` and `grade!` accept
   only literals now, so there is room for expressions.
+- Contracts that distinguish successes from errors. The [design](docs/effect-checker.md#contracts-that-depend-on-the-outcome)
+  has been tried out, but is not part of the crate.
 - Optional verification of such counts with Verus. It could also check what is trusted today: that
   the implementations of a service do what `#[emits]` says.
 
-Both have to respect what makes the numbers above possible. A grade is an associated type. It adds no
+All have to respect what makes the numbers above possible. A grade is an associated type. It adds no
 data to a plan or a computation, no future around an effect, and no type that names the effect it
 belongs to more than once.
 

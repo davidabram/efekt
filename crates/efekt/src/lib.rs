@@ -388,8 +388,31 @@ pub mod __private {
 ///   sees types: a `?` can end the function even if the error never happens.
 /// - A panic, an endless loop, and dropping the future before it completes are not normal ways to
 ///   return. The upper limits hold then too, but the lower ones do not.
-/// - An operation in a loop has no upper limit, and might not run at all. This also applies if the
-///   loop ends right after it.
+/// - An operation in a `for` occurs as often as the loop runs, if the code states the number: as a
+///   range of literals or constants such as `0..4`, `1..=RETRIES` and `0..2 * limits::BATCH`, or as an
+///   array such as `[1, 2, 3]`. `break`, `continue`, `return` and `?` can end the loop or an iteration
+///   early, which lowers the least number.
+/// - Any other loop can have any number of iterations. An operation in it has no upper limit, unless
+///   the loop ends right after it.
+///
+/// ```
+/// # use efekt::{effect, service};
+/// # pub struct Read;
+/// # #[service]
+/// # pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(Read = exactly(12))]
+/// async fn load_matrix() -> Result<u64, String> {
+///     let mut sum = 0;
+///     for row in 0..3 {
+///         for column in 0..4 {
+///             sum += env.database().find_user(row * 4 + column).await.unwrap_or(0);
+///         }
+///     }
+///     Ok(sum)
+/// }
+/// ```
 ///
 /// ## What can be awaited
 ///
@@ -422,8 +445,8 @@ pub mod __private {
 /// - A macro that expands to a `return`, `?` or `break`, such as `bail!`, or that declares variables
 ///   for the code after it. Each macro is evaluated in a closure, so it cannot leave the function
 ///   unnoticed.
-/// - `a[x.await?] += y.await?`, and other compound assignments with an effect or a jump such as `?`,
-///   `break` or `panic!` on both sides. The types decide which side is evaluated first.
+/// - More than three compound assignments such as `a[x.await?] += y.await?` within each other. The
+///   types decide which side is evaluated first, so the contract has to hold for both orders.
 /// - A function that calls itself. It needs a `Box`, which hides the grade.
 /// - Calling an accessor whose name two services of the function share. Each of them can be used in a
 ///   function of its own.

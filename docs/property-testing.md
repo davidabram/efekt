@@ -38,9 +38,11 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
-| Every small program of a certain form | all 4,700 | the same | the same |
+| Every small program of a certain form | all 11,900 | the same | the same |
 
-With 24 cores, `fast` takes about 15 seconds, `extended` 2 minutes and `stress` 20 minutes.
+The contracts of random programs are tried in two languages, so there are twice as many: once with the
+expressions of the first version of the generator, and once with all of them. The first one never
+changes, which makes [versions of the checker comparable](#measure-how-many-correct-contracts-are-accepted).
 
 `fast` is the default, so it is part of `cargo test --workspace` and `nix flake check`. Every run tries
 the same cases. Choose others with a seed:
@@ -67,8 +69,9 @@ database of failures is disabled.
 4. `render.rs` writes the program as Rust, and `compiler.rs` compiles it.
 
 A program with up to 10 decisions and 256 executions is explored completely. Others are explored up to
-these limits, and the output tells them apart. A violation that was not found only makes the test
-weaker, never wrong.
+these limits, and then with 1,000 random sequences of up to 64 decisions, because a loop may need many
+iterations to violate its contract. The output tells them apart. A violation that was not found only
+makes the test weaker, never wrong.
 
 The interpreter could be wrong too. `the_interpreter_agrees_with_compiled_programs` therefore runs the
 programs as plain `async fn` and with `#[effect]`, and compares the result and the order of all effects
@@ -89,6 +92,35 @@ A crash, a timeout or an unknown message never counts as a rejection. `compiler.
 that do. An error can also hide others, so "accepted" always means that a crate with this program
 compiled without any error.
 
+### Measure how many correct contracts are accepted
+
+`cargo test -p efekt-testing --test differential -- --nocapture` prints how many correct contracts the
+compiler accepts, separately for the programs that were explored completely, and why it rejects the
+others. `precision.rs` finds the reason by asking what somebody would believe who does not know
+something:
+
+| Cause | The contract could be violated if |
+|---|---|
+| `Loops` | a `for` had any number of iterations |
+| `Conditions` | each condition could have either result |
+| `Calls` | a function did anything that its contract allows, and every operation could fail |
+| `Several` | several of these were true |
+| `Order` | the operands of a compound assignment were evaluated in the other order |
+| `Macros` | The compiler does not see what a macro of the user expands to |
+| `LoopBody`, `Unknown` | Nothing explains it, so the output shows the program |
+
+To compare two versions, compare the `digest` first. It identifies the programs and contracts, so only
+numbers with the same digest belong together:
+
+```sh
+git worktree add ../efekt-before COMMIT
+cargo test -p efekt-testing --test differential -- --nocapture
+EFEKT_TESTING_SOURCE=$PWD/../efekt-before cargo test -p efekt-testing --test differential -- --nocapture
+```
+
+These numbers describe the random programs of the generator, which are full of jumps and macros. They
+say nothing about the share in real programs.
+
 ## The other properties
 
 - **`algebra`** compiles `grade/count.rs` of `efekt` itself, and compares random terms with ordinary
@@ -97,8 +129,12 @@ compiled without any error.
   primitive and overloaded operators. Each operand has an effect, or leaves the block or the function.
   It does the same with every branch and combinator, and with what follows an expression. It also
   contains the smallest programs that an earlier version accepted by mistake.
+
+  For loops, it also requires that the narrowest contract is *accepted*: for every way to write a range
+  with small limits, for every pair of statements in a body, and for every jump in two nested loops.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
-  other labels, or `#[requires]` in reverse. The decision has to stay the same.
+  other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
+  iterations of loops one after the other. That has to do the same, and must not be harder to accept.
 - **`services`** requires services whose accessors can have the same name.
 - **`crates`** puts the functions that a program calls into another crate with another name.
 - **`lifecycle`** creates, polls and drops effects in any order. It uses the stateful tests of Hegel.
@@ -134,7 +170,7 @@ version stays in `target/tmp`.
 4. Break the checker for this construct in a copy, and check that a test notices.
 
 Do not skip the last step. A test of the order of operands once passed with a checker that was wrong,
-because its programs were within a loop. The checker does not count iterations, so it rejected all of
+because its programs were within a loop. That checker did not count iterations, so it rejected all of
 them for that reason alone.
 
 ## Mutation tests
