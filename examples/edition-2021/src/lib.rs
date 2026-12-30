@@ -29,6 +29,27 @@ pub trait Clock {
     async fn stop(self) -> u64 where Self: Sized { 42 }
 }
 
+/// Measures several texts at the same time of day.
+#[effect]
+#[requires(Measure, Clock)]
+pub async fn measure_all(texts: &[&str]) -> Result<(usize, u64), String> {
+    let mut length = 0;
+    for text in texts {
+        length += measure(text).await?;
+    }
+    Ok((length, env.clock().now().await))
+}
+
+/// Measures one text, which cannot be empty.
+#[effect]
+#[requires(Measure)]
+pub async fn measure(text: &str) -> Result<usize, String> {
+    match env.measure().length(trim(text).await?.to_owned()).await {
+        0 => Err(String::from("empty")),
+        length => Ok(length),
+    }
+}
+
 /// Returns the longer text.
 #[effect]
 pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
@@ -48,10 +69,10 @@ pub async fn trim(text: &str) -> Result<&str, String> {
 mod tests {
     use std::cell::RefCell;
 
-    use efekt::{effect, service};
+    use efekt::{Environment, effect, service};
     use pollster::block_on;
 
-    use super::{Clock, Measure, longer, trim};
+    use super::{Clock, Measure, longer, measure_all, trim};
 
     impl Measure for () {}
 
@@ -165,6 +186,26 @@ mod tests {
 
         assert_eq!(native, ["local", "temporary", "argument"]);
         assert_eq!(effectful, native);
+    }
+
+    #[derive(Environment)]
+    struct App {
+        #[provides(Clock, Measure)]
+        services: (),
+    }
+
+    #[test]
+    fn effectful_functions_can_await_each_other() {
+        let app = App { services: () };
+
+        assert_eq!(
+            block_on(measure_all(&["a", " bc "]).run_with(&app)),
+            Ok((3, 42)),
+        );
+        assert_eq!(
+            block_on(measure_all(&["a", " "]).run_with(&app)),
+            Err(String::from("empty")),
+        );
     }
 
     #[test]

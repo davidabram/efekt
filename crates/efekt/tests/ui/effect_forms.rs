@@ -32,6 +32,22 @@ pub mod nested {
     }
 }
 
+mod aliased {
+    use efekt::effect;
+
+    type Result<T, E = &'static str> = core::result::Result<T, E>;
+
+    #[effect]
+    pub(super) async fn aliased(fail: bool) -> Result<u64> {
+        if fail { Err("failed") } else { Ok(1) }
+    }
+
+    #[effect]
+    pub(super) async fn replaced() -> Result<u64, u8> {
+        Err(1)
+    }
+}
+
 struct Counter;
 
 impl Counter {
@@ -135,4 +151,7 @@ fn main() {
         Ok("environment".to_owned()),
     );
     assert_eq!(block_on(declared(1).run()), Ok(1));
+    assert_eq!(block_on(aliased::aliased(false).run()), Ok(1));
+    assert_eq!(block_on(aliased::aliased(true).run()), Err("failed"));
+    assert_eq!(block_on(aliased::replaced().run()), Err(1));
 }

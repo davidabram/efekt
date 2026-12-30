@@ -400,3 +400,42 @@ fn nested_effects_drop_their_values_like_nested_async_fns() {
     assert_eq!(expected.dropped_suspended.len(), 5);
     assert_eq!(actual, expected);
 }
+
+macro_rules! declare_levels {
+    ($name:ident calls $next:ident $($rest:ident)*) => {
+        #[effect]
+        #[requires(Store)]
+        async fn $name(id: u64) -> Result<usize, StoreError> {
+            let length = $next(id).await?;
+            Ok(length + 1)
+        }
+
+        declare_levels!($next calls $($rest)*);
+    };
+    ($name:ident calls) => {
+        #[effect]
+        #[requires(Store)]
+        async fn $name(id: u64) -> Result<usize, StoreError> {
+            Ok(load(id).await?.len())
+        }
+    };
+}
+
+declare_levels!(first calls second third fourth fifth sixth seventh eighth ninth tenth eleventh);
+
+#[test]
+fn every_level_adds_the_same_amount_of_state() {
+    macro_rules! sizes {
+        ($($name:ident)*) => {
+            [$(size_of_val(&$name(1).run_with(&App::default()))),*]
+        };
+    }
+
+    let sizes = sizes!(ninth eighth seventh sixth fifth fourth third second first);
+    let growth: Vec<_> = sizes.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert_eq!(growth, [growth[0]; 8]);
+
+    let app = App::default();
+    assert_eq!(block_on(first(1).run_with(&app)), Ok(6 + 10));
+    assert_eq!(app.calls(), ["load 1"]);
+}

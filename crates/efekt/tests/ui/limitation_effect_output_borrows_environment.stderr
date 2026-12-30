@@ -1,0 +1,10 @@
+error: lifetime may not live long enough
+  --> tests/ui/limitation_effect_output_borrows_environment.rs:22:25
+   |
+20 | #[effect]
+   | - let's call the lifetime of this reference `'1`
+21 | #[requires(Label)]
+22 | async fn label<'a>() -> Result<&'a str, ()> {
+   |                --       ^^^^^^^^^^^^^^^^^^^ type annotation requires that `'1` must outlive `'a`
+   |                |
+   |                lifetime `'a` defined here
