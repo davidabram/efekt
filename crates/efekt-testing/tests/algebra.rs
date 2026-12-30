@@ -2,6 +2,7 @@
 
 use efekt_testing::algebra::{Flow, Term, draw_law, render};
 use efekt_testing::compiler::{Compiler, Failure, in_batches, source};
+use efekt_testing::precision::is_about_effects;
 use efekt_testing::profile::settings;
 use efekt_testing::search;
 use hegel::TestCase;
@@ -105,10 +106,7 @@ fn a_flow_is_accepted_exactly_if_its_ranges_are_allowed() {
         let results = results.map(|((flow, source), error)| {
             let is_expected = match &error {
                 None => flow.is_allowed(),
-                Some(error) => {
-                    let reasons = ["budget exceeded", "count mismatch", "undeclared effect"];
-                    !flow.is_allowed() && reasons.iter().any(|reason| error.contains(reason))
-                }
+                Some(error) => !flow.is_allowed() && is_about_effects(error),
             };
             (!is_expected).then(|| format!("{source}// the compiler says: {error:?}"))
         });

@@ -204,7 +204,10 @@ impl Parse for Bound {
 
 impl Parse for Number {
     fn parse(input: ParseStream) -> syn::Result<Self> {
-        let expression: Expr = input.parse()?;
+        let mut expression: Expr = input.parse()?;
+        while let Expr::Group(group) = expression {
+            expression = *group.expr;
+        }
         let expected = "expected a nonnegative integer literal; counts that depend on values are \
                         not supported";
         let Expr::Lit(literal) = &expression else {

@@ -58,10 +58,12 @@ fn effectful_functions_are_checked_at_compile_time() {
 fn contracts_are_checked_at_compile_time() {
     let cases = trybuild::TestCases::new();
     cases.pass("tests/ui/graded_forms.rs");
+    cases.pass("tests/ui/graded_loop_forms.rs");
     cases.compile_fail("tests/ui/graded_ambiguous_label.rs");
     cases.compile_fail("tests/ui/graded_budget_exceeded.rs");
     cases.compile_fail("tests/ui/graded_bypass.rs");
     cases.compile_fail("tests/ui/graded_count_mismatch.rs");
+    cases.compile_fail("tests/ui/graded_loops.rs");
     cases.compile_fail("tests/ui/graded_misuse.rs");
     cases.compile_fail("tests/ui/graded_undeclared_effect.rs");
     cases.compile_fail("tests/ui/graded_unknown_effect.rs");

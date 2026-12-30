@@ -229,8 +229,10 @@ pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::effect::{graded, suspended};
     pub use crate::grade::flow::{
-        Contained, Slot, after, arrive, can_end, either, leave, repeated, start, unreachable,
-        within_budget,
+        Contained, Slot, after, arrive, can_end, either, leave, start, unreachable, within_budget,
+    };
+    pub use crate::grade::iteration::{
+        Again, Counted, Never, UNKNOWN, completed, counted, digit, fresh, within,
     };
     pub use crate::outcome::Outcome;
     pub use crate::perform::{Perform, recorded};

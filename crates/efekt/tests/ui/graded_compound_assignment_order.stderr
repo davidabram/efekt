@@ -1,23 +1,133 @@
-error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
-  --> tests/ui/graded_compound_assignment_order.rs:21:46
+error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<2>`
+  --> tests/ui/graded_compound_assignment_order.rs:24:5
    |
-21 |         a[if skip { break 'end } else { 0 }] += env.database().read().await?;
-   |                                              ^^
-
-error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
-  --> tests/ui/graded_compound_assignment_order.rs:33:46
+24 |     env.database().read().await
+   |     ^^^^^^^^^^^^^^^^^^^^^^-----
+   |     |                     |
+   |     |                     required by a bound introduced by this call
+   |     exceeds the budget for `Read`
    |
-33 |         a[if skip { break 'end } else { 0 }] += env.database().read().await?;
-   |                                              ^^
-
-error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
-  --> tests/ui/graded_compound_assignment_order.rs:45:50
+   = help: the trait `grade::flow::AllowedBy<Read, AtMost<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+  --> src/grade/flow.rs
    |
-45 |         a[env.database().read().await? as usize] += if skip { break 'end } else { 1 };
-   |                                                  ^^
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `Times<2>` to implement `grade::flow::Within<Read, AtMost<Times<1>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ()), (grade::flow::Here, ())>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::within_budget`
+  --> src/grade/flow.rs
+   |
+   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
+   | where
+   |     State<S>: Allows<G, I>,
+   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
 
-error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
-  --> tests/ui/graded_compound_assignment_order.rs:55:26
+error[E0277]: effect budget exceeded: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+  --> tests/ui/graded_compound_assignment_order.rs:36:5
+   |
+36 |     env.database().read().await
+   |     ^^^^^^^^^^^^^^^^^^^^^^-----
+   |     |                     |
+   |     |                     required by a bound introduced by this call
+   |     exceeds the budget for `Read`
+   |
+   = help: the trait `grade::flow::AllowedBy<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `Times<2>` to implement `grade::flow::Within<Read, Exactly<Times<1>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, Times<2>>, ()), (grade::flow::Here, ())>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, Times<2>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::within_budget`
+  --> src/grade/flow.rs
+   |
+   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
+   | where
+   |     State<S>: Allows<G, I>,
+   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<1>`
+  --> tests/ui/graded_compound_assignment_order.rs:47:5
+   |
+47 |     Ok(a[0])
+   |     ^^------
+   |     | |
+   |     | required by a bound introduced by this call
+   |     the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Times<1>>, Times<0>, Times<1>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<1>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+warning: unreachable expression
+  --> tests/ui/graded_compound_assignment_order.rs:55:5
+   |
+50 | #[effect]
+   | --------- any code following this expression is unreachable
+...
+55 |     a[panic!() as usize] += env.database().read().await?;
+   |     ^^^^^^^^^^^^^^^^^^^^ unreachable expression
+   |
+   = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+error[E0277]: undeclared effect: `Read` is not part of the contract of this function
+  --> tests/ui/graded_compound_assignment_order.rs:55:29
    |
 55 |     a[panic!() as usize] += env.database().read().await?;
-   |                          ^^
+   |                             ^^^^^^^^^^^^^^^^^^^^^^-----
+   |                             |                     |
+   |                             |                     required by a bound introduced by this call
+   |                             performs `Read`
+   |
+   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+   = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
+help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
+  --> src/grade/flow.rs
+   |
+   | / impl<L, B, Min, Max, Least, Greatest, T> Record<L, Least, Greatest, Here>
+   | |     for (Tally<L, B, Min, Max>, T)
+   | | where
+   | |     L: ?Sized,
+   | |     Min: Add<Least>,
+   | |     Max: Add<Greatest>,
+   | |_______________________^ `(grade::flow::Tally<L, B, Min, Max>, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::Here>`
+...
+   | / impl<L, H, Least, Greatest, T, I> Record<L, Least, Greatest, There<I>> for (H, T)
+   | | where
+   | |     L: ?Sized,
+   | |     T: Record<L, Least, Greatest, I>,
+   | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
+   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<(Occurs<Read, Exactly<Times<1>>>, ()), grade::flow::Once, (_, ())>`
+note: required by a bound in `efekt::__private::after`
+  --> src/grade/flow.rs
+   |
+   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | where
+   |     State<S>: After<G, Once, I>,
+   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`

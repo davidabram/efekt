@@ -1,0 +1,383 @@
+//! How often a loop runs its body, and what has happened within and after it.
+//!
+//! The effects of a single iteration are known when the loop begins, because `#[effect]` describes
+//! the body twice: first on its own, and then after all iterations that can precede it. So the
+//! compiler multiplies once, no matter how many iterations there are.
+
+use core::marker::PhantomData;
+use core::ops::{Range, RangeInclusive};
+
+use super::count::{Add, Compare, Equal, Less, Multiply, Ordering, Product, Repeat, Sum, Trim};
+use super::flow::{Slot, State, Tally, Unreachable};
+use super::{Times, WithoutLimit};
+
+/// The body never runs.
+pub enum Never {}
+
+/// The body runs once, and then `N` more times, unless something leaves the loop.
+pub struct Again<N>(PhantomData<N>);
+
+/// The body runs any number of times.
+pub enum Unknown {}
+
+/// The number of iterations of a loop that states none.
+pub const UNKNOWN: Slot<Unknown> = Slot::NEW;
+
+/// The state in which nothing has occurred yet, or [`Unreachable`] if this one is.
+#[must_use]
+pub fn fresh<S: Fresh>(state: &State<S>) -> State<S::Output> {
+    let _ = state;
+    State::NEW
+}
+
+/// A state whose labels can be counted from the beginning.
+pub trait Fresh {
+    type Output;
+}
+
+impl Fresh for Unreachable {
+    type Output = Self;
+}
+
+impl Fresh for () {
+    type Output = Self;
+}
+
+impl<L: ?Sized, B, Min, Max, T: Fresh> Fresh for (Tally<L, B, Min, Max>, T) {
+    type Output = (Tally<L, B, Times<0>, Times<0>>, T::Output);
+}
+
+/// The state at the beginning of any iteration.
+///
+/// `before` is the state before the loop, and `iteration` what a single iteration does if another one
+/// can follow.
+#[must_use]
+pub fn within<S, D, C>(before: &State<S>, iteration: &State<D>, count: &Slot<C>) -> State<S::Within>
+where
+    S: Loop<D, C>,
+{
+    let _ = (before, iteration, count);
+    State::NEW
+}
+
+/// The state after a `for` that nothing else has left.
+#[must_use]
+pub fn completed<S, D, C>(
+    before: &State<S>,
+    iteration: &State<D>,
+    count: &Slot<C>,
+) -> State<S::Completed>
+where
+    S: Loop<D, C>,
+{
+    let _ = (before, iteration, count);
+    State::NEW
+}
+
+/// A state in which a loop can begin whose iterations do `D`.
+pub trait Loop<D, C> {
+    type Within;
+    type Completed;
+}
+
+impl<D, C> Loop<D, C> for Unreachable {
+    type Within = Self;
+    type Completed = Self;
+}
+
+impl<D, C: Iterate<(), D>> Loop<D, C> for () {
+    type Within = C::Within;
+    type Completed = C::Completed;
+}
+
+impl<H, T, D, C: Iterate<(H, T), D>> Loop<D, C> for (H, T) {
+    type Within = C::Within;
+    type Completed = C::Completed;
+}
+
+/// A number of iterations that begin in the state `S` and do `D`.
+///
+/// If `D` is [`Unreachable`], no iteration can follow another one.
+pub trait Iterate<S, D> {
+    type Within;
+    type Completed;
+}
+
+impl<S, D> Iterate<S, D> for Never {
+    type Within = Unreachable;
+    type Completed = S;
+}
+
+impl<S, N> Iterate<S, Unreachable> for Again<N> {
+    type Within = S;
+    type Completed = Unreachable;
+}
+
+impl<S> Iterate<S, Unreachable> for Unknown {
+    type Within = S;
+    type Completed = S;
+}
+
+impl<S, N> Iterate<S, ()> for Again<N> {
+    type Within = S;
+    type Completed = S;
+}
+
+impl<S> Iterate<S, ()> for Unknown {
+    type Within = S;
+    type Completed = S;
+}
+
+impl<S: Accumulate<(H, T), Self>, N, H, T> Iterate<S, (H, T)> for Again<N> {
+    type Within = S::Within;
+    type Completed = S::Completed;
+}
+
+impl<S: Accumulate<(H, T), Self>, H, T> Iterate<S, (H, T)> for Unknown {
+    type Within = S::Within;
+    type Completed = S::Completed;
+}
+
+/// A list of labels to which `C` iterations can be added that each do `D`.
+pub trait Accumulate<D, C> {
+    type Within;
+    type Completed;
+}
+
+impl<C> Accumulate<(), C> for () {
+    type Within = Self;
+    type Completed = Self;
+}
+
+impl<L, B, Min, Max, S, Least, Greatest, T, C> Accumulate<(Tally<L, B, Least, Greatest>, T), C>
+    for (Tally<L, B, Min, Max>, S)
+where
+    L: ?Sized,
+    S: Accumulate<T, C>,
+    C: Total<Least, Greatest>,
+    Min: Add<C::Least>,
+    Max: Add<C::Previous> + Add<C::Greatest>,
+{
+    type Within = (Tally<L, B, Min, Sum<Max, C::Previous>>, S::Within);
+    type Completed = (
+        Tally<L, B, Sum<Min, C::Least>, Sum<Max, C::Greatest>>,
+        S::Completed,
+    );
+}
+
+/// What several iterations do together, each of which does between `Min` and `Max`.
+pub trait Total<Min, Max> {
+    /// The least number in all iterations.
+    type Least;
+    /// The greatest number in all iterations before the last one.
+    type Previous;
+    /// The greatest number in all iterations.
+    type Greatest;
+}
+
+impl<N, Min, Max> Total<Min, Max> for Again<N>
+where
+    N: Multiply<Min> + Multiply<Max>,
+    Product<N, Min>: Add<Min>,
+    Product<N, Max>: Add<Max>,
+{
+    type Least = Sum<Product<N, Min>, Min>;
+    type Previous = Product<N, Max>;
+    type Greatest = Sum<Product<N, Max>, Max>;
+}
+
+impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
+    type Least = Times<0>;
+    type Previous = Max::Output;
+    type Greatest = Max::Output;
+}
+
+/// Returns the iterator of a loop, and remembers that it has `C` elements.
+///
+/// `L` is the greatest literal in the range, which has to fit into its type. Otherwise, a crate that
+/// allows `overflowing_literals` could turn `0..300` into the 44 iterations of a `u8`.
+pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+    iterator
+}
+
+/// An iterator whose length can be told from the way in which it is written.
+///
+/// There is no need to implement this trait.
+pub trait Countable<L> {}
+
+impl<T: Integer, L> Countable<L> for Range<T>
+where
+    L: Compare<T::Max>,
+    Ordering<L, T::Max>: Fits<T>,
+{
+}
+
+impl<T: Integer, L> Countable<L> for RangeInclusive<T>
+where
+    L: Compare<T::Max>,
+    Ordering<L, T::Max>: Fits<T>,
+{
+}
+
+impl<T, L, const N: usize> Countable<L> for [T; N] {}
+
+/// How a literal compares with the greatest number of the type `T`.
+#[diagnostic::on_unimplemented(
+    message = "cannot establish the number of iterations: a bound of this range is too large for \
+               `{T}`"
+)]
+pub trait Fits<T> {}
+
+impl<T> Fits<T> for Less {}
+
+impl<T> Fits<T> for Equal {}
+
+/// A type of integers.
+pub trait Integer {
+    /// The greatest number. The macro uses no literal that is too large for 64 bits.
+    type Max;
+}
+
+macro_rules! integers {
+    ($($(#[$condition:meta])* $integer:ty = $max:ty),* $(,)?) => {
+        $($(#[$condition])* impl Integer for $integer { type Max = $max; })*
+    };
+}
+
+/// 65,535
+type U16 = Times<5, Times<3, Times<5, Times<5, Times<6>>>>>;
+/// 32,767
+type I16 = Times<7, Times<6, Times<7, Times<2, Times<3>>>>>;
+/// 4,294,967,295
+type U32 = Times<
+    5,
+    Times<9, Times<2, Times<7, Times<6, Times<9, Times<4, Times<9, Times<2, Times<4>>>>>>>>>,
+>;
+/// 2,147,483,647
+type I32 = Times<
+    7,
+    Times<4, Times<6, Times<3, Times<8, Times<4, Times<7, Times<4, Times<1, Times<2>>>>>>>>>,
+>;
+
+integers! {
+    u8 = Times<5, Times<5, Times<2>>>,
+    i8 = Times<7, Times<2, Times<1>>>,
+    u16 = U16,
+    i16 = I16,
+    u32 = U32,
+    i32 = I32,
+    u64 = WithoutLimit,
+    i64 = WithoutLimit,
+    u128 = WithoutLimit,
+    i128 = WithoutLimit,
+    #[cfg(target_pointer_width = "16")]
+    usize = U16,
+    #[cfg(target_pointer_width = "16")]
+    isize = I16,
+    #[cfg(target_pointer_width = "32")]
+    usize = U32,
+    #[cfg(target_pointer_width = "32")]
+    isize = I32,
+    #[cfg(target_pointer_width = "64")]
+    usize = WithoutLimit,
+    #[cfg(target_pointer_width = "64")]
+    isize = WithoutLimit,
+}
+
+/// A digit of a number of iterations that a constant determines.
+///
+/// The digit at the position 0 is the last one. For a number `n` this returns the digits of `n - 1`,
+/// and [`NEVER`] or [`TOO_MANY`] as the last one if there is no such number, or if it is too long.
+#[must_use]
+pub const fn digit(iterations: u128, position: u32) -> u8 {
+    let Some(repetitions) = iterations.checked_sub(1) else {
+        return if position == 0 { NEVER } else { 0 };
+    };
+    if repetitions >= 10_u128.pow(DIGITS) {
+        return if position == 0 { TOO_MANY } else { 0 };
+    }
+    (repetitions / 10_u128.pow(position) % 10) as u8
+}
+
+/// The number of digits that a constant can have. The parameters of [`Counted`] depend on it.
+const DIGITS: u32 = 10;
+
+const NEVER: u8 = 10;
+const TOO_MANY: u8 = 11;
+
+/// The number of iterations with these digits, beginning with the last one, as [`digit`] returns them.
+pub type Counted<
+    const D0: u8,
+    const D1: u8,
+    const D2: u8,
+    const D3: u8,
+    const D4: u8,
+    const D5: u8,
+    const D6: u8,
+    const D7: u8,
+    const D8: u8,
+    const D9: u8,
+> = <Times<D0, Times<D1, Times<D2, Times<D3, Times<D4, Upper<D5, D6, D7, D8, D9>>>>>> as Count>::Output;
+
+type Upper<const D5: u8, const D6: u8, const D7: u8, const D8: u8, const D9: u8> =
+    Times<D5, Times<D6, Times<D7, Times<D8, Times<D9>>>>>;
+
+/// Digits that may have leading zeros, or that begin with [`NEVER`] or [`TOO_MANY`].
+pub trait Count {
+    type Output;
+}
+
+impl<T> Count for Times<NEVER, T> {
+    type Output = Never;
+}
+
+impl<T> Count for Times<TOO_MANY, T> {
+    type Output = Unknown;
+}
+
+macro_rules! digits {
+    ($($digit:literal)*) => {
+        $(impl<T: Trim> Count for Times<$digit, T> {
+            type Output = Again<Times<$digit, T::Output>>;
+        })*
+    };
+}
+
+digits!(0 1 2 3 4 5 6 7 8 9);
+
+#[cfg(test)]
+mod tests {
+    use super::super::flow::Slot;
+    use super::*;
+
+    macro_rules! counted {
+        ($number:expr) => {
+            Slot::<
+                Counted<
+                    { digit($number, 0) },
+                    { digit($number, 1) },
+                    { digit($number, 2) },
+                    { digit($number, 3) },
+                    { digit($number, 4) },
+                    { digit($number, 5) },
+                    { digit($number, 6) },
+                    { digit($number, 7) },
+                    { digit($number, 8) },
+                    { digit($number, 9) },
+                >,
+            >::NEW
+        };
+    }
+
+    #[test]
+    fn a_constant_becomes_a_number() {
+        let _: Slot<Never> = counted!(0);
+        let _: Slot<Again<Times<0>>> = counted!(1);
+        let _: Slot<Again<Times<9>>> = counted!(10);
+        let _: Slot<Again<Times<0, Times<1>>>> = counted!(11);
+        let _: Slot<Again<Times<0, Times<0, Times<1>>>>> = counted!(101);
+        let _: Slot<Again<Times<9, Upper<9, 9, 9, 9, 9>>>> = counted!(1_000_000);
+        let _: Slot<Unknown> = counted!(10_000_000_001);
+        let _: Slot<Unknown> = counted!(u128::MAX);
+    }
+}

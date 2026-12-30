@@ -25,15 +25,18 @@ pub enum Term {
     Min(Box<Self>, Box<Self>),
     Max(Box<Self>, Box<Self>),
     Repeat(Box<Self>),
+    /// The first factor has a value, not no limit.
+    Product(usize, Box<Self>),
 }
 
 impl Term {
     /// Generates a term.
     #[must_use]
     pub fn draw(tc: &TestCase, depth: u8) -> Self {
-        let choice = if depth == 0 { 0 } else { number(tc, 6) };
+        let choice = if depth == 0 { 0 } else { number(tc, 8) };
         let part = || Box::new(Self::draw(tc, depth - 1));
         match choice {
+            7 | 8 => Self::Product(iterations(tc), part()),
             0 | 1 => Self::Number(count(tc)),
             2 | 3 => Self::Sum(part(), part()),
             4 => Self::Min(part(), part()),
@@ -51,6 +54,7 @@ impl Term {
             Self::Min(left, right) => left.value().min(right.value()),
             Self::Max(left, right) => left.value().max(right.value()),
             Self::Repeat(term) => repeat(term.value()),
+            Self::Product(number, term) => multiply(*number, term.value()),
         }
     }
 
@@ -63,6 +67,9 @@ impl Term {
             Self::Min(left, right) => format!("Min<{}, {}>", left.render(), right.render()),
             Self::Max(left, right) => format!("Max<{}, {}>", left.render(), right.render()),
             Self::Repeat(term) => format!("<{} as Repeat>::Output", term.render()),
+            Self::Product(number, term) => {
+                format!("Product<{}, {}>", self::render(*number), term.render())
+            }
         }
     }
 }
@@ -80,7 +87,31 @@ pub fn draw_law(tc: &TestCase) -> (&'static str, Term, Term) {
     let operators: [Operator; 3] = [Term::Sum, Term::Min, Term::Max];
     let operator = operators[number(tc, 2)];
     let bound = operators[1 + number(tc, 1)];
-    match number(tc, 7) {
+    let times = |number: usize, term: &Term| Term::Product(number, Box::new(term.clone()));
+    let (few, many) = (iterations(tc), iterations(tc));
+    match number(tc, 13) {
+        8 => ("no iteration", times(0, &a), Term::Number(0)),
+        9 => ("one iteration", times(1, &a), a),
+        10 => {
+            let left = times(few + many, &a);
+            let right = apply(Term::Sum, &times(few, &a), &times(many, &a));
+            ("some iterations after others", left, right)
+        }
+        11 => {
+            let left = times(few, &times(many, &a));
+            ("nested iterations", left, times(few * many, &a))
+        }
+        12 => {
+            let left = times(many, &apply(operator, &a, &b));
+            let right = apply(operator, &times(many, &a), &times(many, &b));
+            ("iterations of a combination", left, right)
+        }
+        13 => {
+            let sum = (0..few % 5).map(|_| a.clone());
+            let sum = sum.reduce(|sum, term| apply(Term::Sum, &sum, &term));
+            let sum = sum.unwrap_or(Term::Number(0));
+            ("a sum of iterations", times(few % 5, &a), sum)
+        }
         0 => (
             "commutative",
             apply(operator, &a, &b),
@@ -144,8 +175,8 @@ pub enum Grade {
 pub enum Step {
     /// An operation.
     Once(Grade),
-    /// An operation in a loop.
-    Repeated(Grade),
+    /// A `for` that completes this number of iterations, or an unknown one.
+    Loop(Option<usize>, Vec<Self>),
     /// Two branches.
     Either(Vec<Self>, Vec<Self>),
     /// The end of the function.
@@ -227,7 +258,7 @@ impl Flow {
             "pub fn {name}() {{\nlet s = start::<{}>();\n",
             list(&entries)
         );
-        render_steps(&self.steps, &mut text);
+        render_steps(&self.steps, false, &mut text);
         text + "can_end(&s);\n}\n"
     }
 }
@@ -240,6 +271,7 @@ struct Walk<'a> {
     peaks: [usize; LABELS],
     /// Whether some effect exceeds its bound, or is not declared.
     is_exceeded: bool,
+    is_in_loop: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -249,6 +281,7 @@ impl<'a> Walk<'a> {
             ranges: Some([(0, 0); LABELS]),
             peaks: [0; LABELS],
             is_exceeded: false,
+            is_in_loop: false,
         };
         walk.follow(steps);
         walk
@@ -257,8 +290,8 @@ impl<'a> Walk<'a> {
     fn follow(&mut self, steps: &[Step]) {
         for step in steps {
             match step {
-                Step::Once(grade) => self.charge(grade, false, false),
-                Step::Repeated(grade) => self.charge(grade, true, true),
+                Step::Once(grade) => self.charge(grade, false),
+                Step::Loop(count, steps) => self.repeat(*count, steps),
                 Step::Either(left, right) => {
                     let start = self.ranges;
                     self.follow(left);
@@ -277,7 +310,48 @@ impl<'a> Walk<'a> {
         }
     }
 
-    fn charge(&mut self, grade: &Grade, is_optional: bool, is_repeated: bool) {
+    /// Follows as many iterations as can differ from each other.
+    ///
+    /// Each state must be allowed that some iteration can reach. The states of the first and the last
+    /// iteration include all others. The contract has to list each effect of an iteration, unless the
+    /// loop is unreachable and not within another one.
+    fn repeat(&mut self, count: Option<usize>, steps: &[Step]) {
+        if !self.is_in_loop && self.ranges.is_none() {
+            return;
+        }
+        let unlimited = Contract(self.contract.0.map(|bound| match bound {
+            Bound::Undeclared => bound,
+            _ => Bound::Unlimited,
+        }));
+        let mut iteration = Walk::new(&unlimited, &[]);
+        iteration.is_in_loop = true;
+        iteration.follow(steps);
+        self.is_exceeded |= iteration.is_exceeded;
+        let iteration = iteration.ranges;
+        let (Some(before), true) = (self.ranges, count != Some(0)) else {
+            return;
+        };
+        let add = |least: usize, greatest: usize| {
+            let iteration = iteration.unwrap_or_default();
+            Some(std::array::from_fn(|label| {
+                let ((min, max), (first, last)) = (before[label], iteration[label]);
+                let min = min.saturating_add(multiply(least, first));
+                (min, max.saturating_add(multiply_unlimited(greatest, last)))
+            }))
+        };
+        let previous = count.map_or(WITHOUT_LIMIT, |count| count - 1);
+        self.ranges = add(0, previous);
+        let is_in_loop = std::mem::replace(&mut self.is_in_loop, true);
+        self.follow(steps);
+        self.is_in_loop = is_in_loop;
+        self.ranges = match (iteration, count) {
+            (None, Some(_)) => None,
+            (_, Some(count)) => add(count, count),
+            (_, None) => add(0, WITHOUT_LIMIT),
+        };
+    }
+
+    fn charge(&mut self, grade: &Grade, is_optional: bool) {
         match grade {
             Grade::List(entries) => {
                 let Some(ranges) = &mut self.ranges else {
@@ -286,11 +360,6 @@ impl<'a> Walk<'a> {
                 for (label, bound) in entries {
                     let (least, greatest) = bound.range();
                     let least = if is_optional { 0 } else { least };
-                    let greatest = if is_repeated {
-                        repeat(greatest)
-                    } else {
-                        greatest
-                    };
                     let range = &mut ranges[*label];
                     range.0 = range.0.saturating_add(least);
                     range.1 = range.1.saturating_add(greatest);
@@ -300,11 +369,37 @@ impl<'a> Walk<'a> {
                 }
             }
             Grade::Then(first, second) => {
-                self.charge(first, is_optional, is_repeated);
-                self.charge(second, is_optional, is_repeated);
+                self.charge(first, is_optional);
+                self.charge(second, is_optional);
             }
-            Grade::Optional(grade) => self.charge(grade, true, is_repeated),
+            Grade::Optional(grade) => self.charge(grade, true),
         }
+    }
+}
+
+/// Generates the number of iterations of a loop.
+fn iterations(tc: &TestCase) -> usize {
+    match number(tc, 3) {
+        0 | 1 => number(tc, 4),
+        2 => number(tc, 120),
+        _ => 10_usize.pow(u32::try_from(number(tc, 6)).unwrap_or_default()) - number(tc, 1),
+    }
+}
+
+fn multiply(number: usize, value: usize) -> usize {
+    match (number, value) {
+        (0, _) => 0,
+        (_, WITHOUT_LIMIT) => WITHOUT_LIMIT,
+        _ => number * value,
+    }
+}
+
+/// Like [`multiply`], but the first factor can also be no limit.
+fn multiply_unlimited(number: usize, value: usize) -> usize {
+    if number == WITHOUT_LIMIT {
+        repeat(value)
+    } else {
+        multiply(number, value)
     }
 }
 
@@ -335,10 +430,13 @@ fn count(tc: &TestCase) -> usize {
 fn draw_steps(tc: &TestCase, depth: u8) -> Vec<Step> {
     let length = number(tc, 3);
     let steps = (0..length).map(|_| match number(tc, if depth == 0 { 6 } else { 9 }) {
-        0..=3 => Step::Once(draw_grade(tc, 2)),
-        4 | 5 => Step::Repeated(draw_grade(tc, 2)),
+        0..=5 => Step::Once(draw_grade(tc, 2)),
         6 => Step::Unreachable,
-        _ => Step::Either(draw_steps(tc, depth - 1), draw_steps(tc, depth - 1)),
+        7 => Step::Either(draw_steps(tc, depth - 1), draw_steps(tc, depth - 1)),
+        _ => {
+            let count = (number(tc, 3) > 0).then(|| iterations(tc));
+            Step::Loop(count, draw_steps(tc, depth - 1))
+        }
     });
     steps.collect()
 }
@@ -397,25 +495,46 @@ fn render_grade(grade: &Grade) -> String {
     }
 }
 
-fn render_steps(steps: &[Step], text: &mut String) {
+/// Renders the steps of a loop without comparing their effects with the contract.
+fn render_unchecked(steps: &[Step], text: &mut String) {
+    let mut checked = String::new();
+    render_steps(steps, true, &mut checked);
+    let lines = checked
+        .lines()
+        .filter(|line| !line.starts_with("within_budget"));
+    text.extend(lines.flat_map(|line| [line, "\n"]));
+}
+
+fn render_steps(steps: &[Step], is_in_loop: bool, text: &mut String) {
     for step in steps {
         let _ = match step {
-            Step::Once(grade) | Step::Repeated(grade) => {
-                let function = match step {
-                    Step::Once(_) => "after",
-                    _ => "repeated",
-                };
+            Step::Once(grade) => {
+                let grade = render_grade(grade);
                 writeln!(
                     text,
-                    "let g = Slot::<{}>::NEW;\nlet s = {function}(&s, &g);\nwithin_budget(&s, &g);",
-                    render_grade(grade),
+                    "let g = Slot::<{grade}>::NEW;\nlet s = after(&s, &g);\nwithin_budget(&s, &g);",
                 )
+            }
+            Step::Loop(count, steps) => {
+                let count = match count {
+                    None => "UNKNOWN".to_owned(),
+                    Some(0) => "Slot::<Never>::NEW".to_owned(),
+                    Some(count) => format!("Slot::<Again<{}>>::NEW", render(count - 1)),
+                };
+                if !is_in_loop {
+                    text.push_str("let f = fresh(&s);\n");
+                }
+                let _ = writeln!(text, "let n = {count};\nlet i = {{\nlet s = f;");
+                render_unchecked(steps, text);
+                text.push_str("s\n};\nlet b = s;\nlet s = within(&b, &i, &n);\n{\n");
+                render_steps(steps, true, text);
+                writeln!(text, "}}\nlet s = completed(&b, &i, &n);")
             }
             Step::Either(left, right) => {
                 text.push_str("let l = {\n");
-                render_steps(left, text);
+                render_steps(left, is_in_loop, text);
                 text.push_str("s\n};\nlet r = {\n");
-                render_steps(right, text);
+                render_steps(right, is_in_loop, text);
                 writeln!(text, "s\n}};\nlet s = either(&l, &r);")
             }
             Step::Unreachable => writeln!(text, "let s = unreachable();"),

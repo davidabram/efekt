@@ -105,12 +105,12 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         imports,
         accessor_traits,
     } = Requirements::take(&mut attrs)?;
-    let contract = Contract::take(&mut attrs, &mut block)?;
     let is_used = options.environment.is_some() || !accessor_traits.is_empty();
     let Environment {
         variable,
         parameter,
     } = options.environment.unwrap_or_default();
+    let contract = Contract::take(&mut attrs, &mut sig, &variable, &mut block)?;
     if is_used {
         check_variable(&variable, &mut sig)?;
     }
@@ -218,11 +218,16 @@ struct Contract {
 
 impl Contract {
     /// Removes the contract from the attributes of a function, and prepares the body for it.
-    fn take(attributes: &mut Vec<Attribute>, body: &mut Block) -> syn::Result<Option<Self>> {
+    fn take(
+        attributes: &mut Vec<Attribute>,
+        signature: &mut Signature,
+        environment: &Ident,
+        body: &mut Block,
+    ) -> syn::Result<Option<Self>> {
         let Some(grade) = Grade::take_contract(attributes)? else {
             return Ok(None);
         };
-        let flow = Flow::trace(body, &grade)?;
+        let flow = Flow::trace(signature, environment, body, &grade)?;
         Ok(Some(Self { grade, flow }))
     }
 

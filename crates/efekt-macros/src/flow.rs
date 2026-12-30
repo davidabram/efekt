@@ -9,8 +9,12 @@
 //! it is not understood.
 //!
 //! [`Tracer`] is the only place that knows which expressions change the control flow, and in which
-//! order the parts of an expression are evaluated. [`Expressions`] finds all expressions without that
-//! knowledge, so that an expression that the tracer overlooks is an error as well.
+//! order the parts of an expression are evaluated. It turns a body into [`Steps`], which then turn
+//! into calls. [`Expressions`] finds all expressions without that knowledge, so that an expression
+//! that the tracer overlooks is an error as well.
+
+mod iterations;
+mod steps;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
@@ -19,10 +23,13 @@ use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprBinary,
-    ExprBreak, ExprConst, ExprGroup, ExprMatch, ExprParen, Ident, Item, Lifetime, Local, LocalInit,
-    Macro, Pat, PatGuard, Stmt, StmtMacro, Type, parse_quote, parse_quote_spanned,
+    ExprConst, ExprForLoop, ExprGroup, ExprLit, ExprMatch, ExprParen, ExprUnary, Ident, Item,
+    Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Safety, Signature, Stmt, StmtMacro,
+    Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
+use self::iterations::Variables;
+use self::steps::{Branch, Condition, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
 use crate::{capture, invocation, names};
 
@@ -36,13 +43,22 @@ pub struct Flow {
 
 impl Flow {
     /// Lets a body record its operations, and describes when it performs them.
-    pub fn trace(body: &mut Block, contract: &Grade) -> syn::Result<Self> {
+    pub fn trace(
+        signature: &mut Signature,
+        environment: &Ident,
+        body: &mut Block,
+        contract: &Grade,
+    ) -> syn::Result<Self> {
         Parenthesize.visit_block_mut(body);
         let expected = Expressions::count(body);
-        let mut tracer = Tracer::default();
+        let mut tracer = Tracer {
+            variables: Variables::of(signature, body, environment),
+            is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
+            ..Tracer::default()
+        };
         let end = end_of(body);
         tracer.block(body);
-        tracer.can_end(end);
+        tracer.push(Kind::CanEnd(end));
         if tracer.error.is_none() && tracer.expressions != expected {
             let message = "this function contains an expression whose effects cannot be tracked";
             tracer.report(Error::new(Span::call_site(), message));
@@ -51,19 +67,10 @@ impl Flow {
             Some(error) => Err(error),
             None => Ok(Self {
                 slots: tracer.slots,
-                checks: {
-                    let state = state(Span::call_site());
-                    let checks = tracer.checks;
-                    quote!(let #state = ::efekt::__private::start::<#contract>(); #checks)
-                },
+                checks: steps::describe(&tracer.steps, contract),
             }),
         }
     }
-}
-
-/// The variable that holds the current state.
-fn state(span: Span) -> Ident {
-    names::variable("state", span)
 }
 
 /// The code that a message of the compiler refers to.
@@ -214,19 +221,12 @@ fn has_limits(expression: &Expr) -> bool {
     )
 }
 
-/// An operation or a `break`, with the conditions under which it is compiled.
-#[derive(Clone)]
-struct Slot {
-    name: Ident,
-    place: Place,
-    conditions: Vec<Attribute>,
-}
-
-/// A label that a `break` can refer to.
-struct Label {
-    name: Lifetime,
-    /// Every `break` that leaves the block, or nothing if the label belongs to a loop.
-    breaks: Option<Vec<Slot>>,
+/// A loop or a block that a jump can lead to.
+struct Scope {
+    /// Identifies the scope within the function.
+    number: usize,
+    label: Option<Ident>,
+    is_loop: bool,
 }
 
 /// What a macro is used for.
@@ -235,24 +235,31 @@ enum Usage {
     Value,
 }
 
+/// How deeply compound assignments whose order matters can be nested in each other.
+///
+/// Each of them is described in both orders, so the description doubles with each level.
+const ORDERS: usize = 3;
+
 #[derive(Default)]
 struct Tracer {
+    /// The declarations of the slots.
     slots: TokenStream,
     /// The number of slots.
     count: usize,
-    /// The statements that describe the current scope.
-    checks: TokenStream,
+    /// What happens in the current part of the function.
+    steps: Steps,
     /// The `#[cfg]` attributes that apply to the current expression.
     conditions: Vec<Attribute>,
-    /// The number of `conditions` that already apply to the current scope.
+    /// The number of `conditions` that already apply to the current part.
     inherited: usize,
-    /// The operations in the current loop, including those of its inner loops.
-    repeated: Option<Vec<Slot>>,
-    labels: Vec<Label>,
+    /// The loops and blocks around the current expression.
+    scopes: Vec<Scope>,
+    /// The number of scopes so far.
+    scope_count: usize,
+    variables: Variables,
+    is_unsafe: bool,
     /// The number of expressions that have been described.
     expressions: usize,
-    /// The number of places so far where an effect can occur or the control flow can change.
-    events: usize,
     /// The number of operations so far.
     awaits: usize,
     error: Option<Error>,
@@ -270,19 +277,37 @@ impl Tracer {
         self.report(Error::new_spanned(tokens, message));
     }
 
-    /// Adds a statement to the description of the current scope.
-    fn emit(&mut self, statement: &TokenStream) {
-        let conditions = &self.conditions[self.inherited..];
-        self.checks.extend(quote!(#(#conditions)* #statement));
+    fn push(&mut self, kind: Kind) {
+        let conditions = self.conditions[self.inherited..].to_vec();
+        self.steps.push(Step { conditions, kind });
     }
 
-    /// Describes a part that is not necessarily executed.
-    fn scope(&mut self, describe: impl FnOnce(&mut Self)) -> TokenStream {
-        let outer = std::mem::take(&mut self.checks);
+    /// Returns the steps of a part instead of adding them to the current one.
+    fn part(&mut self, describe: impl FnOnce(&mut Self)) -> Steps {
+        let outer = std::mem::take(&mut self.steps);
         let inherited = std::mem::replace(&mut self.inherited, self.conditions.len());
         describe(self);
         self.inherited = inherited;
-        std::mem::replace(&mut self.checks, outer)
+        std::mem::replace(&mut self.steps, outer)
+    }
+
+    /// Returns the steps of a part that a jump can lead to, and the number of its scope.
+    fn scope(
+        &mut self,
+        label: Option<&syn::Label>,
+        is_loop: bool,
+        describe: impl FnOnce(&mut Self),
+    ) -> (usize, Steps) {
+        let number = self.scope_count;
+        self.scope_count += 1;
+        self.scopes.push(Scope {
+            number,
+            label: label.map(|label| label.name.ident.unraw()),
+            is_loop,
+        });
+        let steps = self.part(describe);
+        self.scopes.pop();
+        (number, steps)
     }
 
     fn with_conditions<'a>(
@@ -299,84 +324,16 @@ impl Tracer {
         self.conditions.truncate(length);
     }
 
-    fn slot(&mut self, place: Place) -> Slot {
-        self.events += 1;
+    /// Declares a slot. What it holds becomes known where the body uses it.
+    fn slot(&mut self) -> Ident {
         let name = names::variable(&format!("slot{}", self.count), Span::call_site());
         self.count += 1;
-        let conditions = self.conditions.clone();
+        let conditions = &self.conditions;
         self.slots.extend(quote! {
             #(#conditions)*
             let #name = ::efekt::__private::Slot::NEW;
         });
-        Slot {
-            name,
-            place,
-            conditions,
-        }
-    }
-
-    /// Requires that the function can end in the current state.
-    fn can_end(&mut self, place: Place) {
-        self.events += 1;
-        let check = place.call("can_end", &[&state(Span::call_site())]);
-        self.emit(&quote!(#check;));
-    }
-
-    /// Marks the code that follows as not executed.
-    fn diverge(&mut self) {
-        self.events += 1;
-        let state = state(Span::call_site());
-        self.emit(&quote!(let #state = ::efekt::__private::unreachable();));
-    }
-
-    /// Joins the current state with the state of a part that is not necessarily executed.
-    fn optional(&mut self, describe: impl FnOnce(&mut Self)) {
-        let checks = self.scope(describe);
-        let state = state(Span::call_site());
-        self.emit(&quote! {
-            let #state = ::efekt::__private::either(&#state, &{ #checks #state });
-        });
-    }
-
-    /// Adds an operation to the current state, and compares the result with the budget.
-    fn perform(&mut self, function: &str, operation: &Slot) {
-        let Slot {
-            name,
-            place,
-            conditions,
-        } = operation;
-        let state = state(Span::call_site());
-        let next = place.call(function, &[&state, name]);
-        let check = place.call("within_budget", &[&state, name]);
-        self.emit(&quote! {
-            #(#conditions)*
-            let #state = #next;
-            #(#conditions)*
-            #check;
-        });
-    }
-
-    /// Describes a loop.
-    ///
-    /// Its operations are added before its body, so that the state is right wherever the body leaves
-    /// the loop. Loops within a loop have nothing to add to that.
-    fn repeat(&mut self, label: Option<&syn::Label>, describe: impl FnOnce(&mut Self)) {
-        let is_outermost = self.repeated.is_none();
-        self.repeated.get_or_insert_default();
-        self.labels.extend(label.map(|label| Label {
-            name: label.name.clone(),
-            breaks: None,
-        }));
-        let checks = self.scope(describe);
-        if label.is_some() {
-            self.labels.pop();
-        }
-        if is_outermost {
-            for operation in self.repeated.take().unwrap_or_default() {
-                self.perform("repeated", &operation);
-            }
-        }
-        self.emit(&quote!({ #checks }));
+        name
     }
 
     fn block(&mut self, block: &mut Block) {
@@ -423,11 +380,18 @@ impl Tracer {
         if let Some(LocalInit { expr, diverge, .. }) = init {
             self.expression(expr);
             if let Some((_, alternative)) = diverge {
-                let checks = self.scope(|tracer| tracer.expression(alternative));
-                self.emit(&quote!({ #checks }));
+                self.aside(|tracer| tracer.expression(alternative));
             }
         }
         self.pattern(pat);
+    }
+
+    /// Describes a part after which the function does not continue here, or that has no effect.
+    fn aside(&mut self, describe: impl FnOnce(&mut Self)) {
+        let steps = self.part(describe);
+        if !steps.is_empty() {
+            self.push(Kind::Aside(steps));
+        }
     }
 
     fn expressions<'a>(&mut self, expressions: impl IntoIterator<Item = &'a mut Expr>) {
@@ -447,58 +411,53 @@ impl Tracer {
         match expression {
             Expr::Await(operation) => {
                 self.expression(&mut operation.base);
-                let slot = self.slot(Place::of(operation));
-                let name = &slot.name;
+                let place = Place::of(operation);
+                let slot = self.slot();
                 let base = &operation.base;
                 let span = Place::of(base).first.resolved_at(Span::call_site());
                 *operation.base =
-                    parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #name));
+                    parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot));
                 self.awaits += 1;
-                match &mut self.repeated {
-                    Some(repeated) => repeated.push(slot),
-                    None => self.perform("after", &slot),
-                }
+                self.push(Kind::Perform { slot, place });
             }
             Expr::Binary(operation) => self.binary(operation),
             Expr::Block(block) => match &block.label {
                 Some(label) => {
-                    let name = label.name.clone();
-                    self.labeled_block(name, &mut block.block);
+                    let block = &mut block.block;
+                    let (scope, steps) =
+                        self.scope(Some(label), false, |tracer| tracer.block(block));
+                    if !steps.is_empty() {
+                        self.push(Kind::Block { scope, steps });
+                    }
                 }
                 None => self.block(&mut block.block),
             },
-            Expr::Break(jump) => self.leave(jump),
-            Expr::Continue(_) => self.diverge(),
-            Expr::ForLoop(iteration) => {
-                self.expression(&mut iteration.expr);
-                self.repeat(iteration.label.as_ref(), |tracer| {
-                    tracer.pattern(&mut iteration.pat);
-                    tracer.block(&mut iteration.body);
-                });
+            Expr::Break(jump) => {
+                self.expressions(jump.expr.as_deref_mut());
+                self.jump(jump.label.as_ref(), false);
             }
+            Expr::Continue(jump) => self.jump(jump.label.as_ref(), true),
+            Expr::ForLoop(iteration) => self.iterate(iteration),
             Expr::If(branch) => {
-                self.expression(&mut branch.cond);
-                let then = self.scope(|tracer| tracer.block(&mut branch.then_branch));
-                let otherwise = self.scope(|tracer| {
+                let condition = self.condition(&mut branch.cond);
+                let then = self.part(|tracer| tracer.block(&mut branch.then_branch));
+                let otherwise = self.part(|tracer| {
                     if let Some((_, otherwise)) = &mut branch.else_branch {
                         tracer.expression(otherwise);
                     }
                 });
-                let state = state(Span::call_site());
-                self.emit(&quote! {
-                    let #state = ::efekt::__private::either(
-                        &{ #then #state },
-                        &{ #otherwise #state },
-                    );
-                });
+                self.branch(condition, then, otherwise);
             }
             Expr::Let(condition) => {
                 self.expression(&mut condition.expr);
                 self.pattern(&mut condition.pat);
             }
-            Expr::Loop(iteration) => self.repeat(iteration.label.as_ref(), |tracer| {
-                tracer.block(&mut iteration.body);
-            }),
+            Expr::Loop(iteration) => {
+                let label = iteration.label.as_ref();
+                let (scope, body) =
+                    self.scope(label, true, |tracer| tracer.block(&mut iteration.body));
+                self.repeat(scope, Head::Loop, body);
+            }
             Expr::Macro(invocation) => {
                 let attributes = &invocation.attrs;
                 let contained = self.contain(&invocation.mac, &Usage::Value);
@@ -511,18 +470,28 @@ impl Tracer {
             Expr::Match(selection) => self.selection(selection),
             Expr::Return(exit) => {
                 self.expressions(exit.expr.as_deref_mut());
-                self.can_end(Place::at(exit.return_token.span));
-                self.diverge();
+                self.push(Kind::CanEnd(Place::at(exit.return_token.span)));
+                self.push(Kind::Diverge);
             }
             Expr::Try(exit) => {
                 self.expression(&mut exit.expr);
-                self.can_end(Place::at(exit.question_token.span));
+                self.push(Kind::CanEnd(Place::at(exit.question_token.span)));
             }
-            Expr::Unsafe(block) => self.block(&mut block.block),
-            Expr::While(iteration) => self.repeat(iteration.label.as_ref(), |tracer| {
-                tracer.expression(&mut iteration.cond);
-                tracer.block(&mut iteration.body);
-            }),
+            Expr::Unsafe(block) => {
+                let is_unsafe = std::mem::replace(&mut self.is_unsafe, true);
+                self.block(&mut block.block);
+                self.is_unsafe = is_unsafe;
+            }
+            Expr::While(iteration) => {
+                let mut condition = Condition::unknown();
+                let (scope, body) = self.scope(iteration.label.as_ref(), true, |tracer| {
+                    condition = tracer.condition(&mut iteration.cond);
+                    tracer.block(&mut iteration.body);
+                });
+                if !body.is_empty() || !condition.is_unknown() {
+                    self.repeat(scope, Head::While(condition), body);
+                }
+            }
             _ => self.operands(expression),
         }
     }
@@ -587,8 +556,8 @@ impl Tracer {
         } = operation;
         match op {
             BinOp::And(_) | BinOp::Or(_) => {
-                self.expression(left);
-                self.optional(|tracer| tracer.expression(right));
+                let condition = self.connective(left, op, right);
+                self.branch(condition, Steps::new(), Steps::new());
             }
             BinOp::Add(_)
             | BinOp::Sub(_)
@@ -616,116 +585,204 @@ impl Tracer {
     /// Describes an assignment such as `a += b`.
     ///
     /// The compiler evaluates `b` first if the operator is a primitive one, and `a` if it is not.
-    /// Only the types tell which one it is. The order does not matter if nothing happens in one of
-    /// the operands.
+    /// Only the types tell which one it is, so the contract has to hold in both cases.
     fn compound_assignment(&mut self, left: &mut Expr, operator: &BinOp, right: &mut Expr) {
-        let before = self.events;
-        self.expression(left);
-        let between = self.events;
-        self.expression(right);
-        if before != between && between != self.events {
+        let left = self.part(|tracer| tracer.expression(left));
+        let right = self.part(|tracer| tracer.expression(right));
+        if !steps::depend_on_order(&left, &right) {
+            for Step { conditions, kind } in right.into_iter().chain(left) {
+                self.with_conditions(&conditions, |tracer| tracer.push(kind));
+            }
+            return;
+        }
+        if steps::orders(&left).max(steps::orders(&right)) >= ORDERS {
             let message = "cannot establish the order of effects in this compound assignment, \
                            because the types decide which operand is evaluated first; evaluate the \
                            operands in separate statements";
             self.unsupported(operator, message);
         }
+        self.push(Kind::AnyOrder(left, right));
+    }
+
+    /// Describes an expression that decides what follows.
+    fn condition(&mut self, expression: &mut Expr) -> Condition {
+        if !attributes(expression).is_empty() {
+            return Condition::Evaluate(self.part(|tracer| tracer.expression(expression)));
+        }
+        match expression {
+            Expr::Binary(ExprBinary {
+                left,
+                op: op @ (BinOp::And(_) | BinOp::Or(_)),
+                right,
+                ..
+            }) => {
+                self.expressions += 1;
+                self.connective(left, op, right)
+            }
+            Expr::Group(ExprGroup { expr, .. }) | Expr::Paren(ExprParen { expr, .. }) => {
+                self.expressions += 1;
+                self.condition(expr)
+            }
+            Expr::Lit(ExprLit {
+                lit: Lit::Bool(literal),
+                ..
+            }) => {
+                self.expressions += 1;
+                Condition::Known(literal.value)
+            }
+            Expr::Unary(ExprUnary {
+                op: UnOp::Not(_),
+                expr,
+                ..
+            }) => {
+                self.expressions += 1;
+                match self.condition(expr) {
+                    condition if condition.is_unknown() => condition,
+                    condition => Condition::Not(Box::new(condition)),
+                }
+            }
+            _ => Condition::Evaluate(self.part(|tracer| tracer.expression(expression))),
+        }
+    }
+
+    /// Describes `left && right` or `left || right`.
+    fn connective(&mut self, left: &mut Expr, operator: &BinOp, right: &mut Expr) -> Condition {
+        let left = Box::new(self.condition(left));
+        let right = Box::new(self.condition(right));
+        match operator {
+            _ if left.is_unknown() && right.is_unknown() => Condition::unknown(),
+            BinOp::And(_) => Condition::And(left, right),
+            _ => Condition::Or(left, right),
+        }
+    }
+
+    fn branch(&mut self, condition: Condition, then: Steps, otherwise: Steps) {
+        match condition {
+            Condition::Evaluate(steps) if then.is_empty() && otherwise.is_empty() => {
+                self.steps.extend(steps);
+            }
+            condition => self.push(Kind::If(condition, then, otherwise)),
+        }
     }
 
     fn selection(&mut self, selection: &mut ExprMatch) {
         self.expression(&mut selection.expr);
-        let joined = names::variable("joined", Span::call_site());
-        let state = state(Span::call_site());
-        let arms = self.scope(|tracer| {
-            tracer.emit(&quote!(let #joined = ::efekt::__private::unreachable();));
-            for Arm {
+        let arms = selection.arms.iter_mut().map(|arm| {
+            let Arm {
                 attrs, pat, body, ..
-            } in &mut selection.arms
-            {
-                tracer.with_conditions(&*attrs, |tracer| {
-                    let checks = tracer.scope(|tracer| {
+            } = arm;
+            let conditions = attrs
+                .iter()
+                .filter(|attribute| capture::is_condition(attribute));
+            let conditions = conditions.cloned().collect();
+            let mut steps = Steps::new();
+            self.with_conditions(&*attrs, |tracer| {
+                steps = tracer.part(|tracer| {
+                    if let Pat::Guard(PatGuard { pat, guard, .. }) = pat {
                         tracer.pattern(pat);
-                        tracer.expression(body);
-                    });
-                    tracer.emit(&quote! {
-                        let #joined = ::efekt::__private::either(&#joined, &{ #checks #state });
-                    });
+                        tracer.guard(guard);
+                    } else {
+                        tracer.pattern(pat);
+                    }
+                    tracer.expression(body);
                 });
-            }
+            });
+            Branch { conditions, steps }
         });
-        self.emit(&quote!(let #state = { #arms #joined };));
+        let arms: Vec<_> = arms.collect();
+        if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
+            self.push(Kind::Either(arms));
+        }
     }
 
-    /// Describes the guards in a pattern.
-    ///
-    /// A guard can be evaluated any number of times, once for each alternative that matches, so it
-    /// cannot perform an operation.
+    /// Describes the guards in a pattern, which are not necessarily evaluated.
     fn pattern(&mut self, pattern: &mut Pat) {
         let mut guards = Guards(Vec::new());
         guards.visit_pat_mut(pattern);
         for guard in guards.0 {
-            let checks = self.scope(|tracer| {
-                let awaits = tracer.awaits;
-                let original = guard.clone();
-                tracer.expression(guard);
-                if tracer.awaits != awaits {
-                    let message = "`#[effects]` does not support `.await` in a guard; use an `if` \
-                                   within the arm instead";
-                    tracer.unsupported(&original, message);
-                }
-            });
-            self.emit(&quote!({ #checks }));
+            self.aside(|tracer| tracer.guard(guard));
         }
     }
 
-    fn labeled_block(&mut self, name: Lifetime, block: &mut Block) {
-        self.labels.push(Label {
-            name,
-            breaks: Some(Vec::new()),
-        });
-        let checks = self.scope(|tracer| tracer.block(block));
-        let state = state(Span::call_site());
-        self.emit(&quote!(let #state = { #checks #state };));
-        let breaks = self.labels.pop().and_then(|label| label.breaks);
-        for jump in breaks.into_iter().flatten() {
-            let Slot {
-                name, conditions, ..
-            } = jump;
-            self.emit(&quote! {
-                #(#conditions)*
-                let #state = ::efekt::__private::either(
-                    &#state,
-                    &::efekt::__private::arrive(&#name),
-                );
-            });
-        }
-    }
-
-    /// Describes a `break`, which matters only if it leaves a block that is not a loop.
+    /// Describes a guard.
     ///
-    /// Several blocks around the `break` can have a label with this name. The innermost one is the
-    /// target, unless one of the names comes from a macro. Names do not tell where they come from, so
-    /// each of these blocks counts as a target.
-    fn leave(&mut self, jump: &mut ExprBreak) {
-        self.expressions(jump.expr.as_deref_mut());
-        if let Some(name) = &jump.label {
-            let slot = self.slot(Place::at(name.span()));
-            let mut is_known = false;
-            for label in &mut self.labels {
-                if label.name.ident.unraw() == name.ident.unraw() {
-                    is_known = true;
-                    if let Some(breaks) = &mut label.breaks {
-                        breaks.push(slot.clone());
-                    }
-                }
-            }
-            if !is_known {
-                self.unsupported(name, "`#[effects]` cannot find the label of this `break`");
-            }
-            let slot = &slot.name;
-            let state = state(Span::call_site());
-            self.emit(&quote!(::efekt::__private::leave(&#state, &#slot);));
+    /// A guard can be evaluated any number of times, once for each alternative that matches, so it
+    /// cannot perform an operation.
+    fn guard(&mut self, guard: &mut Expr) {
+        let awaits = self.awaits;
+        let original = guard.clone();
+        self.expression(guard);
+        if self.awaits != awaits {
+            let message = "`#[effects]` does not support `.await` in a guard; use an `if` within \
+                           the arm instead";
+            self.unsupported(&original, message);
         }
-        self.diverge();
+    }
+
+    fn repeat(&mut self, scope: usize, head: Head, body: Steps) {
+        self.push(Kind::Loop(Loop {
+            scope,
+            head,
+            body,
+            conditions: self.conditions.clone(),
+        }));
+    }
+
+    /// Describes a `for`, and finds out how often it runs its body.
+    fn iterate(&mut self, iteration: &mut ExprForLoop) {
+        let ExprForLoop {
+            label,
+            pat,
+            expr,
+            body,
+            ..
+        } = iteration;
+        self.expression(expr);
+        let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
+            tracer.pattern(pat);
+            tracer.block(body);
+        });
+        if body.is_empty() {
+            return;
+        }
+        let count = iterations::Count::of(expr, &self.variables, self.is_unsafe).map(|count| {
+            let slot = self.slot();
+            **expr = Expr::Verbatim(count.wrap(expr, &slot));
+            slot
+        });
+        self.repeat(scope, Head::For(count), body);
+    }
+
+    /// Describes a `break` or a `continue`.
+    ///
+    /// Several scopes around the jump can have a label with this name. The innermost one is the
+    /// target, unless one of the names comes from a macro. Names do not tell where they come from, so
+    /// each of these scopes counts as a target.
+    fn jump(&mut self, label: Option<&Lifetime>, is_continue: bool) {
+        let scopes: Vec<_> = if let Some(label) = label {
+            let name = Some(label.ident.unraw());
+            let scopes = self.scopes.iter().filter(|scope| scope.label == name);
+            scopes.map(|scope| scope.number).collect()
+        } else {
+            let innermost = self.scopes.iter().rfind(|scope| scope.is_loop);
+            innermost.map(|scope| scope.number).into_iter().collect()
+        };
+        if let Some(label) = label
+            && scopes.is_empty()
+        {
+            let message = if is_continue {
+                "`#[effects]` cannot find the label of this `continue`"
+            } else {
+                "`#[effects]` cannot find the label of this `break`"
+            };
+            self.unsupported(label, message);
+        }
+        self.push(Kind::Jump(Jump {
+            scopes,
+            is_continue,
+            conditions: self.conditions.clone(),
+        }));
+        self.push(Kind::Diverge);
     }
 
     /// Keeps a macro from changing the control flow without being noticed.
@@ -740,7 +797,7 @@ impl Tracer {
             self.unsupported(&token, message);
         }
         if invocation::is_standard(&invocation.path, &invocation::DIVERGING) {
-            self.diverge();
+            self.push(Kind::Diverge);
             return parse_quote! {
                 match (|| -> ::core::convert::Infallible { #invocation })() {}
             };
@@ -839,7 +896,10 @@ mod tests {
 
     fn trace(mut body: Block) -> syn::Result<(Block, Flow)> {
         let contract = Grade::take_contract(&mut vec![parse_quote!(#[effects()])])?;
-        let flow = Flow::trace(&mut body, &contract.expect("a contract"))?;
+        let mut signature = parse_quote!(async fn example(parameter: usize));
+        let environment = parse_quote!(env);
+        let contract = contract.expect("a contract");
+        let flow = Flow::trace(&mut signature, &environment, &mut body, &contract)?;
         Ok((body, flow))
     }
 
@@ -903,16 +963,29 @@ mod tests {
     }
 
     #[test]
-    fn loops_repeat_all_of_their_operations_before_their_exits() {
+    fn an_iteration_is_described_on_its_own_before_its_loop() {
         let body = parse_quote!({
             for id in ids {
-                while more() {
-                    load(id).await?;
-                }
+                load(id).await?;
             }
         });
-        let expected = ["start", "repeated", "within_budget", "can_end", "can_end"];
-        assert_eq!(calls(body), expected);
+        let iteration = ["start", "fresh", "after"];
+        let repetition = ["within", "UNKNOWN", "after", "within_budget", "can_end"];
+        let end = ["completed", "UNKNOWN", "can_end"];
+        assert_eq!(calls(body), [&iteration[..], &repetition, &end].concat());
+    }
+
+    #[test]
+    fn the_description_of_nested_loops_does_not_grow_exponentially() {
+        let length = |depth| {
+            let body = (0..depth).fold(
+                quote!(load().await?;),
+                |body, _| quote!(for id in 0..4 { #body if skip { continue; } }),
+            );
+            calls(parse_quote!({ #body })).len()
+        };
+        let (short, long) = (length(5), length(10));
+        assert!(long < 5 * short, "{short} calls, {long} calls");
     }
 
     #[test]
@@ -937,12 +1010,8 @@ mod tests {
     }
 
     #[test]
-    fn the_order_of_a_compound_assignment_matters_if_something_happens_in_both_operands() {
-        let expected = "cannot establish the order of effects in this compound assignment, because \
-                        the types decide which operand is evaluated first; evaluate the operands \
-                        in separate statements";
-        let events: [Expr; 7] = [
-            parse_quote!(load().await),
+    fn a_compound_assignment_is_described_in_both_orders_if_an_operand_can_be_skipped() {
+        let exits: [Expr; 9] = [
             parse_quote!(load()?),
             parse_quote!(return load()),
             parse_quote!({ break 'block }),
@@ -952,7 +1021,14 @@ mod tests {
                 _ if load()? => 1,
                 _ => 2,
             }),
+            parse_quote!(loop {}),
+            parse_quote!({
+                while true {}
+                1
+            }),
+            parse_quote!(match never {}),
         ];
+        let operation: Expr = parse_quote!(save().await);
         let operators: [BinOp; 10] = [
             parse_quote!(+=),
             parse_quote!(-=),
@@ -965,17 +1041,42 @@ mod tests {
             parse_quote!(<<=),
             parse_quote!(>>=),
         ];
+        let operations = |assignment: TokenStream| {
+            let body = parse_quote!({ 'a: loop { 'block: { #assignment } } });
+            let is_operation = |call: &&String| **call == "within_budget";
+            calls(body).iter().filter(is_operation).count()
+        };
         for operator in operators {
-            for left in &events {
-                for right in &events {
-                    let assignment = quote!(a[#left] #operator #right;);
-                    let body = parse_quote!({ 'block: { #assignment } });
-                    assert_eq!(message(body), expected, "{assignment}");
+            for exit in &exits {
+                assert_eq!(operations(quote!(a[#exit] #operator #operation;)), 2);
+                assert_eq!(operations(quote!(a[#operation] #operator #exit;)), 2);
+                for other in &exits {
+                    let assignment = quote!(a[#exit] #operator #other;);
+                    let body = parse_quote!({ 'a: loop { 'block: { #assignment } } });
+                    let orders = calls(body).into_iter().filter(|call| call == "either");
+                    assert!(orders.count() > 0, "{assignment}");
                 }
-                let _ = calls(parse_quote!({ 'block: { a[#left] #operator f(1); } }));
-                let _ = calls(parse_quote!({ 'block: { a[f(1)] #operator #left; } }));
             }
+            assert_eq!(operations(quote!(a[#operation] #operator #operation;)), 2);
+            assert_eq!(operations(quote!(a[f(1)] #operator #operation;)), 1);
         }
+    }
+
+    #[test]
+    fn compound_assignments_cannot_be_nested_too_deeply() {
+        let nested = |depth| {
+            let assignment = quote!(a[load()?] += save().await);
+            let assignment = (0..depth).fold(
+                assignment,
+                |inner, _| quote!(a[load()?] += { #inner; save().await }),
+            );
+            trace(parse_quote!({ #assignment; }))
+        };
+        assert!(nested(2).is_ok());
+        let expected = "cannot establish the order of effects in this compound assignment, because \
+                        the types decide which operand is evaluated first; evaluate the operands \
+                        in separate statements";
+        assert_eq!(nested(3).err().expect("an error").to_string(), expected);
     }
 
     #[test]
@@ -1017,7 +1118,7 @@ mod tests {
                     }
                 }
             })),
-            1
+            2
         );
         assert_eq!(
             message(parse_quote!({

@@ -73,6 +73,52 @@ impl<N> Add<N> for WithoutLimit {
     type Output = Self;
 }
 
+/// The product of two numbers.
+///
+/// `100 * 7` takes as long as `7 * 7`, because this multiplies one digit after the other.
+pub trait Multiply<N> {
+    type Output;
+}
+
+pub type Product<M, N> = <M as Multiply<N>>::Output;
+
+impl<N> Multiply<N> for () {
+    type Output = Times<0>;
+}
+
+impl<T: Multiply<N>, N> Multiply<N> for Times<0, T>
+where
+    T::Output: Shift,
+{
+    type Output = <T::Output as Shift>::Output;
+}
+
+/// This number ten times.
+pub trait Shift {
+    type Output;
+}
+
+impl Shift for Times<0> {
+    type Output = Self;
+}
+
+impl<const DIGIT: u8, T> Shift for Times<0, Times<DIGIT, T>> {
+    type Output = Times<0, Self>;
+}
+
+impl Shift for WithoutLimit {
+    type Output = Self;
+}
+
+/// A digit from 1 to 9 that a number can be multiplied with.
+pub trait Several<N> {
+    type Output;
+}
+
+impl<N> Several<N> for Digit<1> {
+    type Output = N;
+}
+
 /// The sum of any number of repetitions.
 pub trait Repeat {
     type Output;
@@ -244,8 +290,26 @@ macro_rules! digits {
                 type Output = <Sum<Times<$previous, T>, N> as Increment>::Output;
             }
 
+            impl<T: Multiply<N>, N> Multiply<N> for Times<$digit, T>
+            where
+                T::Output: Shift,
+                Digit<$digit>: Several<N>,
+                <T::Output as Shift>::Output: Add<<Digit<$digit> as Several<N>>::Output>,
+            {
+                type Output =
+                    Sum<<T::Output as Shift>::Output, <Digit<$digit> as Several<N>>::Output>;
+            }
+
             impl<T> Repeat for Times<$digit, T> {
                 type Output = WithoutLimit;
+            }
+
+            impl<T> Shift for Times<$digit, T> {
+                type Output = Times<0, Self>;
+            }
+
+            impl<T: Trim> Trim for Times<$digit, T> {
+                type Output = Times<$digit, T::Output>;
             }
 
             impl Previous for Digit<$digit> {
@@ -265,6 +329,64 @@ digits! {
     6 => 7,
     7 => 8,
     8 => 9,
+}
+
+macro_rules! several {
+    ($($digit:literal = $left:literal + $right:literal),* $(,)?) => {
+        $(
+            impl<N> Several<N> for Digit<$digit>
+            where
+                Digit<$left>: Several<N>,
+                Digit<$right>: Several<N>,
+                <Digit<$left> as Several<N>>::Output: Add<<Digit<$right> as Several<N>>::Output>,
+            {
+                type Output = Sum<
+                    <Digit<$left> as Several<N>>::Output,
+                    <Digit<$right> as Several<N>>::Output,
+                >;
+            }
+        )*
+    };
+}
+
+several! {
+    2 = 1 + 1,
+    3 = 2 + 1,
+    4 = 2 + 2,
+    5 = 4 + 1,
+    6 = 3 + 3,
+    7 = 6 + 1,
+    8 = 4 + 4,
+    9 = 8 + 1,
+}
+
+/// A list of digits, possibly with leading zeros.
+pub trait Trim {
+    type Output;
+}
+
+impl Trim for () {
+    type Output = Self;
+}
+
+impl<T: Trim> Trim for Times<0, T>
+where
+    T::Output: Untrimmed,
+{
+    type Output = <T::Output as Untrimmed>::Output;
+}
+
+/// The number of tens after a digit 0, which is left out if it is 0 as well.
+pub trait Untrimmed {
+    type Output;
+}
+
+impl Untrimmed for () {
+    type Output = Self;
+}
+
+impl<const DIGIT: u8, T> Untrimmed for Times<DIGIT, T> {
+    type Output = Times<0, Self>;
 }
 
 #[cfg(test)]
@@ -314,6 +436,37 @@ mod tests {
             Sum<Times<0>, WithoutLimit> = WithoutLimit,
             Sum<N99, WithoutLimit> = WithoutLimit,
             Sum<WithoutLimit, WithoutLimit> = WithoutLimit,
+        }
+    }
+
+    #[test]
+    fn numbers_are_multiplied_with_a_carry() {
+        same! {
+            Product<Times<0>, N12> = Times<0>,
+            Product<N12, Times<0>> = Times<0>,
+            Product<N100, Times<0>> = Times<0>,
+            Product<Times<1>, N12> = N12,
+            Product<N12, Times<1>> = N12,
+            Product<Times<3>, Times<4>> = N12,
+            Product<Times<4>, Times<3>> = N12,
+            Product<N10, N10> = N100,
+            Product<Times<2>, N99> = N198,
+            Product<N99, Times<2>> = N198,
+            Product<N99, N99> = Times<1, Times<0, Times<8, Times<9>>>>,
+            Product<Times<0>, WithoutLimit> = Times<0>,
+            Product<Times<1>, WithoutLimit> = WithoutLimit,
+            Product<N100, WithoutLimit> = WithoutLimit,
+        }
+    }
+
+    #[test]
+    fn leading_zeros_are_removed() {
+        same! {
+            <() as Trim>::Output = (),
+            <Times<0> as Trim>::Output = (),
+            <Times<0, Times<0>> as Trim>::Output = (),
+            <Times<2, Times<1, Times<0, Times<0>>>> as Trim>::Output = N12,
+            <Times<0, Times<0, Times<1>>> as Trim>::Output = N100,
         }
     }
 

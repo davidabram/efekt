@@ -5,8 +5,8 @@
 
 use core::marker::PhantomData;
 
-use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Repeat, Select, Sum};
-use super::{Bound, Occurs, Optional, Then, Times};
+use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Select, Sum};
+use super::{Bound, Occurs, Optional, Then, Times, WithoutLimit};
 use crate::{Effect, Planned};
 
 /// The grade of an operation, which the compiler infers where the operation is awaited.
@@ -33,7 +33,7 @@ impl<G> Copy for Slot<G> {}
 pub struct State<S>(PhantomData<S>);
 
 impl<S> State<S> {
-    const NEW: Self = Self(PhantomData);
+    pub(super) const NEW: Self = Self(PhantomData);
 }
 
 impl<S> Clone for State<S> {
@@ -61,18 +61,6 @@ pub fn start<G: Contract>() -> State<G::Start> {
 pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
 where
     State<S>: After<G, Once, I>,
-{
-    state.next()
-}
-
-/// The state during and after a loop that contains the operation.
-#[must_use]
-pub fn repeated<S, G, I>(
-    state: &State<S>,
-    _: &Slot<G>,
-) -> <State<S> as After<G, Repeated, I>>::Output
-where
-    State<S>: After<G, Repeated, I>,
 {
     state.next()
 }
@@ -212,9 +200,6 @@ pub enum Once {}
 /// An operation that is executed once or not at all.
 pub enum Skippable {}
 
-/// An operation that is executed any number of times.
-pub enum Repeated {}
-
 /// The range that remains of an operation that is executed in a certain way.
 pub trait Mode<Least, Greatest> {
     type Min;
@@ -231,11 +216,6 @@ impl<Least, Greatest> Mode<Least, Greatest> for Skippable {
     type Max = Greatest;
 }
 
-impl<Least, Greatest: Repeat> Mode<Least, Greatest> for Repeated {
-    type Min = Times<0>;
-    type Max = Greatest::Output;
-}
-
 /// How a part that can be skipped is executed.
 pub trait Skip {
     type Output;
@@ -246,10 +226,6 @@ impl Skip for Once {
 }
 
 impl Skip for Skippable {
-    type Output = Self;
-}
-
-impl Skip for Repeated {
     type Output = Self;
 }
 
@@ -342,8 +318,7 @@ impl<S, I, J, L, B, G> Respects<S, (I, J)> for (Occurs<L, B>, G)
 where
     L: ?Sized,
     S: Find<L, I>,
-    S::Max: Compare<<S::Bound as Bound>::Max>,
-    Ordering<S::Max, <S::Bound as Bound>::Max>: AllowedBy<L, S::Bound, S::Max>,
+    S::Max: Within<L, S::Bound>,
     G: Respects<S, J>,
 {
 }
@@ -377,16 +352,43 @@ impl<L, B, Min, Max, T> WithinBudget for (Tally<L, B, Min, Max>, T)
 where
     L: ?Sized,
     B: Bound,
-    Max: Compare<B::Max>,
-    Ordering<Max, B::Max>: AllowedBy<L, B, Max>,
+    Max: Within<L, B>,
     T: WithinBudget,
 {
 }
 
+/// A greatest number of occurrences that the bound `B` of the label `L` allows.
+pub trait Within<L: ?Sized, B> {}
+
+impl<L, B, const DIGIT: u8, T> Within<L, B> for Times<DIGIT, T>
+where
+    L: ?Sized,
+    B: Bound,
+    Self: Compare<B::Max>,
+    Ordering<Self, B::Max>: AllowedBy<L, B, Self>,
+{
+}
+
+impl<L: ?Sized, B: Bound> Within<L, B> for WithoutLimit where B::Max: AllowsAny<L, B> {}
+
+/// The greatest number of occurrences of the bound `B`, if there is no limit.
+#[diagnostic::on_unimplemented(
+    message = "cannot establish a finite effect bound: `{L}` is declared as `{B}`, but may occur \
+               any number of times",
+    label = "`{L}` has no upper bound here",
+    note = "an operation in a loop counts for every iteration; their number is known only for \
+            ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`",
+    note = "declare `{L}` as `unlimited` or `at_least(N)` if there is no limit"
+)]
+pub trait AllowsAny<L: ?Sized, B> {}
+
+impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+
 /// How the greatest number of occurrences compares with the declared one.
 #[diagnostic::on_unimplemented(
     message = "effect budget exceeded: `{L}` is declared as `{B}`, but may occur `{Max}`",
-    label = "exceeds the budget for `{L}`"
+    label = "exceeds the budget for `{L}`",
+    note = "an operation in a loop counts for every iteration"
 )]
 pub trait AllowedBy<L: ?Sized, B, Max> {}
 
