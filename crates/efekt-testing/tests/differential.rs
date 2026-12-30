@@ -2,7 +2,7 @@
 
 use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::interpreter::{Execution, explore};
-use efekt_testing::precision::Report;
+use efekt_testing::precision::{Report, digest};
 use efekt_testing::profile::settings;
 use efekt_testing::program::{self, Dialect};
 use efekt_testing::render::Form;
@@ -103,8 +103,9 @@ fn verify(dialect: Dialect) -> Report {
     let checked = check(&compiler, drawn.clone());
     let report = Report::new(&checked).unwrap_or_else(|failure| panic!("{failure}"));
     println!(
-        "{dialect:?} programs: {}, compilations: {}\n{report}",
-        checked.len(),
+        "{dialect:?} programs: {}, digest: {:016x}, compilations: {}\n{report}",
+        drawn.len(),
+        digest(&drawn),
         compiler.runs()
     );
     let known: Vec<_> = drawn.into_iter().zip(checked.iter().map(mistake)).collect();

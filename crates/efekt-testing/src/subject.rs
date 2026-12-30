@@ -5,7 +5,7 @@ use hegel::TestCase;
 use crate::Program;
 use crate::compiler::{Compiler, Decision, Subject};
 use crate::contract::{Bound, Contract};
-use crate::interpreter::{Execution, explore};
+use crate::interpreter::{Execution, Ignorance, explore, imagine};
 use crate::program::{self, Dialect, LABELS};
 
 /// A contract that allows everything.
@@ -51,10 +51,14 @@ impl Subject {
     #[must_use]
     pub fn violation(&self) -> Option<String> {
         let last = self.program.functions.len() - 1;
-        let executions = explore(&self.program, last).all;
-        let mut executions = executions.iter();
-        let violation = executions.find(|execution| !self.contracts[last].allows(execution));
-        violation.map(Execution::describe)
+        let is_violation = |execution: &Execution| !self.contracts[last].allows(execution);
+        let executions = explore(&self.program, last);
+        let violation = executions.all.into_iter().find(is_violation);
+        let violation = violation.or_else(|| {
+            let mut others = imagine(&self.program, &self.contracts, Ignorance::default());
+            (!executions.is_exhaustive).then(|| others.find(is_violation))?
+        });
+        violation.as_ref().map(Execution::describe)
     }
 
     /// What is wrong with a decision of the compiler about this program.

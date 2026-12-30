@@ -18,7 +18,7 @@ pub enum Cause {
     Loops,
     /// That a condition always has the same result, or the same one as another condition.
     Conditions,
-    /// What another function does beyond its contract, for example that it always fails.
+    /// What an operation does beyond its contract, for example that it never fails.
     Calls,
     /// More than one of these.
     Several,
@@ -32,44 +32,47 @@ pub enum Cause {
     Unknown,
 }
 
-/// The number of executions that are imagined for each kind of ignorance.
-const ATTEMPTS: u64 = 1_000;
-
-/// The number of decisions in an imagined execution.
-const LENGTH: usize = 64;
-
 /// Explains why the compiler rejects a correct contract with this message.
 #[must_use]
 pub fn cause(subject: &Subject, message: &str) -> Cause {
     if message.contains("cannot establish the order of effects") {
         return Cause::Order;
     }
-    let is_about_effects = ["effect budget", "effect count", "undeclared effect"]
-        .iter()
-        .any(|reason| message.contains(reason));
-    if !is_about_effects {
+    if !is_about_effects(message) {
         return Cause::Macros;
     }
-    let ignorance = |loops, conditions, calls| Ignorance {
-        calls,
-        conditions,
-        loops,
-    };
-    let candidates = [
-        (Cause::Loops, ignorance(true, false, false)),
-        (Cause::Conditions, ignorance(false, true, false)),
-        (Cause::Calls, ignorance(false, false, true)),
-        (Cause::Several, ignorance(false, true, true)),
-        (Cause::Several, ignorance(true, true, false)),
-        (Cause::Several, ignorance(true, true, true)),
-    ];
-    let mut candidates = candidates.into_iter();
-    let cause = candidates.find(|(_, ignorance)| is_violated(subject, *ignorance));
-    match cause {
-        Some((cause, _)) => cause,
+    let mut combinations: Vec<u32> = (1..16).collect();
+    combinations.sort_by_key(|combination| combination.count_ones());
+    let combination = combinations.into_iter().find(|combination| {
+        let ignorance = Ignorance {
+            loops: combination & 1 != 0,
+            conditions: combination & 2 != 0,
+            calls: combination & 4 != 0,
+            orders: combination & 8 != 0,
+        };
+        is_violated(subject, ignorance)
+    });
+    match combination {
+        Some(1) => Cause::Loops,
+        Some(2) => Cause::Conditions,
+        Some(4) => Cause::Calls,
+        Some(8) => Cause::Order,
+        Some(_) => Cause::Several,
         None if has_loop(subject) => Cause::LoopBody,
         None => Cause::Unknown,
     }
+}
+
+/// Whether the compiler rejects a contract, and not something else.
+#[must_use]
+pub fn is_about_effects(message: &str) -> bool {
+    let reasons = [
+        "effect budget exceeded",
+        "finite effect bound",
+        "effect count mismatch",
+        "undeclared effect",
+    ];
+    reasons.iter().any(|reason| message.contains(reason))
 }
 
 fn has_loop(subject: &Subject) -> bool {
@@ -92,23 +95,20 @@ fn has_loop(subject: &Subject) -> bool {
 fn is_violated(subject: &Subject, ignorance: Ignorance) -> bool {
     let Subject { program, contracts } = subject;
     let contract = &contracts[contracts.len() - 1];
-    let mut random = Random(1);
-    (0..ATTEMPTS).any(|attempt| {
-        let likelihood = [32, 128, 224][(attempt % 3) as usize];
-        let script: [bool; LENGTH] = std::array::from_fn(|_| random.next() % 256 < likelihood);
-        !contract.allows(&imagine(program, contracts, ignorance, &script))
-    })
+    imagine(program, contracts, ignorance).any(|execution| !contract.allows(&execution))
 }
 
-/// A sequence of numbers that is always the same.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed ^ (mixed >> 27)
-    }
+/// A number that identifies programs and their contracts, whatever the compiler decides about them.
+///
+/// Decisions of different versions can be compared only if this number is the same.
+#[must_use]
+pub fn digest(subjects: &[Subject]) -> u64 {
+    let sources = subjects.iter().map(Subject::source);
+    sources.fold(0xcbf2_9ce4_8422_2325, |digest, source| {
+        source.bytes().fold(digest, |digest, byte| {
+            (digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    })
 }
 
 /// What the compiler has decided about many programs.
@@ -131,8 +131,6 @@ pub struct Report {
     pub undecided: BTreeMap<Cause, usize>,
     /// The programs that do not compile for another reason.
     pub invalid: usize,
-    /// A number that identifies the programs and their contracts.
-    pub digest: u64,
     /// The first programs that are rejected without a known cause.
     pub unexplained: Vec<String>,
 }
@@ -162,15 +160,9 @@ impl Report {
             });
             Ok(results.collect())
         })?;
-        let mut report = Self {
-            digest: 0xcbf2_9ce4_8422_2325,
-            ..Self::default()
-        };
+        let mut report = Self::default();
         let results = checked.iter().zip(results);
         for ((subject, decision), (executions, is_exhaustive, is_violated, cause)) in results {
-            for byte in subject.source().bytes() {
-                report.digest = (report.digest ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
             report.executions += executions;
             let fulfilled = if is_exhaustive {
                 &mut report.confirmed
@@ -221,14 +213,12 @@ impl fmt::Display for Report {
             causes,
             undecided,
             invalid,
-            digest,
             unexplained,
         } = self;
         let percent = |thousandths: usize| format!("{}.{} %", thousandths / 10, thousandths % 10);
         let share = |[accepted, rejected]: &[usize; 2]| {
             percent(accepted * 1000 / (accepted + rejected).max(1))
         };
-        writeln!(formatter, "digest of the programs: {digest:016x}")?;
         writeln!(formatter, "executions: {executions}")?;
         writeln!(formatter, "violated contracts, rejected: {violated}")?;
         writeln!(formatter, "violated contracts, ACCEPTED: {mistakes}")?;

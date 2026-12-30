@@ -103,29 +103,59 @@ pub fn explore(program: &Program, function: usize) -> Executions {
 ///
 /// This explains why the compiler rejects a contract that no execution violates.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "someone can be ignorant of any combination of these"
+)]
 pub struct Ignorance {
-    /// Another function does anything that its contract allows.
+    /// Another function does anything that its contract allows, and every operation can fail.
     pub calls: bool,
     /// Every condition can have either result, whatever the values are.
     pub conditions: bool,
     /// Every `for` has any number of iterations.
     pub loops: bool,
+    /// Either operand of a compound assignment can come first, whatever its type is.
+    pub orders: bool,
 }
 
+/// The number of executions that are imagined for each kind of ignorance.
+const ATTEMPTS: u64 = 1_000;
+
+/// The number of decisions in an imagined execution.
+const LENGTH: usize = 64;
+
 /// Runs the last function of a program as someone imagines it who does not know everything.
-#[must_use]
+///
+/// The scripts are random, but always the same. They are longer than those of [`explore`], so that they
+/// also find what happens only after many decisions. Whoever knows everything imagines executions that
+/// can really happen.
 pub fn imagine(
     program: &Program,
     contracts: &[Contract],
     ignorance: Ignorance,
-    script: &[bool],
-) -> Execution {
-    let machine = Machine {
-        ignorance,
-        contracts,
-        ..Machine::new(program, script)
-    };
-    machine.run(program.functions.len() - 1).0
+) -> impl Iterator<Item = Execution> {
+    let mut random = Random(1);
+    (0..ATTEMPTS).map(move |attempt| {
+        let likelihood = [32, 128, 224][(attempt % 3) as usize];
+        let script: [bool; LENGTH] = std::array::from_fn(|_| random.next() % 256 < likelihood);
+        let machine = Machine {
+            ignorance,
+            contracts,
+            ..Machine::new(program, &script)
+        };
+        machine.run(program.functions.len() - 1).0
+    })
+}
+
+/// A sequence of numbers that is always the same.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^ (mixed >> 27)
+    }
 }
 
 struct Panicked;
@@ -221,7 +251,7 @@ impl<'a> Machine<'a> {
             Operation::Cached | Operation::Flush => (&[], false),
         };
         self.trace.extend(effects);
-        if can_fail && self.decide() {
+        if (can_fail || self.ignorance.calls) && self.decide() {
             Err(self.progress())
         } else {
             Ok(self.progress())
@@ -447,7 +477,12 @@ impl<'a> Machine<'a> {
                 Ok(array[0] * 2 + array[1])
             }
             Expression::Compound(operator, target, index, value) => {
-                let (index, value) = if *target == Target::Overloaded {
+                let is_overloaded = if self.ignorance.orders {
+                    self.decide()
+                } else {
+                    *target == Target::Overloaded
+                };
+                let (index, value) = if is_overloaded {
                     let index = self.evaluate(index, total)?;
                     (index, self.evaluate(value, total)?)
                 } else {
@@ -470,7 +505,7 @@ impl<'a> Machine<'a> {
     fn is_met(&mut self, condition: &Condition, total: &mut i64) -> Result<bool, Jump> {
         match condition {
             Condition::Decide => Ok(self.decide()),
-            Condition::Known(value) => Ok(self.test(*value)),
+            Condition::Known(value) => Ok(*value),
             Condition::Positive(value) | Condition::Let(value) => self.is_positive(value, total),
             Condition::Not(condition) => Ok(!self.is_met(condition, total)?),
             Condition::And(left, right) => {
