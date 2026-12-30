@@ -1,6 +1,6 @@
-//! Compares the size of composed effects with a handwritten `async fn`.
+//! Compares the size of effects with the size of plain futures.
 
-use efekt::{Computation, Effect};
+use efekt::{Computation, Effect, Environment, effect, service};
 
 type Payload = [u8; 64];
 
@@ -31,7 +31,119 @@ async fn handwritten(payload: Payload) -> Result<u64, ()> {
     Ok(value + 1)
 }
 
+/// The same three functions, which call each other, written in three ways.
+#[service]
+trait Users {
+    async fn find(&self, id: u64) -> Result<u64, ()>;
+
+    async fn save(&self, user: u64) -> Result<(), ()>;
+}
+
+struct Memory;
+
+impl Users for Memory {
+    async fn find(&self, id: u64) -> Result<u64, ()> {
+        suspend().await;
+        Ok(id)
+    }
+
+    async fn save(&self, _: u64) -> Result<(), ()> {
+        suspend().await;
+        Ok(())
+    }
+}
+
+#[derive(Environment)]
+struct App {
+    #[provides(Users)]
+    users: Memory,
+}
+
+mod plain {
+    use super::{App, Users};
+
+    pub async fn load(env: &App, id: u64) -> Result<u64, ()> {
+        env.users.find(id).await
+    }
+
+    pub async fn update(env: &App, id: u64) -> Result<u64, ()> {
+        let user = load(env, id).await? + 1;
+        env.users.save(user).await?;
+        Ok(user)
+    }
+
+    pub async fn update_all(env: &App, ids: &[u64]) -> Result<u64, ()> {
+        let mut last = 0;
+        for id in ids {
+            last = update(env, *id).await?;
+        }
+        Ok(last)
+    }
+}
+
+mod handwritten {
+    use super::{Computation, Effect, HasUsers, Users};
+
+    pub fn load<R: HasUsers>(id: u64) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
+        Effect::from_env(async move |env: &R| env.users().find(id).await)
+    }
+
+    pub fn update<R: HasUsers>(id: u64) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
+        Effect::from_env(async move |env: &R| {
+            let user = load(id).run_with(env).await? + 1;
+            env.users().save(user).await?;
+            Ok(user)
+        })
+    }
+
+    pub fn update_all<R: HasUsers>(
+        ids: &[u64],
+    ) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
+        Effect::from_env(async move |env: &R| {
+            let mut last = 0;
+            for id in ids {
+                last = update(*id).run_with(env).await?;
+            }
+            Ok(last)
+        })
+    }
+}
+
+mod generated {
+    use super::{HasUsers, Users, effect};
+
+    #[effect]
+    #[requires(Users)]
+    pub async fn load(id: u64) -> Result<u64, ()> {
+        env.users().find(id).await
+    }
+
+    #[effect]
+    #[requires(Users)]
+    pub async fn update(id: u64) -> Result<u64, ()> {
+        let user = load(id).await? + 1;
+        env.users().save(user).await?;
+        Ok(user)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    pub async fn update_all(ids: &[u64]) -> Result<u64, ()> {
+        let mut last = 0;
+        for id in ids {
+            last = update(*id).await?;
+        }
+        Ok(last)
+    }
+}
+
 fn main() {
+    combinators();
+    println!();
+    functions();
+}
+
+fn combinators() {
     let payload = [1; 64];
     let composed = || load(payload).and_then(add).and_then(add);
 
@@ -50,6 +162,35 @@ fn main() {
     report("load, map", load(payload).map(|value| value + 1));
     report("load, add", load(payload).and_then(add));
     report("load, add, add", composed());
+}
+
+fn functions() {
+    macro_rules! report {
+        ($name:ident, $argument:expr) => {{
+            let env = &App { users: Memory };
+            let plain = plain::$name(env, $argument);
+            let handwritten = handwritten::$name($argument).run_with(env);
+            let generated = generated::$name($argument).run_with(env);
+            println!(
+                "{:<16} {:>6} bytes {:>6} bytes {:>6} bytes",
+                stringify!($name),
+                size_of_val(&plain),
+                size_of_val(&handwritten),
+                size_of_val(&generated),
+            );
+            let expected = pollster::block_on(plain);
+            assert_eq!(pollster::block_on(handwritten), expected);
+            assert_eq!(pollster::block_on(generated), expected);
+        }};
+    }
+
+    println!(
+        "{:<16} {:>12} {:>12} {:>12}",
+        "", "async fn", "from_env", "#[effect]"
+    );
+    report!(load, 1);
+    report!(update, 1);
+    report!(update_all, &[1, 2]);
 }
 
 fn report(name: &str, effect: Effect<impl Computation<()>>) {
