@@ -1,0 +1,128 @@
+error: expected a bound, as in `Read = exactly(1)`
+ --> tests/ui/graded_misuse.rs:7:11
+  |
+7 | #[effects(Read)]
+  |           ^^^^
+
+error: expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or `unlimited`
+  --> tests/ui/graded_misuse.rs:13:18
+   |
+13 | #[effects(Read = 1)]
+   |                  ^
+
+error: expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or `unlimited`
+  --> tests/ui/graded_misuse.rs:19:18
+   |
+19 | #[effects(Read = exact(1))]
+   |                  ^^^^^
+
+error: expected a nonnegative integer literal; counts that depend on values are not supported
+  --> tests/ui/graded_misuse.rs:25:26
+   |
+25 | #[effects(Read = exactly(ids.len()))]
+   |                          ^^^^^^^^^
+
+error: expected a nonnegative integer literal; counts that depend on values are not supported
+  --> tests/ui/graded_misuse.rs:31:26
+   |
+31 | #[effects(Read = exactly(-1))]
+   |                          ^^
+
+error: expected a nonnegative integer literal; counts that depend on values are not supported
+  --> tests/ui/graded_misuse.rs:37:26
+   |
+37 | #[effects(Read = exactly(1.5))]
+   |                          ^^^
+
+error: this number is too large
+  --> tests/ui/graded_misuse.rs:43:26
+   |
+43 | #[effects(Read = exactly(18_446_744_073_709_551_616))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: the first number must not be greater than the second one
+  --> tests/ui/graded_misuse.rs:49:26
+   |
+49 | #[effects(Read = between(2, 1))]
+   |                          ^
+
+error: `Read` is listed more than once
+  --> tests/ui/graded_misuse.rs:55:50
+   |
+55 | #[effects(Read = exactly(1), Write = exactly(1), Read = at_most(2))]
+   |                                                  ^^^^
+
+error: expected effects, as in `#[effects(Read = exactly(1))]`; `#[effects()]` allows none
+  --> tests/ui/graded_misuse.rs:61:3
+   |
+61 | #[effects]
+   |   ^^^^^^^
+
+error: `#[effects]` does not support `.await` in a guard; use an `if` within the arm instead
+  --> tests/ui/graded_misuse.rs:70:14
+   |
+70 |         0 if other().await? => Ok(()),
+   |              ^^^^^^^^^^^^^^
+
+error: `#[effects]` cannot track this within a macro; bind the result to a variable before the macro
+  --> tests/ui/graded_misuse.rs:78:21
+   |
+78 |     Ok(vec![other().await?])
+   |                     ^^^^^
+
+error: expected a bound, as in `Read = exactly(1)`
+  --> tests/ui/graded_misuse.rs:87:21
+   |
+87 | type Wrong = grade!(Read);
+   |                     ^^^^
+
+error: `#[emits]` needs a method that takes `&self`
+  --> tests/ui/graded_misuse.rs:98:14
+   |
+98 |     async fn find(self) -> u64;
+   |              ^^^^
+
+error: `#[emits]` needs a method that takes `&self`
+   --> tests/ui/graded_misuse.rs:104:14
+    |
+104 |     async fn find(&mut self) -> u64;
+    |              ^^^^
+
+error: `Read` is listed more than once
+   --> tests/ui/graded_misuse.rs:109:19
+    |
+109 |     #[emits(Read, Read)]
+    |                   ^^^^
+
+error[E0277]: `u64` is not a future
+  --> tests/ui/graded_misuse.rs:92:23
+   |
+89 | #[service]
+   | ---------- in this attribute macro expansion
+...
+92 |     fn find(&self) -> u64;
+   |                       ^^^ `u64` is not a future
+   |
+   = help: the trait `Future` is not implemented for `u64`
+   = note: required for `u64` to implement `IntoFuture`
+note: required by a bound in `Operation`
+  --> src/operation.rs
+   |
+   | pub struct Operation<F: IntoFuture, G> {
+   |                         ^^^^^^^^^^ required by this bound in `Operation`
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `u64` is not a future
+  --> tests/ui/graded_misuse.rs:89:1
+   |
+89 | #[service]
+   | ^^^^^^^^^^ `u64` is not a future
+   |
+   = help: the trait `Future` is not implemented for `u64`
+   = note: required for `u64` to implement `IntoFuture`
+note: required by a bound in `Operation`
+  --> src/operation.rs
+   |
+   | pub struct Operation<F: IntoFuture, G> {
+   |                         ^^^^^^^^^^ required by this bound in `Operation`
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)

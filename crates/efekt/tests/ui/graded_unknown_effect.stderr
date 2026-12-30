@@ -1,0 +1,333 @@
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:36:5
+   |
+36 |     ungraded(id).await
+   |     ^^^^^^^^^^^^^-----
+   |     |            |
+   |     |            required by a bound introduced by this call
+   |     nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade, grade::flow::Once, _>`
+note: required by a bound in `efekt::__private::after`
+  --> src/grade/flow.rs
+   |
+   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | where
+   |     State<S>: After<G, Once, I>,
+   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:43:5
+   |
+43 |     by_hand().await
+   |     ^^^^^^^^^^-----
+   |     |         |
+   |     |         required by a bound introduced by this call
+   |     nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> as Planned>::Grade`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<<impl Computation<&__Env, Output = u64, Error = String> as Planned>::Grade, grade::flow::Once, _>`
+note: required by a bound in `efekt::__private::after`
+  --> src/grade/flow.rs
+   |
+   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | where
+   |     State<S>: After<G, Once, I>,
+   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:49:8
+   |
+49 |     Ok(ready(1).await)
+   |        ^^^^^^^^^-----
+   |        |        |
+   |        |        required by a bound introduced by this call
+   |        nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
+note: required by a bound in `efekt::__private::after`
+  --> src/grade/flow.rs
+   |
+   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | where
+   |     State<S>: After<G, Once, I>,
+   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:56:5
+   |
+56 |     env.database().count_users().await
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
+   |     |                            |
+   |     |                            required by a bound introduced by this call
+   |     nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
+note: required by a bound in `efekt::__private::after`
+  --> src/grade/flow.rs
+   |
+   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | where
+   |     State<S>: After<G, Once, I>,
+   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+
+error[E0277]: cannot establish the effect count: this method has no `#[emits(...)]`
+  --> tests/ui/graded_unknown_effect.rs:63:23
+   |
+63 |     Ok(env.database().is_open())
+   |                       ^^^^^^^ nothing is known about the effects of this method
+   |
+   = help: the trait `efekt::__private::Annotated` is not implemented for `efekt::__private::Method<<__Env as HasDatabase>::Database>`
+   = note: `#[emits()]` in the declaration of the service states that a method performs no tracked effects
+note: required by a bound in `__DatabaseOperations::<'__env, __S>::is_open`
+  --> tests/ui/graded_unknown_effect.rs:7:1
+   |
+ 7 | #[service]
+   | ^^^^^^^^^^ required by this bound in `__DatabaseOperations::<'__env, __S>::is_open`
+...
+14 |     fn is_open(&self) -> bool;
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0599]: no method named `now` found for reference `&ServiceWithoutEmits<ClockKey>` in the current scope
+  --> tests/ui/graded_unknown_effect.rs:70:20
+   |
+70 |     Ok(env.clock().now().await)
+   |                    ^^^ method not found in `&ServiceWithoutEmits<ClockKey>`
+   |
+   = help: items from traits can only be used if the trait is implemented and in scope
+note: `Clock` defines an item `now`, perhaps you need to implement it
+  --> tests/ui/graded_unknown_effect.rs:18:1
+   |
+18 | / trait Clock {
+19 | |     async fn now(&self) -> u64;
+20 | | }
+   | |_^
+
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:77:17
+   |
+77 |     ungraded(1).check_grade()
+   |                 ^^^^^^^^^^^ nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<_, grade::flow::Once, _>` is not implemented for `<impl Computation<_, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `Effect<impl Computation<_, Output = u64, Error = String> + Planned<Plan = impl Sized>>` to implement `grade::flow::Satisfies<_, _>`
+note: required by a bound in `Effect::<C>::check_grade`
+  --> src/effect.rs
+   |
+   | impl<C: Planned> Effect<C> {
+...
+   |     pub fn check_grade<R, G, I>(
+...
+   |         Self: Satisfies<G, I>,
+   |               ^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::check_grade`
+
+error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
+  --> tests/ui/graded_unknown_effect.rs:76:11
+   |
+76 | -> Effect<impl Computation<R, Output = u64, Error = String, Grade = Unlimited>> {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
+   |
+   = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
+   = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
+   = note: `efekt::untracked(future)` states that a future performs no tracked effects
+help: the following other types implement trait `grade::flow::Charge<S, M, I>`
+  --> src/grade/flow.rs
+   |
+   |   impl<S, M> Charge<S, M, ()> for () {
+   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
+...
+   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+   | | where
+   | |     L: ?Sized,
+   | |     B: Bound,
+   | |     M: Mode<B::Min, B::Max>,
+   | |     S: Record<L, M::Min, M::Max, I>,
+   | |     G: Charge<S::Output, M, J>,
+   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+   | | where
+   | |     G: Charge<S, M, I>,
+   | |     H: Charge<G::Output, M, J>,
+   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+...
+   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+   | | where
+   | |     M: Skip,
+   | |     G: Charge<S, M::Output, I>,
+   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = note: required for `Effect<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized>>` to implement `grade::flow::Satisfies<(Occurs<Read, efekt::grade::Unlimited>, ()), _>`
+note: required by a bound in `Effect::<C>::check_grade`
+  --> src/effect.rs
+   |
+   | impl<C: Planned> Effect<C> {
+...
+   |     pub fn check_grade<R, G, I>(
+...
+   |         Self: Satisfies<G, I>,
+   |               ^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::check_grade`
+
+error[E0271]: type mismatch resolving `<impl Computation<R, Output = u64, Error = String> as Planned>::Grade == (Occurs<Read, Unlimited>, ())`
+  --> tests/ui/graded_unknown_effect.rs:81:11
+   |
+28 | fn by_hand<R: HasDatabase>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
+   |                                        ------------------------------------------------- the found opaque type
+...
+81 | -> Effect<impl Computation<R, Output = u64, Error = String, Grade = Unlimited>> {
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `(Occurs<Read, Unlimited>, ())`, found associated type
+   |
+   = note:        expected tuple `(Occurs<Read, efekt::grade::Unlimited>, ())`
+           found associated type `<impl Computation<R, Output = u64, Error = String> as Planned>::Grade`
+help: consider constraining the associated type `<impl Computation<R, Output = u64, Error = String> as Planned>::Grade` to `(Occurs<Read, efekt::grade::Unlimited>, ())`
+   |
+28 | fn by_hand<R: HasDatabase>() -> Effect<impl Computation<R, Output = u64, Error = String, Grade = (Occurs<Read, efekt::grade::Unlimited>, ())>> {
+   |                                                                                        +++++++++++++++++++++++++++++++++++++++++++++++++++++

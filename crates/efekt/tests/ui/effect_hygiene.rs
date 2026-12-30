@@ -3,7 +3,7 @@
 #![allow(dead_code, non_upper_case_globals, non_camel_case_types)]
 #![deny(warnings)]
 
-use efekt::{Environment, effect, service};
+use efekt::{Environment, effect, service, untracked};
 
 macro_rules! constants {
     ($($name:ident)*) => { $(pub const $name: usize = 5;)* };
@@ -51,8 +51,28 @@ macro_rules! bodies {
             Ok(early_return(n).await?)
         }
 
+        pub enum Label {}
+
+        #[effect(env = "app")]
+        #[requires(Counter)]
+        #[effects(Label = between(1, 2))]
+        pub async fn graded(n: u32, _: u32) -> Result<u32, ()> {
+            let n = match untracked(question_mark().run()).await {
+                Ok(n) if n > 1 => return app.counter().count(1, n).await,
+                _ => 'block: {
+                    if n > 1 && app.counter().count(1, n).await.is_ok() {
+                        break 'block 2;
+                    }
+                    assert!(n > 0, "{n}");
+                    n
+                }
+            };
+            Ok(app.counter().count(n, 2).await? + 1)
+        }
+
         #[service(send)]
         pub trait Counter {
+            #[emits(Label)]
             async fn count(&self, n: u32, _: u32) -> Result<u32, ()> {
                 Ok(Ok::<u32, ()>(n)?)
             }
@@ -73,6 +93,7 @@ macro_rules! bodies {
             assert_eq!(pollster::block_on(nested(1, (1, 2)).run_with(&app)), Ok(4));
             assert_eq!(pollster::block_on(unknown_macro(2, 0).run()), Ok(2));
             assert_eq!(pollster::block_on(app.counter().count(1, 2)), Ok(1));
+            assert_eq!(pollster::block_on(graded(3, 0).run_with(&app)), Ok(3));
         }
     };
 }
@@ -82,7 +103,8 @@ mod constants {
 
     constants! {
         __operand __parameter0 __parameter1 context cx env environment error f future operand
-        operation output plan provided result service shared this value
+        operation output plan provided result service shared this value argument0 argument1 grade
+        joined operations rest slot0 slot1 state
     }
     bodies!();
 }
@@ -92,7 +114,8 @@ mod statics {
 
     statics! {
         __operand __parameter0 __parameter1 context cx env environment error f future operand
-        operation output plan provided result service shared this value
+        operation output plan provided result service shared this value argument0 argument1 grade
+        joined operations rest slot0 slot1 state
     }
     bodies!();
 }
@@ -102,7 +125,8 @@ mod unit_structs {
 
     unit_structs! {
         __operand __parameter0 __parameter1 context cx env environment error f future operand
-        operation output plan provided result service shared this value
+        operation output plan provided result service shared this value argument0 argument1 grade
+        joined operations rest slot0 slot1 state
     }
     bodies!();
 }
