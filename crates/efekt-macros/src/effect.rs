@@ -4,12 +4,14 @@ use syn::parse::{Parse, ParseStream, Parser};
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Error, FnArg, GenericArgument, Ident, ItemFn, LitStr, PatIdent, PathArguments, ReturnType,
-    Signature, Token, Type, parse_quote,
+    Attribute, Block, Error, FnArg, GenericArgument, Ident, ItemFn, LitStr, PatIdent, Path,
+    PathArguments, ReturnType, Signature, Token, Type, parse_quote,
 };
 
 use crate::capture;
 use crate::exit::Exits;
+use crate::flow::Flow;
+use crate::grade::Grade;
 use crate::requirements::Requirements;
 use crate::{names, perform};
 
@@ -103,6 +105,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         imports,
         accessor_traits,
     } = Requirements::take(&mut attrs)?;
+    let contract = Contract::take(&mut attrs, &mut block)?;
     let is_used = options.environment.is_some() || !accessor_traits.is_empty();
     let Environment {
         variable,
@@ -114,6 +117,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     if let Some(parameter) = &parameter {
         check_parameter(parameter, &sig)?;
     }
+    let is_named = parameter.is_some();
     let environment = parameter.unwrap_or_else(|| {
         let parameter = format_ident!("__Env");
         sig.generics.params.push(parse_quote!(#parameter));
@@ -124,6 +128,9 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         bounds.push(parse_quote!(#environment: #(#accessor_traits)+*));
     }
 
+    let grade = contract
+        .as_ref()
+        .map(|Contract { grade, .. }| quote!(, Grade = #grade));
     sig.asyncness = None;
     sig.output = parse_quote! {
         -> ::efekt::Effect<
@@ -132,6 +139,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
                 Output = #output,
                 Error = #error,
                 Plan = impl ::core::marker::Sized
+                #grade
             >
         >
     };
@@ -144,8 +152,13 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     let owned = names::variable("environment", result.span());
     let outcome = names::variable("result", Span::call_site());
     let is_used = is_used || mentions(block.to_token_stream(), &variable);
-    let bindings = |environment: &TokenStream| {
+    let bindings = |borrowed: &TokenStream| {
         let variable = is_used.then(|| {
+            let environment = if contract.is_some() {
+                track(borrowed, &environment, &accessor_traits, is_named)
+            } else {
+                borrowed.clone()
+            };
             quote! {
                 #[allow(unused_variables)]
                 let #variable = #environment;
@@ -153,7 +166,36 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         });
         quote!(#(#imports)* #variable #moves)
     };
-    let body = if let Some(Exits { label, mut body }) = Exits::find(&block, &result, &error) {
+    let body = expand_body(block, &result, &error, &owned, bindings);
+    let future = quote! {
+        async move {
+            let #outcome: #result = #body;
+            #[allow(unreachable_code)]
+            return (#owned, #outcome);
+        }
+    };
+    let effect = contract.map_or_else(
+        || quote!(::efekt::__private::suspended(move |#owned: #environment| #future)),
+        |contract| contract.effect(&owned, &environment, &future),
+    );
+
+    Ok(quote! {
+        #(#attrs)*
+        #vis #sig {
+            #effect
+        }
+    })
+}
+
+/// Expands a body into a block that produces the result, and borrows the environment from `owned`.
+fn expand_body(
+    mut block: Box<Block>,
+    result: &Type,
+    error: &TokenStream,
+    owned: &Ident,
+    bindings: impl FnOnce(&TokenStream) -> TokenStream,
+) -> TokenStream {
+    if let Some(Exits { label, mut body }) = Exits::find(&block, result, error) {
         let shared = quote_spanned!(owned.span()=> &#owned);
         perform::share_environment(&mut body, &shared);
         let bindings = bindings(&shared);
@@ -163,20 +205,66 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         let shared = names::variable("shared", Span::call_site()).into_token_stream();
         perform::share_environment(&mut block, &shared);
         let bindings = bindings(&shared);
-        let body = capture::isolate(&mut block, &result);
+        let body = capture::isolate(&mut block, result);
         quote!({ let #shared = &#owned; async move { #bindings #body }.await })
-    };
+    }
+}
 
-    Ok(quote! {
-        #(#attrs)*
-        #vis #sig {
-            ::efekt::__private::suspended(move |#owned: #environment| async move {
-                let #outcome: #result = #body;
-                #[allow(unreachable_code)]
-                return (#owned, #outcome);
+/// How often the effects of a function occur, and the proof of it.
+struct Contract {
+    grade: Grade,
+    flow: Flow,
+}
+
+impl Contract {
+    /// Removes the contract from the attributes of a function, and prepares the body for it.
+    fn take(attributes: &mut Vec<Attribute>, body: &mut Block) -> syn::Result<Option<Self>> {
+        let Some(grade) = Grade::take_contract(attributes)? else {
+            return Ok(None);
+        };
+        let flow = Flow::trace(body, &grade)?;
+        Ok(Some(Self { grade, flow }))
+    }
+
+    /// Creates the effect from its future. The checks have types, but they never run.
+    fn effect(&self, owned: &Ident, environment: &Ident, future: &TokenStream) -> TokenStream {
+        let Self {
+            grade,
+            flow: Flow { slots, checks },
+        } = self;
+        let suspended = names::variable("future", Span::call_site());
+        quote! {
+            ::efekt::__private::graded::<#grade, _, _, _, _, _>(move |#owned: #environment| {
+                #slots
+                let #suspended = #future;
+                if false {
+                    #checks
+                }
+                #suspended
             })
         }
-    })
+    }
+}
+
+/// Wraps the environment, so that a graded function can use its services only by awaiting them.
+///
+/// The wrapper provides one service after the other. If the function names the type of its
+/// environment, or requires no services, the wrapper also provides the environment to effects.
+fn track(
+    environment: &TokenStream,
+    ty: &Ident,
+    accessor_traits: &[Path],
+    is_named: bool,
+) -> TokenStream {
+    let base = if is_named || accessor_traits.is_empty() {
+        quote!(::efekt::Tracked::__new(#environment))
+    } else {
+        quote!(())
+    };
+    accessor_traits.iter().rfold(
+        base,
+        |rest, accessor_trait| quote!(<#ty as #accessor_trait>::__efekt_track(#environment, #rest)),
+    )
 }
 
 fn check_signature(signature: &Signature) -> syn::Result<()> {

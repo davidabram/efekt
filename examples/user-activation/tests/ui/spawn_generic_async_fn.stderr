@@ -32,7 +32,7 @@ note: required because it's used within this `async` block
 note: required because it appears within the type `efekt::computation::Suspended<{closure@load_user<R>::{closure#0}}, R>`
   --> $WORKSPACE/crates/efekt/src/computation.rs
    |
-   |     pub struct Suspended<F, R>
+   |     pub struct Suspended<F, R, G = Ungraded>
    |                ^^^^^^^^^
 note: required because it appears within the type `impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> + efekt::computation::Planned<Plan = impl Sized>`
   --> src/effects.rs

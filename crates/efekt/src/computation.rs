@@ -5,6 +5,7 @@ use core::task::{Context, Poll, ready};
 use pin_project_lite::pin_project;
 
 use crate::Effect;
+use crate::grade::{ThenOptional, Ungraded};
 
 const COMPLETED: &str = "an effect was polled after it completed";
 
@@ -15,11 +16,18 @@ const COMPLETED: &str = "an effect was polled after it completed";
 pub trait Planned: Sized {
     /// Everything that the computation captures, and nothing that it needs while it runs.
     type Plan;
+
+    /// How often each effect occurs, as one of the types in [`grade`](mod@crate::grade).
+    ///
+    /// Nobody knows the grade of an effect whose signature leaves it out, so functions with a
+    /// contract do not accept it.
+    type Grade;
 }
 
 /// Gives [`Effect::succeed`] and the other constructors a type to belong to.
 impl Planned for () {
     type Plan = ();
+    type Grade = ();
 }
 
 /// A computation that runs in an environment `R`.
@@ -61,6 +69,11 @@ impl Planned for () {
 ///
 /// This does not promise that the effect is `Send`. It lets the compiler see whether it is, as
 /// [`#[effect]`](macro@crate::effect) always does.
+///
+/// # Effects with a grade
+///
+/// `Grade = grade!(...)` states how often the effect performs others, as
+/// [`grade!`](macro@crate::grade) describes.
 pub trait Computation<R>: Planned {
     /// The value that the computation produces when it succeeds.
     type Output;
@@ -84,16 +97,18 @@ pub trait Computation<R>: Planned {
 }
 
 pin_project! {
-    pub struct Immediate<F, R> {
+    pub struct Immediate<F, R, G> {
         start: Option<(F, R)>,
+        grade: PhantomData<fn() -> G>,
     }
 }
 
-impl<F, R> Planned for Immediate<F, R> {
+impl<F, R, G> Planned for Immediate<F, R, G> {
     type Plan = F;
+    type Grade = G;
 }
 
-impl<R, A, E, F> Computation<R> for Immediate<F, R>
+impl<R, A, E, F, G> Computation<R> for Immediate<F, R, G>
 where
     F: FnOnce() -> Result<A, E>,
 {
@@ -103,6 +118,7 @@ where
     fn start(f: F, env: R) -> Self {
         Self {
             start: Some((f, env)),
+            grade: PhantomData,
         }
     }
 
@@ -142,26 +158,29 @@ where
 }
 
 pin_project! {
-    pub struct Suspended<F, R>
+    pub struct Suspended<F, R, G = Ungraded>
     where
         F: Build<R>,
     {
         #[pin]
         future: F::Future,
+        grade: PhantomData<fn() -> G>,
     }
 }
 
-impl<R, F: Build<R>> Planned for Suspended<F, R> {
+impl<R, F: Build<R>, G> Planned for Suspended<F, R, G> {
     type Plan = F;
+    type Grade = G;
 }
 
-impl<R, F: Build<R>> Computation<R> for Suspended<F, R> {
+impl<R, F: Build<R>, G> Computation<R> for Suspended<F, R, G> {
     type Output = F::Output;
     type Error = F::Error;
 
     fn start(f: F, env: R) -> Self {
         Self {
             future: f.build(env),
+            grade: PhantomData,
         }
     }
 
@@ -186,6 +205,7 @@ pin_project! {
 
 impl<C: Planned, F> Planned for Map<C, F> {
     type Plan = (C::Plan, F);
+    type Grade = C::Grade;
 }
 
 impl<R, C, B, F> Computation<R> for Map<C, F>
@@ -224,6 +244,7 @@ pin_project! {
 
 impl<C: Planned, F> Planned for MapErr<C, F> {
     type Plan = (C::Plan, F);
+    type Grade = C::Grade;
 }
 
 impl<R, C, E, F> Computation<R> for MapErr<C, F>
@@ -260,8 +281,9 @@ pin_project! {
     }
 }
 
-impl<C: Planned, F, D> Planned for AndThen<C, F, D> {
+impl<C: Planned, F, D: Planned> Planned for AndThen<C, F, D> {
     type Plan = (C::Plan, F);
+    type Grade = ThenOptional<C::Grade, D::Grade>;
 }
 
 impl<R, C, F, D> Computation<R> for AndThen<C, F, D>
@@ -306,8 +328,9 @@ pin_project! {
     }
 }
 
-impl<C: Planned, F, D> Planned for OrElse<C, F, D> {
+impl<C: Planned, F, D: Planned> Planned for OrElse<C, F, D> {
     type Plan = (C::Plan, F);
+    type Grade = ThenOptional<C::Grade, D::Grade>;
 }
 
 impl<R, C, F, D> Computation<R> for OrElse<C, F, D>
@@ -357,6 +380,7 @@ pin_project! {
 
 impl<C: Planned, D: Planned, A> Planned for Zip<C, D, A> {
     type Plan = (C::Plan, D::Plan);
+    type Grade = ThenOptional<C::Grade, D::Grade>;
 }
 
 impl<R, C, D> Computation<R> for Zip<C, D, C::Output>
@@ -415,6 +439,7 @@ pin_project! {
 
 impl<C: Planned, R, S> Planned for Provide<C, R, S> {
     type Plan = (C::Plan, R);
+    type Grade = C::Grade;
 }
 
 impl<S, R, C> Computation<S> for Provide<C, R, S>
@@ -441,6 +466,39 @@ where
         let result = ready!(this.computation.poll(&mut None, cx));
         *outer = this.outer.take();
         Poll::Ready(result)
+    }
+}
+
+pin_project! {
+    pub struct Regraded<C, G> {
+        #[pin]
+        computation: C,
+        grade: PhantomData<fn() -> G>,
+    }
+}
+
+impl<C: Planned, G> Planned for Regraded<C, G> {
+    type Plan = C::Plan;
+    type Grade = G;
+}
+
+impl<R, C: Computation<R>, G> Computation<R> for Regraded<C, G> {
+    type Output = C::Output;
+    type Error = C::Error;
+
+    fn start(plan: C::Plan, env: R) -> Self {
+        Self {
+            computation: C::start(plan, env),
+            grade: PhantomData,
+        }
+    }
+
+    fn poll(
+        self: Pin<&mut Self>,
+        env: &mut Option<R>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<C::Output, C::Error>> {
+        self.project().computation.poll(env, cx)
     }
 }
 

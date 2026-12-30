@@ -6,8 +6,11 @@ mod capture;
 mod effect;
 mod environment;
 mod exit;
+mod flow;
+mod grade;
 mod invocation;
 mod names;
+mod operations;
 mod perform;
 mod requirements;
 mod service;
@@ -23,7 +26,13 @@ pub fn effect(options: TokenStream, item: TokenStream) -> TokenStream {
 #[expect(missing_docs, reason = "documented where `efekt` exports it")]
 #[proc_macro_attribute]
 pub fn service(options: TokenStream, item: TokenStream) -> TokenStream {
-    service::expand(options.into(), &item.into()).into()
+    service::expand(options.into(), item.into()).into()
+}
+
+#[expect(missing_docs, reason = "documented where `efekt` exports it")]
+#[proc_macro]
+pub fn grade(contract: TokenStream) -> TokenStream {
+    grade::expand(contract.into()).into()
 }
 
 #[expect(missing_docs, reason = "documented where `efekt` exports it")]

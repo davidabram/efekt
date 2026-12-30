@@ -1,0 +1,316 @@
+//! Arithmetic with numbers that are types.
+
+use super::{Times, WithoutLimit};
+
+/// The number after this one.
+pub trait Increment {
+    type Output;
+}
+
+impl Increment for () {
+    type Output = Times<1>;
+}
+
+impl<T: Increment> Increment for Times<9, T> {
+    type Output = Times<0, T::Output>;
+}
+
+impl Increment for WithoutLimit {
+    type Output = Self;
+}
+
+/// The sum of two numbers.
+pub trait Add<N> {
+    type Output;
+}
+
+pub type Sum<M, N> = <M as Add<N>>::Output;
+
+impl<N> Add<N> for () {
+    type Output = N;
+}
+
+impl<T> Add<()> for Times<0, T> {
+    type Output = Self;
+}
+
+impl<const DIGIT: u8, T: Add<U>, U> Add<Times<DIGIT, U>> for Times<0, T> {
+    type Output = Times<DIGIT, T::Output>;
+}
+
+impl<T> Add<WithoutLimit> for Times<0, T> {
+    type Output = WithoutLimit;
+}
+
+impl<N> Add<N> for WithoutLimit {
+    type Output = Self;
+}
+
+/// The sum of any number of repetitions.
+pub trait Repeat {
+    type Output;
+}
+
+impl Repeat for Times<0> {
+    type Output = Self;
+}
+
+impl<const DIGIT: u8, T> Repeat for Times<0, Times<DIGIT, T>> {
+    type Output = WithoutLimit;
+}
+
+impl Repeat for WithoutLimit {
+    type Output = Self;
+}
+
+pub struct Less;
+pub struct Equal;
+pub struct Greater;
+
+/// How a number compares with another one.
+pub trait Compare<N> {
+    type Output;
+}
+
+pub type Ordering<M, N> = <M as Compare<N>>::Output;
+
+impl Compare<()> for () {
+    type Output = Equal;
+}
+
+impl<const DIGIT: u8, T> Compare<Times<DIGIT, T>> for () {
+    type Output = Less;
+}
+
+impl<const DIGIT: u8, T> Compare<()> for Times<DIGIT, T> {
+    type Output = Greater;
+}
+
+impl<const DIGIT: u8, T, const OTHER: u8, U> Compare<Times<OTHER, U>> for Times<DIGIT, T>
+where
+    T: Compare<U>,
+    T::Output: OrElse<Digit<DIGIT>, Digit<OTHER>>,
+{
+    type Output = <T::Output as OrElse<Digit<DIGIT>, Digit<OTHER>>>::Output;
+}
+
+impl<const DIGIT: u8, T> Compare<WithoutLimit> for Times<DIGIT, T> {
+    type Output = Less;
+}
+
+impl<const DIGIT: u8, T> Compare<Times<DIGIT, T>> for WithoutLimit {
+    type Output = Greater;
+}
+
+impl Compare<WithoutLimit> for WithoutLimit {
+    type Output = Equal;
+}
+
+/// This ordering, or that of two digits if it is [`Equal`].
+pub trait OrElse<M, N> {
+    type Output;
+}
+
+impl<M, N> OrElse<M, N> for Less {
+    type Output = Self;
+}
+
+impl<M: Compare<N>, N> OrElse<M, N> for Equal {
+    type Output = M::Output;
+}
+
+impl<M, N> OrElse<M, N> for Greater {
+    type Output = Self;
+}
+
+pub struct Digit<const DIGIT: u8>;
+
+/// The digit before this one. There is none for 0.
+pub trait Previous {
+    type Output;
+}
+
+impl Compare<Digit<0>> for Digit<0> {
+    type Output = Equal;
+}
+
+impl<const DIGIT: u8> Compare<Digit<DIGIT>> for Digit<0>
+where
+    Digit<DIGIT>: Previous,
+{
+    type Output = Less;
+}
+
+impl<const DIGIT: u8> Compare<Digit<0>> for Digit<DIGIT>
+where
+    Self: Previous,
+{
+    type Output = Greater;
+}
+
+impl<const DIGIT: u8, const OTHER: u8> Compare<Digit<OTHER>> for Digit<DIGIT>
+where
+    Self: Previous,
+    Digit<OTHER>: Previous,
+    <Self as Previous>::Output: Compare<<Digit<OTHER> as Previous>::Output>,
+{
+    type Output = Ordering<<Self as Previous>::Output, <Digit<OTHER> as Previous>::Output>;
+}
+
+/// The lesser and the greater of two numbers that compare like this.
+pub trait Select<M, N> {
+    type Min;
+    type Max;
+}
+
+impl<M, N> Select<M, N> for Less {
+    type Min = M;
+    type Max = N;
+}
+
+impl<M, N> Select<M, N> for Equal {
+    type Min = M;
+    type Max = N;
+}
+
+impl<M, N> Select<M, N> for Greater {
+    type Min = N;
+    type Max = M;
+}
+
+pub type Min<M, N> = <Ordering<M, N> as Select<M, N>>::Min;
+pub type Max<M, N> = <Ordering<M, N> as Select<M, N>>::Max;
+
+macro_rules! digits {
+    ($($previous:literal => $digit:literal),* $(,)?) => {
+        $(
+            impl<T> Increment for Times<$previous, T> {
+                type Output = Times<$digit, T>;
+            }
+
+            impl<T, N> Add<N> for Times<$digit, T>
+            where
+                Times<$previous, T>: Add<N>,
+                Sum<Times<$previous, T>, N>: Increment,
+            {
+                type Output = <Sum<Times<$previous, T>, N> as Increment>::Output;
+            }
+
+            impl<T> Repeat for Times<$digit, T> {
+                type Output = WithoutLimit;
+            }
+
+            impl Previous for Digit<$digit> {
+                type Output = Digit<$previous>;
+            }
+        )*
+    };
+}
+
+digits! {
+    0 => 1,
+    1 => 2,
+    2 => 3,
+    3 => 4,
+    4 => 5,
+    5 => 6,
+    6 => 7,
+    7 => 8,
+    8 => 9,
+}
+
+#[cfg(test)]
+mod tests {
+    use core::marker::PhantomData;
+
+    use super::*;
+
+    type N9 = Times<9>;
+    type N10 = Times<0, Times<1>>;
+    type N12 = Times<2, Times<1>>;
+    type N99 = Times<9, Times<9>>;
+    type N100 = Times<0, Times<0, Times<1>>>;
+    type N198 = Times<8, Times<9, Times<1>>>;
+
+    /// Compiles only if both types are the same.
+    fn same<T>(_: PhantomData<T>, _: PhantomData<T>) {}
+
+    macro_rules! same {
+        ($($left:ty = $right:ty),* $(,)?) => {
+            $(same(PhantomData::<$left>, PhantomData::<$right>);)*
+        };
+    }
+
+    #[test]
+    fn numbers_are_added_with_a_carry() {
+        same! {
+            Sum<Times<0>, Times<0>> = Times<0>,
+            Sum<Times<0>, Times<7>> = Times<7>,
+            Sum<Times<7>, Times<0>> = Times<7>,
+            Sum<Times<2>, Times<3>> = Times<5>,
+            Sum<Times<7>, Times<5>> = N12,
+            Sum<N9, Times<1>> = N10,
+            Sum<Times<1>, N9> = N10,
+            Sum<N10, Times<2>> = N12,
+            Sum<Times<2>, N10> = N12,
+            Sum<N99, Times<1>> = N100,
+            Sum<Times<1>, N99> = N100,
+            Sum<N99, N99> = N198,
+        }
+    }
+
+    #[test]
+    fn a_sum_with_unbounded_is_unbounded() {
+        same! {
+            Sum<WithoutLimit, Times<0>> = WithoutLimit,
+            Sum<Times<0>, WithoutLimit> = WithoutLimit,
+            Sum<N99, WithoutLimit> = WithoutLimit,
+            Sum<WithoutLimit, WithoutLimit> = WithoutLimit,
+        }
+    }
+
+    #[test]
+    fn only_nothing_repeats_to_nothing() {
+        same! {
+            <Times<0> as Repeat>::Output = Times<0>,
+            <Times<1> as Repeat>::Output = WithoutLimit,
+            <N10 as Repeat>::Output = WithoutLimit,
+            <N100 as Repeat>::Output = WithoutLimit,
+            <WithoutLimit as Repeat>::Output = WithoutLimit,
+        }
+    }
+
+    #[test]
+    fn numbers_are_ordered() {
+        same! {
+            Ordering<Times<0>, Times<0>> = Equal,
+            Ordering<Times<0>, Times<1>> = Less,
+            Ordering<Times<3>, Times<0>> = Greater,
+            Ordering<Times<3>, Times<8>> = Less,
+            Ordering<Times<8>, Times<3>> = Greater,
+            Ordering<N9, N10> = Less,
+            Ordering<N10, N9> = Greater,
+            Ordering<N12, N12> = Equal,
+            Ordering<N12, N10> = Greater,
+            Ordering<N99, N100> = Less,
+            Ordering<N198, N99> = Greater,
+            Ordering<N198, WithoutLimit> = Less,
+            Ordering<WithoutLimit, N198> = Greater,
+            Ordering<WithoutLimit, WithoutLimit> = Equal,
+        }
+    }
+
+    #[test]
+    fn a_range_covers_both_numbers() {
+        same! {
+            Min<N9, N10> = N9,
+            Min<N10, N9> = N9,
+            Max<N9, N10> = N10,
+            Max<N10, N9> = N10,
+            Min<N12, N12> = N12,
+            Max<N12, N12> = N12,
+            Min<WithoutLimit, N12> = N12,
+            Max<N12, WithoutLimit> = WithoutLimit,
+        }
+    }
+}

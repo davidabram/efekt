@@ -11,9 +11,9 @@ error[E0277]: `Rc<u32>` cannot be sent between threads safely
   ::: src/effect.rs
    |
    |       pub fn run(self) -> impl Future<Output = Result<C::Output, C::Error>>
-   |                           ------------------------------------------------- within this `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`
+   |                           ------------------------------------------------- within this `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Error>>`
    |
-   = help: within `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u32>`
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u32>`
 note: required because `value` is used within this closure
   --> tests/ui/send_rc_captured.rs:11:32
    |
@@ -24,27 +24,27 @@ note: required because it appears within the type `Option<{closure@$DIR/tests/ui
    |
    | pub enum Option<T> {
    |          ^^^^^^
-note: required because it appears within the type `efekt::computation::Map<impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized>, {closure@$DIR/tests/ui/send_rc_captured.rs:11:18: 11:30}>`
+note: required because it appears within the type `efekt::computation::Map<impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()>, {closure@$DIR/tests/ui/send_rc_captured.rs:11:18: 11:30}>`
   --> src/computation.rs
    |
    |     pub struct Map<C, F> {
    |                ^^^
-note: required because it appears within the type `impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized>`
+note: required because it appears within the type `impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade>`
   --> src/effect.rs
    |
-   |     ) -> Effect<impl Computation<R, Output = B, Error = C::Error, Plan = impl Sized>>
-   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `efekt::computation::Run<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized>, ()>`
+   |         impl Computation<R, Output = B, Error = C::Error, Plan = impl Sized, Grade = C::Grade>,
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required because it appears within the type `efekt::computation::Run<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade>, ()>`
   --> src/computation.rs
    |
    |     pub struct Run<C, R> {
    |                ^^^
-note: required because it appears within the type `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`
+note: required because it appears within the type `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Error>>`
   --> src/effect.rs
    |
    |     pub fn run_with<R>(self, env: R) -> impl Future<Output = Result<C::Output, C::Error>>
    |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required because it appears within the type `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized> as Computation<()>>::Error> + Planned<Plan = impl Sized> as Computation<()>>::Error>>`
+note: required because it appears within the type `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error> + Planned<Plan = impl Sized, Grade = <impl Computation<(), Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = ()> as Planned>::Grade> as Computation<()>>::Error>>`
   --> src/effect.rs
    |
    |     pub fn run(self) -> impl Future<Output = Result<C::Output, C::Error>>

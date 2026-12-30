@@ -1,7 +1,9 @@
 use crate::Computation;
 use crate::computation::{
-    AndThen, Immediate, Map, MapErr, OrElse, Planned, Provide, Run, Suspended, Zip,
+    AndThen, Immediate, Map, MapErr, OrElse, Planned, Provide, Regraded, Run, Suspended, Zip,
 };
+use crate::grade::flow::Satisfies;
+use crate::grade::{ThenOptional, Ungraded};
 
 #[cfg(test)]
 mod tests;
@@ -99,8 +101,8 @@ impl Effect<()> {
     /// ```
     pub fn succeed<R, A, E>(
         value: A,
-    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
-        Self::from_fn(move || Ok(value))
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized, Grade = ()>> {
+        Effect::<Immediate<_, _, ()>>(move || Ok(value))
     }
 
     /// Creates an effect that fails with `error`.
@@ -116,8 +118,8 @@ impl Effect<()> {
     /// ```
     pub fn fail<R, A, E>(
         error: E,
-    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
-        Self::from_fn(move || Err(error))
+    ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized, Grade = ()>> {
+        Effect::<Immediate<_, _, ()>>(move || Err(error))
     }
 
     /// Creates an effect from a synchronous computation.
@@ -132,7 +134,7 @@ impl Effect<()> {
     pub fn from_fn<R, A, E>(
         f: impl FnOnce() -> Result<A, E>,
     ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
-        Effect::<Immediate<_, _>>(f)
+        Effect::<Immediate<_, _, Ungraded>>(f)
     }
 
     /// Creates an effect from an asynchronous computation.
@@ -220,7 +222,9 @@ impl<C: Planned> Effect<C> {
     pub fn map<R, B>(
         self,
         f: impl FnOnce(C::Output) -> B,
-    ) -> Effect<impl Computation<R, Output = B, Error = C::Error, Plan = impl Sized>>
+    ) -> Effect<
+        impl Computation<R, Output = B, Error = C::Error, Plan = impl Sized, Grade = C::Grade>,
+    >
     where
         C: Computation<R>,
     {
@@ -249,7 +253,9 @@ impl<C: Planned> Effect<C> {
     pub fn map_err<R, E>(
         self,
         f: impl FnOnce(C::Error) -> E,
-    ) -> Effect<impl Computation<R, Output = C::Output, Error = E, Plan = impl Sized>>
+    ) -> Effect<
+        impl Computation<R, Output = C::Output, Error = E, Plan = impl Sized, Grade = C::Grade>,
+    >
     where
         C: Computation<R>,
     {
@@ -267,10 +273,19 @@ impl<C: Planned> Effect<C> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok(42));
     /// ```
+    #[expect(clippy::type_complexity, reason = "the signature states every part")]
     pub fn and_then<R, D>(
         self,
         next: impl FnOnce(C::Output) -> Effect<D>,
-    ) -> Effect<impl Computation<R, Output = D::Output, Error = C::Error, Plan = impl Sized>>
+    ) -> Effect<
+        impl Computation<
+            R,
+            Output = D::Output,
+            Error = C::Error,
+            Plan = impl Sized,
+            Grade = ThenOptional<C::Grade, D::Grade>,
+        >,
+    >
     where
         C: Computation<R>,
         D: Computation<R, Error = C::Error>,
@@ -289,10 +304,19 @@ impl<C: Planned> Effect<C> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>(0));
     /// ```
+    #[expect(clippy::type_complexity, reason = "the signature states every part")]
     pub fn or_else<R, D>(
         self,
         recover: impl FnOnce(C::Error) -> Effect<D>,
-    ) -> Effect<impl Computation<R, Output = C::Output, Error = D::Error, Plan = impl Sized>>
+    ) -> Effect<
+        impl Computation<
+            R,
+            Output = C::Output,
+            Error = D::Error,
+            Plan = impl Sized,
+            Grade = ThenOptional<C::Grade, D::Grade>,
+        >,
+    >
     where
         C: Computation<R>,
         D: Computation<R, Output = C::Output>,
@@ -311,11 +335,18 @@ impl<C: Planned> Effect<C> {
     ///
     /// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>((1, "one")));
     /// ```
+    #[expect(clippy::type_complexity, reason = "the signature states every part")]
     pub fn zip<R, D>(
         self,
         other: Effect<D>,
     ) -> Effect<
-        impl Computation<R, Output = (C::Output, D::Output), Error = C::Error, Plan = impl Sized>,
+        impl Computation<
+            R,
+            Output = (C::Output, D::Output),
+            Error = C::Error,
+            Plan = impl Sized,
+            Grade = ThenOptional<C::Grade, D::Grade>,
+        >,
     >
     where
         C: Computation<R>,
@@ -339,11 +370,84 @@ impl<C: Planned> Effect<C> {
     pub fn provide<R, S>(
         self,
         env: R,
-    ) -> Effect<impl Computation<S, Output = C::Output, Error = C::Error, Plan = impl Sized>>
+    ) -> Effect<
+        impl Computation<S, Output = C::Output, Error = C::Error, Plan = impl Sized, Grade = C::Grade>,
+    >
     where
         C: Computation<R>,
     {
         Effect::<Provide<C, R, S>>((self.0, env))
+    }
+
+    /// Replaces the grade by a contract that it fulfills.
+    ///
+    /// Combinators preserve what is known about their parts, but the resulting grade spells out every
+    /// step. This checks it against a contract that a signature can state:
+    ///
+    /// ```
+    /// use efekt::{Computation, Effect, effect, grade};
+    ///
+    /// struct Read;
+    ///
+    /// # #[efekt::service]
+    /// # trait Database { #[emits(Read)] async fn find(&self, id: u64) -> Result<u64, String>; }
+    /// #[effect]
+    /// #[requires(Database)]
+    /// #[effects(Read = exactly(1))]
+    /// async fn load(id: u64) -> Result<u64, String> {
+    ///     env.database().find(id).await
+    /// }
+    ///
+    /// fn follow<R: HasDatabase>(
+    ///     id: u64,
+    /// ) -> Effect<
+    ///     impl Computation<R, Output = u64, Error = String, Grade = grade!(Read = between(1, 2))>,
+    /// > {
+    ///     load(id).and_then(load).check_grade()
+    /// }
+    /// ```
+    ///
+    /// The second effect does not run if the first one fails, so `exactly(2)` would not compile.
+    pub fn check_grade<R, G, I>(
+        self,
+    ) -> Effect<
+        impl Computation<R, Output = C::Output, Error = C::Error, Plan = impl Sized, Grade = G>,
+    >
+    where
+        C: Computation<R>,
+        Self: Satisfies<G, I>,
+    {
+        Effect::<Regraded<C, G>>(self.0)
+    }
+
+    /// Replaces the grade by a contract that nothing checks.
+    ///
+    /// This is how an effect that is not written with [`#[effect]`](macro@crate::effect) gets a grade
+    /// if the compiler does not know one. **The contract is trusted**, like `#[emits]` on a service
+    /// method. If it is wrong, so are the contracts of all functions that use the effect. Prefer
+    /// [`check_grade`](Self::check_grade) wherever it compiles.
+    ///
+    /// ```
+    /// use efekt::{Computation, Effect, grade};
+    ///
+    /// struct Log;
+    ///
+    /// fn log<R>(
+    ///     message: &str,
+    /// ) -> Effect<impl Computation<R, Output = (), Error = String, Grade = grade!(Log = exactly(1))>> {
+    ///     Effect::from_fn(move || Ok(println!("{message}"))).assume_grade()
+    /// }
+    /// # assert_eq!(pollster::block_on(log("hello").run()), Ok(()));
+    /// ```
+    pub fn assume_grade<R, G>(
+        self,
+    ) -> Effect<
+        impl Computation<R, Output = C::Output, Error = C::Error, Plan = impl Sized, Grade = G>,
+    >
+    where
+        C: Computation<R>,
+    {
+        Effect::<Regraded<C, G>>(self.0)
     }
 
     /// Runs an effect that has no requirements.
@@ -412,6 +516,15 @@ impl<C: Planned> Effect<C> {
 /// The function runs when the effect starts, which is before it is polled. It must not do anything
 /// but create the future.
 pub fn suspended<R, A, E, F, X>(f: F) -> Effect<Suspended<F, R>>
+where
+    F: FnOnce(R) -> X,
+    X: Future<Output = (R, Result<A, E>)>,
+{
+    graded(f)
+}
+
+/// Creates an effect with the grade `G`, which the caller has to check.
+pub fn graded<G, R, A, E, F, X>(f: F) -> Effect<Suspended<F, R, G>>
 where
     F: FnOnce(R) -> X,
     X: Future<Output = (R, Result<A, E>)>,

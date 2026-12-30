@@ -20,6 +20,10 @@ pub struct Names {
     pub accessor_trait: Ident,
     /// `database`
     pub accessor: Ident,
+    /// `__TrackedDatabase`, which provides the operations of the service.
+    pub environment: Ident,
+    /// `__DatabaseOperations`, whose methods return the operations of the service.
+    pub operations: Ident,
 }
 
 impl Names {
@@ -32,6 +36,8 @@ impl Names {
                 Some(accessor) => accessor,
                 None => default_accessor(&name)?,
             },
+            environment: format_ident!("__Tracked{name}", span = service.span()),
+            operations: format_ident!("__{name}Operations", span = service.span()),
         })
     }
 

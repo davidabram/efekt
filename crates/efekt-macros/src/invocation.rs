@@ -31,6 +31,15 @@ const EXPRESSIONS: [&str; 16] = [
     "writeln",
 ];
 
+/// Macros that never complete.
+pub const DIVERGING: [&str; 4] = ["panic", "todo", "unimplemented", "unreachable"];
+
+/// Returns whether a path names a macro whose arguments are expressions.
+pub fn is_known(path: &Path) -> bool {
+    let others = ["assert", "debug_assert", "matches", "vec", "dbg"];
+    is_standard(path, &EXPRESSIONS) || is_standard(path, &others)
+}
+
 /// Returns whether a path names one of these macros of the standard library.
 pub fn is_standard(path: &Path, names: &[&str]) -> bool {
     let is_one_of = |names: &[&str], index: usize| {

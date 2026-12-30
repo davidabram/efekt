@@ -101,12 +101,17 @@ extern crate std;
 mod computation;
 mod effect;
 mod environment;
+pub mod grade;
+mod operation;
 mod outcome;
 mod perform;
+mod tracked;
 
 pub use computation::{Computation, Planned};
 pub use effect::Effect;
 pub use environment::{Provides, Service};
+pub use operation::{Operation, untracked};
+pub use tracked::{ServiceWithoutEmits, Tracked};
 
 /// Makes a struct provide the services in its fields.
 ///
@@ -185,9 +190,14 @@ pub use efekt_macros::Environment;
 /// What generated code refers to. It is not part of the interface of this crate.
 #[doc(hidden)]
 pub mod __private {
-    pub use crate::effect::suspended;
+    pub use crate::effect::{graded, suspended};
+    pub use crate::grade::flow::{
+        Contained, Slot, after, arrive, can_end, either, leave, repeated, start, unreachable,
+        within_budget,
+    };
     pub use crate::outcome::Outcome;
-    pub use crate::perform::Perform;
+    pub use crate::perform::{Perform, recorded};
+    pub use crate::tracked::{Annotated, Method};
 }
 
 /// Turns an `async fn` that returns a [`Result`] into a function that returns an [`Effect`].
@@ -357,6 +367,9 @@ pub mod __private {
 /// The generated code refers to `::efekt`. If `Cargo.toml` gives this crate another name, such as
 /// `fx`, add `extern crate fx as efekt;` to the crate root.
 pub use efekt_macros::effect;
+
+/// States how often an effect occurs, as a type.
+pub use efekt_macros::grade;
 
 /// Declares a service, which environments provide and effects require.
 ///

@@ -1,0 +1,444 @@
+//! Follows the control flow of a graded function and compares it with the contract.
+//!
+//! `#[effect]` generates calls of these functions in a branch that never runs. The compiler checks
+//! their types and discards them. Every value here has a size of zero.
+
+use core::marker::PhantomData;
+
+use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Repeat, Select, Sum};
+use super::{Bound, Occurs, Optional, Then, Times};
+use crate::{Effect, Planned};
+
+/// The grade of an operation, which the compiler infers where the operation is awaited.
+///
+/// A slot is also the state in which a `break` leaves a block.
+pub struct Slot<G>(PhantomData<fn() -> G>);
+
+impl<G> Slot<G> {
+    /// A slot whose grade is inferred.
+    pub const NEW: Self = Self(PhantomData);
+}
+
+impl<G> Clone for Slot<G> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<G> Copy for Slot<G> {}
+
+/// What can have happened when execution reaches a certain point.
+///
+/// `S` is a list of [`Tally`], or [`Unreachable`].
+pub struct State<S>(PhantomData<S>);
+
+impl<S> State<S> {
+    const NEW: Self = Self(PhantomData);
+}
+
+impl<S> Clone for State<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<S> Copy for State<S> {}
+
+/// The label `L`, whose bound is `B`, has occurred between `Min` and `Max` times.
+pub struct Tally<L: ?Sized, B, Min, Max>(PhantomData<(B, Min, Max)>, PhantomData<L>);
+
+/// The state of code that follows a `return` or a `break`.
+pub enum Unreachable {}
+
+/// The state in which a function with the contract `G` begins.
+#[must_use]
+pub fn start<G: Contract>() -> State<G::Start> {
+    State::NEW
+}
+
+/// The state after an operation that completes, whether it succeeds or fails.
+#[must_use]
+pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+where
+    State<S>: After<G, Once, I>,
+{
+    state.next()
+}
+
+/// The state during and after a loop that contains the operation.
+#[must_use]
+pub fn repeated<S, G, I>(
+    state: &State<S>,
+    _: &Slot<G>,
+) -> <State<S> as After<G, Repeated, I>>::Output
+where
+    State<S>: After<G, Repeated, I>,
+{
+    state.next()
+}
+
+/// The state after one of two branches.
+#[must_use]
+pub fn either<S, T>(_: &State<S>, _: &State<T>) -> State<S::Output>
+where
+    S: Either<T>,
+{
+    State::NEW
+}
+
+/// The state after an expression that does not complete.
+#[must_use]
+pub fn unreachable() -> State<Unreachable> {
+    State::NEW
+}
+
+/// Remembers the state in which a `break` leaves a block.
+pub fn leave<S>(_: &State<S>, _: &Slot<S>) {}
+
+/// The state in which a `break` has left a block.
+#[must_use]
+pub fn arrive<S>(_: &Slot<S>) -> State<S> {
+    State::NEW
+}
+
+/// Requires that the labels of an operation have not occurred more often than the contract allows.
+pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
+where
+    State<S>: Allows<G, I>,
+{
+}
+
+/// Requires that every label has occurred as often as the contract promises.
+pub fn can_end<S: CanEnd>(_: &State<S>) {}
+
+/// A list of labels and their bounds.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a contract",
+    note = "a contract is a list of labels with their bounds, as in `grade!(Read = exactly(1))`"
+)]
+pub trait Contract {
+    /// The state in which nothing has occurred.
+    type Start;
+}
+
+impl Contract for () {
+    type Start = ();
+}
+
+impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
+    type Start = (Tally<L, B, Times<0>, Times<0>>, G::Start);
+}
+
+/// A state that an operation with the grade `G` can follow.
+///
+/// The compiler infers `I`, which lists where the labels of the operation are in the contract.
+pub trait After<G, M, I>: Sized {
+    type Output;
+
+    fn next(self) -> Self::Output;
+}
+
+impl<G, M> After<G, M, ()> for State<Unreachable> {
+    type Output = Self;
+
+    fn next(self) -> Self {
+        self
+    }
+}
+
+impl<G: Charge<(), M, I>, M, I> After<G, M, I> for State<()> {
+    type Output = State<G::Output>;
+
+    fn next(self) -> Self::Output {
+        State::NEW
+    }
+}
+
+impl<G: Charge<(H, T), M, I>, M, I, H, T> After<G, M, I> for State<(H, T)> {
+    type Output = State<G::Output>;
+
+    fn next(self) -> Self::Output {
+        State::NEW
+    }
+}
+
+/// A grade that can be added to the state `S`.
+#[diagnostic::on_unimplemented(
+    message = "cannot establish the effect count: ungraded operation inside a graded function",
+    label = "nothing is known about the effects of this operation",
+    note = "an effect has a grade if its function has `#[effects(...)]`, or if its signature states \
+            a `Grade`",
+    note = "a service method has a grade if the declaration of the service has `#[emits(...)]`",
+    note = "`efekt::untracked(future)` states that a future performs no tracked effects"
+)]
+pub trait Charge<S, M, I> {
+    type Output;
+}
+
+impl<S, M> Charge<S, M, ()> for () {
+    type Output = S;
+}
+
+impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
+where
+    L: ?Sized,
+    B: Bound,
+    M: Mode<B::Min, B::Max>,
+    S: Record<L, M::Min, M::Max, I>,
+    G: Charge<S::Output, M, J>,
+{
+    type Output = G::Output;
+}
+
+impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
+where
+    G: Charge<S, M, I>,
+    H: Charge<G::Output, M, J>,
+{
+    type Output = H::Output;
+}
+
+impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+where
+    M: Skip,
+    G: Charge<S, M::Output, I>,
+{
+    type Output = G::Output;
+}
+
+/// An operation that is executed once.
+pub enum Once {}
+
+/// An operation that is executed once or not at all.
+pub enum Skippable {}
+
+/// An operation that is executed any number of times.
+pub enum Repeated {}
+
+/// The range that remains of an operation that is executed in a certain way.
+pub trait Mode<Least, Greatest> {
+    type Min;
+    type Max;
+}
+
+impl<Least, Greatest> Mode<Least, Greatest> for Once {
+    type Min = Least;
+    type Max = Greatest;
+}
+
+impl<Least, Greatest> Mode<Least, Greatest> for Skippable {
+    type Min = Times<0>;
+    type Max = Greatest;
+}
+
+impl<Least, Greatest: Repeat> Mode<Least, Greatest> for Repeated {
+    type Min = Times<0>;
+    type Max = Greatest::Output;
+}
+
+/// How a part that can be skipped is executed.
+pub trait Skip {
+    type Output;
+}
+
+impl Skip for Once {
+    type Output = Skippable;
+}
+
+impl Skip for Skippable {
+    type Output = Self;
+}
+
+impl Skip for Repeated {
+    type Output = Self;
+}
+
+/// The label is the first one of the list.
+pub enum Here {}
+
+/// The label is at the position `I` of the rest of the list.
+pub struct There<I>(PhantomData<I>);
+
+/// A state that counts the label `L`.
+///
+/// The position `I` is what keeps the implementations apart, because Rust cannot express that two
+/// types differ. Only one position leads to the label, so the compiler can infer it.
+#[diagnostic::on_unimplemented(
+    message = "undeclared effect: `{L}` is not part of the contract of this function",
+    label = "performs `{L}`",
+    note = "a contract forbids every effect that it does not list; add `{L}` to `#[effects(...)]`"
+)]
+pub trait Record<L: ?Sized, Least, Greatest, I> {
+    type Output;
+}
+
+impl<L, B, Min, Max, Least, Greatest, T> Record<L, Least, Greatest, Here>
+    for (Tally<L, B, Min, Max>, T)
+where
+    L: ?Sized,
+    Min: Add<Least>,
+    Max: Add<Greatest>,
+{
+    type Output = (Tally<L, B, Sum<Min, Least>, Sum<Max, Greatest>>, T);
+}
+
+impl<L, H, Least, Greatest, T, I> Record<L, Least, Greatest, There<I>> for (H, T)
+where
+    L: ?Sized,
+    T: Record<L, Least, Greatest, I>,
+{
+    type Output = (H, T::Output);
+}
+
+/// A state that a branch can join.
+pub trait Either<S> {
+    type Output;
+}
+
+impl<S> Either<S> for Unreachable {
+    type Output = S;
+}
+
+impl Either<Unreachable> for () {
+    type Output = Self;
+}
+
+impl Either<()> for () {
+    type Output = Self;
+}
+
+impl<H, T> Either<Unreachable> for (H, T) {
+    type Output = Self;
+}
+
+impl<L, B, S, T, Min1, Max1, Min2, Max2> Either<(Tally<L, B, Min2, Max2>, T)>
+    for (Tally<L, B, Min1, Max1>, S)
+where
+    L: ?Sized,
+    S: Either<T>,
+    Min1: Compare<Min2>,
+    Max1: Compare<Max2>,
+    Ordering<Min1, Min2>: Select<Min1, Min2>,
+    Ordering<Max1, Max2>: Select<Max1, Max2>,
+{
+    type Output = (Tally<L, B, Min<Min1, Min2>, Max<Max1, Max2>>, S::Output);
+}
+
+/// A state in which the labels of the grade `G` have not occurred too often.
+pub trait Allows<G, I> {}
+
+impl<G> Allows<G, ()> for State<Unreachable> {}
+
+impl<G: Respects<(), I>, I> Allows<G, I> for State<()> {}
+
+impl<G: Respects<(H, T), I>, I, H, T> Allows<G, I> for State<(H, T)> {}
+
+/// A grade whose labels have not occurred too often in the state `S`.
+pub trait Respects<S, I> {}
+
+impl<S> Respects<S, ()> for () {}
+
+impl<S, I, J, L, B, G> Respects<S, (I, J)> for (Occurs<L, B>, G)
+where
+    L: ?Sized,
+    S: Find<L, I>,
+    S::Max: Compare<<S::Bound as Bound>::Max>,
+    Ordering<S::Max, <S::Bound as Bound>::Max>: AllowedBy<L, S::Bound, S::Max>,
+    G: Respects<S, J>,
+{
+}
+
+impl<S, I, J, G: Respects<S, I>, H: Respects<S, J>> Respects<S, (I, J)> for Then<G, H> {}
+
+impl<S, I, G: Respects<S, I>> Respects<S, I> for Optional<G> {}
+
+/// A state that counts the label `L` at the position `I`.
+pub trait Find<L: ?Sized, I> {
+    type Bound: Bound;
+    type Max;
+}
+
+impl<L: ?Sized, B: Bound, Min, Max, T> Find<L, Here> for (Tally<L, B, Min, Max>, T) {
+    type Bound = B;
+    type Max = Max;
+}
+
+impl<L: ?Sized, H, T: Find<L, I>, I> Find<L, There<I>> for (H, T) {
+    type Bound = T::Bound;
+    type Max = T::Max;
+}
+
+/// A state in which no label has occurred too often.
+pub trait WithinBudget {}
+
+impl WithinBudget for () {}
+
+impl<L, B, Min, Max, T> WithinBudget for (Tally<L, B, Min, Max>, T)
+where
+    L: ?Sized,
+    B: Bound,
+    Max: Compare<B::Max>,
+    Ordering<Max, B::Max>: AllowedBy<L, B, Max>,
+    T: WithinBudget,
+{
+}
+
+/// How the greatest number of occurrences compares with the declared one.
+#[diagnostic::on_unimplemented(
+    message = "effect budget exceeded: `{L}` is declared as `{B}`, but may occur `{Max}`",
+    label = "exceeds the budget for `{L}`"
+)]
+pub trait AllowedBy<L: ?Sized, B, Max> {}
+
+impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+
+impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+
+/// A state in which every label has occurred often enough.
+pub trait CanEnd {}
+
+impl CanEnd for Unreachable {}
+
+impl CanEnd for () {}
+
+impl<L, B, Min, Max, T> CanEnd for (Tally<L, B, Min, Max>, T)
+where
+    L: ?Sized,
+    B: Bound,
+    B::Min: Compare<Min>,
+    Ordering<B::Min, Min>: Fulfills<L, B, Min, Max>,
+    T: CanEnd,
+{
+}
+
+/// How the declared least number of occurrences compares with the actual one.
+#[diagnostic::on_unimplemented(
+    message = "effect count mismatch: `{L}` is declared as `{B}`, but occurs between `{Min}` and \
+               `{Max}`",
+    label = "the function can end here",
+    note = "a contract applies wherever a function returns, including errors that `?` returns early"
+)]
+pub trait Fulfills<L: ?Sized, B, Min, Max> {}
+
+impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+
+impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+
+/// An effect whose grade fulfills the contract `G`.
+///
+/// There is no need to implement this trait.
+pub trait Satisfies<G, I> {}
+
+impl<C, G, I> Satisfies<G, I> for Effect<C>
+where
+    C: Planned,
+    G: Contract,
+    C::Grade: Charge<G::Start, Once, I>,
+    <C::Grade as Charge<G::Start, Once, I>>::Output: WithinBudget + CanEnd,
+{
+}
+
+/// The result of a macro whose expansion `#[effect]` cannot see.
+///
+/// A closure that returns this type rejects every `return`, `?` and `.await` that the macro contains.
+pub struct Contained<T>(pub T);

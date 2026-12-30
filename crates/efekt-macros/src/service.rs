@@ -11,10 +11,17 @@ use syn::{
 
 use crate::capture;
 use crate::names::Names;
+use crate::operations::Operations;
 
-pub fn expand(options: TokenStream, item: &TokenStream) -> TokenStream {
+pub fn expand(options: TokenStream, mut item: TokenStream) -> TokenStream {
     let expansion = match syn::parse2(item.clone()) {
-        Ok(Item::Trait(service)) => expand_trait(options, service),
+        Ok(Item::Trait(service)) => {
+            let expansion = expand_trait(options, service.clone());
+            if expansion.is_err() {
+                item = without_emissions(service).into_token_stream();
+            }
+            expansion
+        }
         Ok(_) => Err(Error::new(
             Span::call_site(),
             "#[service] can only be applied to a trait",
@@ -25,6 +32,16 @@ pub fn expand(options: TokenStream, item: &TokenStream) -> TokenStream {
         let error = error.into_compile_error();
         quote!(#item #error)
     })
+}
+
+/// Removes the attributes that only an expansion without errors processes.
+fn without_emissions(mut service: ItemTrait) -> ItemTrait {
+    for method in methods(&mut service) {
+        method
+            .attrs
+            .retain(|attribute| !attribute.path().is_ident("emits"));
+    }
+    service
 }
 
 #[derive(Debug, Default)]
@@ -78,7 +95,9 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
         key,
         accessor_trait,
         accessor,
+        ..
     } = &names;
+    let Operations { items, method } = Operations::take(&mut service, &names)?;
 
     service.colon_token.get_or_insert_default();
     service
@@ -133,6 +152,8 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
 
             #[doc = #accessor_doc]
             fn #accessor(&self) -> &<Self as #accessor_trait>::#name;
+
+            #method
         }
 
         #(#cfg)*
@@ -148,6 +169,8 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
                 <__Env as ::efekt::Provides<#key>>::provided(self)
             }
         }
+
+        #items
     })
 }
 
@@ -297,7 +320,9 @@ mod tests {
     use crate::environment::compact;
 
     fn items(options: TokenStream, item: &TokenStream) -> Vec<Item> {
-        syn::parse2::<File>(expand(options, item)).unwrap().items
+        syn::parse2::<File>(expand(options, item.clone()))
+            .unwrap()
+            .items
     }
 
     fn declaration(options: TokenStream, item: &TokenStream) -> String {
@@ -664,6 +689,9 @@ mod tests {
             Item::Enum(key),
             Item::Trait(accessor),
             Item::Impl(forward),
+            Item::Struct(environment),
+            Item::Impl(operations),
+            Item::Impl(rest),
         ] = &items[..]
         else {
             panic!("unexpected items");
@@ -671,7 +699,15 @@ mod tests {
 
         assert_eq!(compact(&key.vis), "pub(super)");
         assert_eq!(compact(&accessor.vis), "pub(super)");
-        for attributes in [&key.attrs, &accessor.attrs, &forward.attrs] {
+        assert_eq!(compact(&environment.vis), "pub(super)");
+        for attributes in [
+            &key.attrs,
+            &accessor.attrs,
+            &forward.attrs,
+            &environment.attrs,
+            &operations.attrs,
+            &rest.attrs,
+        ] {
             assert_eq!(compact(&attributes[0]), "#[cfg(unix)]");
         }
         assert_eq!(compact(&key.attrs[2]), "#[allow(clippy::empty_enums)]");
