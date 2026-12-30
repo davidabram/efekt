@@ -23,6 +23,7 @@ fn services_are_checked_at_compile_time() {
     cases.pass("tests/ui/service_forms.rs");
     cases.pass("tests/ui/service_hygiene.rs");
     cases.pass("tests/ui/service_send.rs");
+    cases.pass("tests/ui/service_send_conditional_parameters.rs");
     cases.compile_fail("tests/ui/service_misuse.rs");
     cases.compile_fail("tests/ui/service_name_conflict.rs");
     cases.compile_fail("tests/ui/service_send_local_implementation.rs");

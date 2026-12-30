@@ -395,3 +395,101 @@ fn a_method_that_borrows_its_receiver_does_not_require_a_send_service() {
     assert_eq!(block_on(Pin::new(&service).pinned()), 1);
     block_on(Pin::new(&mut service).pinned_mutably());
 }
+
+macro_rules! declare_conditional_parameters {
+    ($(#[$attribute:meta])* $service:ident) => {
+        $(#[$attribute])*
+        trait $service: Sized + Send {
+            async fn conditional(
+                self,
+                #[cfg(all())] first: Guard,
+                #[cfg(any())] absent: Guard,
+                #[cfg(all())] _: Guard,
+                #[cfg(any())] _: Guard,
+                #[cfg_attr(all(), cfg(all()))] (left, _): (Guard, Guard),
+                #[cfg_attr(all(), cfg(any()))] (absent, _): (Guard, Guard),
+                #[cfg(not(any()))] _last: Guard,
+                suspend: bool,
+            ) {
+                if suspend {
+                    pending::<()>().await;
+                }
+                assert_eq!((first.name, left.name), ("first", "left"));
+            }
+        }
+
+        impl $service for Token {}
+    };
+}
+
+declare_conditional_parameters!(
+    #[service(send)]
+    GeneratedConditional
+);
+declare_conditional_parameters!(
+    #[allow(async_fn_in_trait)]
+    NativeConditional
+);
+
+#[test]
+fn enabled_parameters_are_dropped_like_unconditional_ones() {
+    macro_rules! observe_conditional {
+        ($service:ident) => {{
+            let log = &Log::default();
+            observe(log, |suspend| {
+                $service::conditional(
+                    Token::new(log),
+                    log.guard("first"),
+                    log.guard("ignored"),
+                    (log.guard("left"), log.guard("right")),
+                    log.guard("last"),
+                    suspend,
+                )
+            })
+        }};
+    }
+
+    let drops = observe_conditional!(GeneratedConditional);
+    assert_eq!(drops, observe_conditional!(NativeConditional));
+
+    assert!(drops.constructed.is_empty() && drops.suspended.is_empty());
+    assert_eq!(
+        drops.completed,
+        [
+            "last",
+            "left",
+            "right",
+            "ignored",
+            "first",
+            "self",
+            "self.field"
+        ],
+    );
+    assert_eq!(drops.dropped_suspended, drops.completed);
+}
+
+#[service(send)]
+trait SimilarNames {
+    async fn similar(&self, __parameter2: Guard, _: Guard, suspend: bool) {
+        assert_eq!(__parameter2.name, "first");
+        if suspend {
+            pending::<()>().await;
+        }
+    }
+}
+
+impl SimilarNames for () {}
+
+#[test]
+fn a_parameter_can_have_the_name_of_a_generated_one() {
+    let log = &Log::default();
+
+    let drops = observe(log, |suspend| {
+        ().similar(log.guard("first"), log.guard("second"), suspend)
+    });
+
+    assert!(drops.constructed.is_empty() && drops.suspended.is_empty());
+    assert_eq!(drops.dropped_unpolled, ["first", "second"]);
+    assert_eq!(drops.completed, ["second", "first"]);
+    assert_eq!(drops.dropped_suspended, drops.completed);
+}

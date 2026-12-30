@@ -4,9 +4,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::Parser;
 use syn::{
-    Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent, PatType,
-    PathArguments, PathSegment, Receiver, ReceiverKind, ReturnType, TraitItem, TraitItemFn, Type,
-    parse_quote, parse_quote_spanned,
+    Attribute, Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent,
+    PatType, PathArguments, PathSegment, Receiver, ReceiverKind, ReturnType, TraitItem,
+    TraitItemFn, Type, parse_quote, parse_quote_spanned,
 };
 
 use crate::names::Names;
@@ -231,12 +231,14 @@ fn is_borrowed(ty: &Type) -> bool {
 /// `self` cannot be bound again like a parameter. Borrowing it makes the `async move` block capture
 /// it, whereas `let _ = self` would not.
 fn capture(receiver: &Receiver) -> TokenStream {
+    let conditions = conditions(&receiver.attrs);
     let receiver = &receiver.self_token;
-    quote!(let _ = &#receiver;)
+    quote!(#(#conditions)* let _ = &#receiver;)
 }
 
 /// Binds a parameter inside the future, so that it lives as long as it does in an `async fn`.
 fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
+    let conditions = conditions(&parameter.attrs);
     let (name, capture) = match &*parameter.pat {
         Pat::Ident(PatIdent {
             by_ref: None,
@@ -245,16 +247,27 @@ fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
             ..
         }) if !ident.to_string().starts_with('_') => (ident.clone(), None),
         _ => {
-            let name = format_ident!("__parameter{index}");
-            let capture = quote!(let #name = #name;);
+            let name = format_ident!("__parameter{index}", span = Span::mixed_site());
+            let capture = quote!(#(#conditions)* let #name = #name;);
             (name, Some(capture))
         }
     };
     let pattern = mem::replace(&mut *parameter.pat, parse_quote!(#name));
     quote! {
         #capture
+        #(#conditions)*
         let #pattern = #name;
     }
+}
+
+/// Returns the attributes that decide whether a parameter exists.
+///
+/// A statement that uses the parameter must repeat them. Other attributes stay on the parameter.
+fn conditions(attributes: &[Attribute]) -> Vec<&Attribute> {
+    let is_condition = |attribute: &&Attribute| {
+        attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr")
+    };
+    attributes.iter().filter(is_condition).collect()
 }
 
 #[cfg(test)]
@@ -473,6 +486,50 @@ mod tests {
                 }
                 fn open(self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn a_send_service_repeats_only_the_conditions_of_a_parameter() {
+        let actual = declaration(
+            quote!(send),
+            quote! {
+                trait Store {
+                    async fn save(
+                        #[cfg(a)] self,
+                        #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] key: u64,
+                        #[cfg(e)] _: String
+                    ) {}
+                }
+            },
+        );
+        let expected = quote! {
+            trait Store:
+                ::efekt::Service<StoreKey, ServiceKey = StoreKey> + ::core::marker::Sync
+            {
+                fn save(
+                    #[cfg(a)] self,
+                    #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] key: u64,
+                    #[cfg(e)] __parameter2: String
+                ) -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                where
+                    Self: ::core::marker::Send
+                {
+                    async move {
+                        #[cfg(a)]
+                        let _ = &self;
+                        #[cfg(b)]
+                        #[cfg_attr(c, cfg(d))]
+                        let key = key;
+                        #[cfg(e)]
+                        let __parameter2 = __parameter2;
+                        #[cfg(e)]
+                        let _ = __parameter2;
+                    }
+                }
             }
         };
 
