@@ -1,0 +1,35 @@
+error: expected services, as in `#[requires(Database, Mailer)]`
+ --> tests/ui/effect_requirements_misuse.rs:9:3
+  |
+9 | #[requires]
+  |   ^^^^^^^^
+
+error: expected services, as in `#[requires(Database, Mailer)]`
+  --> tests/ui/effect_requirements_misuse.rs:15:3
+   |
+15 | #[requires()]
+   |   ^^^^^^^^^^
+
+error: expected identifier
+  --> tests/ui/effect_requirements_misuse.rs:21:12
+   |
+21 | #[requires("Database")]
+   |            ^^^^^^^^^^
+
+error: a service has no generic arguments
+  --> tests/ui/effect_requirements_misuse.rs:27:20
+   |
+27 | #[requires(Database<u64>)]
+   |                    ^^^^^
+
+error: `domain::Mailer` is required more than once
+  --> tests/ui/effect_requirements_misuse.rs:34:12
+   |
+34 | #[requires(domain::Mailer)]
+   |            ^^^^^^^^^^^^^^
+
+error: `env` is also the name of the environment; choose another one with `#[effect(env = "...")]`
+  --> tests/ui/effect_requirements_misuse.rs:41:17
+   |
+41 | async fn hidden(env: u64) -> Result<u64, ()> {
+   |                 ^^^

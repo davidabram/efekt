@@ -109,6 +109,10 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
         "an environment provides `{name}` through a `#[provides({name})]` field whose type \
          implements `{name}`"
     );
+    let effect_hint = format!(
+        "a function with `#[effect]` that uses `{name}`, directly or through another effect, \
+         needs `#[requires({name})]`"
+    );
 
     Ok(quote! {
         #service
@@ -120,7 +124,7 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
 
         #(#cfg)*
         #[doc = #accessor_trait_doc]
-        #[diagnostic::on_unimplemented(note = #hint)]
+        #[diagnostic::on_unimplemented(note = #hint, note = #effect_hint)]
         #vis trait #accessor_trait:
             ::efekt::Provides<#key, Provided = <Self as #accessor_trait>::#name>
         {

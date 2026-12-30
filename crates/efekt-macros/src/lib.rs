@@ -6,6 +6,7 @@ mod capture;
 mod effect;
 mod environment;
 mod names;
+mod requirements;
 mod service;
 
 use proc_macro::TokenStream;

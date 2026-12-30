@@ -18,12 +18,16 @@ impl Names {
         let name = service.unraw();
         Ok(Self {
             key: format_ident!("{name}Key", span = service.span()),
-            accessor_trait: format_ident!("Has{name}", span = service.span()),
+            accessor_trait: Self::accessor_trait(service),
             accessor: match accessor {
                 Some(accessor) => accessor,
                 None => default_accessor(&name)?,
             },
         })
+    }
+
+    pub fn accessor_trait(service: &Ident) -> Ident {
+        format_ident!("Has{}", service.unraw(), span = service.span())
     }
 }
 

@@ -5,6 +5,7 @@ error[E0277]: the trait bound `Env<InMemoryDatabase, ()>: HasMailer` is not sati
   |             ^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `Env<InMemoryDatabase, ()>`
   |
   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+  = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |

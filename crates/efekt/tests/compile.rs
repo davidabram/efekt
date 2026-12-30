@@ -41,7 +41,11 @@ fn services_are_checked_at_compile_time() {
 fn effectful_functions_are_checked_at_compile_time() {
     let cases = trybuild::TestCases::new();
     cases.pass("tests/ui/effect_forms.rs");
+    cases.pass("tests/ui/effect_requirements.rs");
     cases.compile_fail("tests/ui/effect_misuse.rs");
+    cases.compile_fail("tests/ui/effect_missing_service.rs");
+    cases.compile_fail("tests/ui/effect_requirements_misuse.rs");
+    cases.compile_fail("tests/ui/effect_unknown_service.rs");
     cases.compile_fail("tests/ui/effect_wrong_types.rs");
 }
 

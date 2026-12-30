@@ -5,6 +5,7 @@ error[E0277]: the trait bound `(): HasDatabase` is not satisfied
   |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasDatabase` is not implemented for `()`
   |
   = note: an environment provides `Database` through a `#[provides(Database)]` field whose type implements `Database`
+  = note: a function with `#[effect]` that uses `Database`, directly or through another effect, needs `#[requires(Database)]`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |
@@ -18,6 +19,7 @@ error[E0277]: the trait bound `(): HasMailer` is not satisfied
   |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `()`
   |
   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+  = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |

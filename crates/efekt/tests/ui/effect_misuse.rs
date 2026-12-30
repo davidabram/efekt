@@ -1,4 +1,7 @@
-use efekt::effect;
+use efekt::{effect, service};
+
+#[service]
+trait Database {}
 
 #[effect]
 fn not_async() -> Result<(), ()> {
@@ -48,6 +51,12 @@ async fn unknown_parameter() -> Result<(), ()> {
 #[effect(env = "id")]
 async fn conflicting_environment((id, _): (u64, u64)) -> Result<u64, ()> {
     Ok(id)
+}
+
+#[requires(Database)]
+#[effect]
+async fn wrong_order() -> Result<(), ()> {
+    Ok(())
 }
 
 fn main() {}

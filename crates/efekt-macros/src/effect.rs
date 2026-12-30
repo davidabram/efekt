@@ -8,6 +8,7 @@ use syn::{
 };
 
 use crate::capture;
+use crate::requirements::Requirements;
 
 pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
     let result = match (Options::parse(options), syn::parse2(item)) {
@@ -32,6 +33,15 @@ struct Environment {
     variable: Ident,
     /// The type parameter of the function, if it declares one for the environment.
     parameter: Option<Ident>,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            variable: Ident::new("env", Span::call_site()),
+            parameter: None,
+        }
+    }
 }
 
 impl Options {
@@ -74,7 +84,7 @@ impl Parse for Environment {
 
 fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStream> {
     let ItemFn {
-        attrs,
+        mut attrs,
         vis,
         mut sig,
         mut block,
@@ -86,18 +96,30 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         output,
         error,
     } = Outcome::parse(&sig)?;
-    if let Some(environment) = &options.environment {
-        check_environment(environment, &mut sig)?;
+    let Requirements {
+        imports,
+        accessor_traits,
+    } = Requirements::take(&mut attrs)?;
+    let is_used = options.environment.is_some() || !accessor_traits.is_empty();
+    let Environment {
+        variable,
+        parameter,
+    } = options.environment.unwrap_or_default();
+    if is_used {
+        check_variable(&variable, &mut sig)?;
     }
-    let (variable, parameter) = match options.environment {
-        Some(environment) => (environment.variable, environment.parameter),
-        None => (Ident::new("env", Span::call_site()), None),
-    };
+    if let Some(parameter) = &parameter {
+        check_parameter(parameter, &sig)?;
+    }
     let environment = parameter.unwrap_or_else(|| {
         let parameter = format_ident!("__Env");
         sig.generics.params.push(parse_quote!(#parameter));
         parameter
     });
+    if !accessor_traits.is_empty() {
+        let bounds = &mut sig.generics.make_where_clause().predicates;
+        bounds.push(parse_quote!(#environment: #(#accessor_traits)+*));
+    }
 
     sig.asyncness = None;
     sig.output = parse_quote! {
@@ -118,6 +140,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         #(#attrs)*
         #vis #sig {
             ::efekt::Effect::from_env(async move |#shared: &#environment| -> #result {
+                #(#imports)*
                 #[allow(unused_variables)]
                 let #variable = #shared;
                 #moves
@@ -147,20 +170,22 @@ fn check_signature(signature: &Signature) -> syn::Result<()> {
     Ok(())
 }
 
-fn check_environment(environment: &Environment, signature: &mut Signature) -> syn::Result<()> {
-    if let Some(parameter) = &environment.parameter {
-        let mut declared = signature.generics.type_params();
-        if !declared.any(|declared| declared.ident == *parameter) {
-            let message = format!("`{parameter}` is not a type parameter of this function");
-            return Err(Error::new(parameter.span(), message));
-        }
-    }
+fn check_variable(variable: &Ident, signature: &mut Signature) -> syn::Result<()> {
     let mut conflict = Conflict {
-        variable: &environment.variable,
+        variable,
         error: None,
     };
     conflict.visit_signature_mut(signature);
     conflict.error.map_or(Ok(()), Err)
+}
+
+fn check_parameter(parameter: &Ident, signature: &Signature) -> syn::Result<()> {
+    let mut declared = signature.generics.type_params();
+    if declared.any(|declared| declared.ident == *parameter) {
+        return Ok(());
+    }
+    let message = format!("`{parameter}` is not a type parameter of this function");
+    Err(Error::new(parameter.span(), message))
 }
 
 /// Finds a function parameter that would hide the environment.
@@ -313,6 +338,63 @@ mod tests {
         assert!(typed.contains("impl::efekt::Computation<R,"));
         assert!(typed.contains("|environment:&R|"));
         assert!(typed.contains("letctx=environment;"));
+    }
+
+    #[test]
+    fn requirements_bound_the_environment() {
+        let bounds = |options: TokenStream, function: TokenStream| {
+            let function = compact(expand(options, function));
+            let start = function.find("where").unwrap();
+            let end = function.find("{::efekt::Effect::from_env").unwrap();
+            function[start..end].to_owned()
+        };
+
+        let generated = quote! {
+            #[requires(Database, domain::Mailer)]
+            async fn run<T>(value: T) -> Result<(), ()> where T: Copy { Ok(()) }
+        };
+        assert_eq!(
+            bounds(TokenStream::new(), generated),
+            "whereT:Copy,__Env:HasDatabase+domain::HasMailer",
+        );
+
+        let declared = quote! {
+            #[requires(Database)]
+            async fn run<R: Copy>() -> Result<(), ()> { Ok(()) }
+        };
+        assert_eq!(
+            bounds(quote!(env = "env: R"), declared),
+            "whereR:HasDatabase"
+        );
+    }
+
+    #[test]
+    fn the_body_can_call_the_methods_of_required_services() {
+        let function = compact(expand(
+            TokenStream::new(),
+            quote! {
+                #[requires(Database, domain::Mailer)]
+                async fn run() -> Result<(), ()> { Ok(()) }
+            },
+        ));
+
+        assert!(function.contains(
+            "{#[allow(unused_imports)]useDatabaseas_;\
+             #[allow(unused_imports)]usedomain::Maileras_;",
+        ));
+    }
+
+    #[test]
+    fn a_parameter_cannot_hide_an_environment_that_is_used() {
+        let unused = quote!(
+            async fn run(env: u64) -> Result<u64, ()> {
+                Ok(env)
+            }
+        );
+        assert!(expand_function(Options::default(), syn::parse2(unused.clone()).unwrap()).is_ok());
+
+        let actual = message(TokenStream::new(), quote!(#[requires(Database)] #unused));
+        assert!(actual.contains("`env` is also the name of the environment"));
     }
 
     #[test]
