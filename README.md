@@ -8,8 +8,7 @@ services it needs. The compiler rejects a program that runs an effect without th
 uses stable Rust, static dispatch and native `async`/`await`. It is `no_std`, does not allocate and
 works with any executor, multithreaded or local.
 
-Quantitative effect tracking, procedural macros and formal verification are [planned](#planned), not
-implemented.
+Quantitative effect tracking and formal verification are [planned](#planned), not implemented.
 
 ## Usage
 
@@ -70,46 +69,24 @@ assert_eq!(block_on(failed.run()), Err::<u32, _>(AppError::TooLarge(1)));
 
 ### Require, provide and substitute services
 
-A service is an ordinary trait. For each service, an accessor trait such as `HasMailer` says that an
-environment supplies it. Implementing it for `&T` lets effects run in a borrowed environment. An
-effect declares what it needs as bounds on `R`:
+`#[service]` declares a service as an ordinary trait and generates an accessor trait for it.
+Effects declare what they need as bounds on `R`. `#[derive(Environment)]` turns a struct into an
+environment that provides its fields:
 
 ```rust
 use std::cell::RefCell;
 
-use efekt::{Computation, Effect};
+use efekt::{Computation, Effect, Environment, service};
 use pollster::block_on;
 
+#[service]
 trait Database {
     async fn find_email(&self, id: u64) -> Result<String, String>;
 }
 
+#[service]
 trait Mailer {
     async fn send(&self, email: &str) -> Result<(), String>;
-}
-
-trait HasDatabase {
-    type Database: Database;
-    fn database(&self) -> &Self::Database;
-}
-
-trait HasMailer {
-    type Mailer: Mailer;
-    fn mailer(&self) -> &Self::Mailer;
-}
-
-impl<T: HasDatabase> HasDatabase for &T {
-    type Database = T::Database;
-    fn database(&self) -> &T::Database {
-        T::database(self)
-    }
-}
-
-impl<T: HasMailer> HasMailer for &T {
-    type Mailer = T::Mailer;
-    fn mailer(&self) -> &T::Mailer {
-        T::mailer(self)
-    }
 }
 
 fn find_email<R: HasDatabase>(id: u64) -> Effect<impl Computation<R, Output = String, Error = String>> {
@@ -124,23 +101,12 @@ fn welcome<R: HasDatabase + HasMailer>(id: u64) -> Effect<impl Computation<R, Ou
     find_email(id).and_then(send)
 }
 
-struct Env<D, M> {
+#[derive(Environment)]
+struct App<D, M> {
+    #[provides(Database)]
     database: D,
+    #[provides(Mailer)]
     mailer: M,
-}
-
-impl<D: Database, M> HasDatabase for Env<D, M> {
-    type Database = D;
-    fn database(&self) -> &D {
-        &self.database
-    }
-}
-
-impl<D, M: Mailer> HasMailer for Env<D, M> {
-    type Mailer = M;
-    fn mailer(&self) -> &M {
-        &self.mailer
-    }
 }
 
 struct FixedDatabase;
@@ -160,7 +126,7 @@ impl Mailer for ConsoleMailer {
     }
 }
 
-let program = welcome(42).provide(Env { database: FixedDatabase, mailer: ConsoleMailer });
+let program = welcome(42).provide(App { database: FixedDatabase, mailer: ConsoleMailer });
 assert_eq!(block_on(program.run()), Ok(()));
 
 #[derive(Default)]
@@ -173,10 +139,107 @@ impl Mailer for RecordingMailer {
     }
 }
 
-let env = Env { database: FixedDatabase, mailer: RecordingMailer::default() };
+let env = App { database: FixedDatabase, mailer: RecordingMailer::default() };
 assert_eq!(block_on(welcome(42).run_with(&env)), Ok(()));
 assert_eq!(*env.mailer.0.borrow(), ["user-42@example.com"]);
+
+let partial = App { database: (), mailer: RecordingMailer::default() };
+assert_eq!(block_on(send("ada@example.com".to_owned()).run_with(&partial)), Ok(()));
 ```
+
+A test substitutes a service by putting another implementation in the field. Running the program in
+a borrowed environment keeps the services, so the test can inspect them afterwards.
+
+The last environment is partial. `()` is not a `Database`, so it provides only a `Mailer`. That is
+enough for `send`, but `welcome` would not compile with it. Each service depends only on its own
+field.
+
+`run_with` accepts an environment, `&env` and `&mut env`. With efekt's `alloc` feature, it also
+accepts an `Arc` or `Rc` of an environment.
+
+### What the macros replace
+
+For each service, `#[service]` replaces an accessor trait and its implementations for references.
+`#[derive(Environment)]` replaces one implementation per service and environment. Without them, a
+`Mailer` needs all of this:
+
+```rust
+trait Mailer {}
+
+struct App<D, M> {
+    database: D,
+    mailer: M,
+}
+
+trait HasMailer {
+    type Mailer: Mailer;
+    fn mailer(&self) -> &Self::Mailer;
+}
+
+impl<T: HasMailer> HasMailer for &T {
+    type Mailer = T::Mailer;
+    fn mailer(&self) -> &T::Mailer {
+        T::mailer(self)
+    }
+}
+
+impl<D, M: Mailer> HasMailer for App<D, M> {
+    type Mailer = M;
+    fn mailer(&self) -> &M {
+        &self.mailer
+    }
+}
+```
+
+In [`examples/user-activation`](examples/user-activation), which has two services and also shares
+environments in an `Arc`, the macros replaced 49 lines of accessors and environment with 7.
+`cargo expand` shows the generated code.
+
+### Services from other crates
+
+A service, its implementations and the environment can come from different crates. `#[provides]`
+accepts any path to the trait, also through a renamed import. Nothing else needs to be in scope:
+
+```rust
+use efekt::Environment;
+use user_activation::{InMemoryDatabase, Mailer as Notifications, RecordingMailer, activate_user};
+
+#[derive(Default, Environment)]
+struct App {
+    #[provides(user_activation::Database)]
+    database: InMemoryDatabase,
+    #[provides(Notifications)]
+    mailer: RecordingMailer,
+    retries: u32,
+}
+
+assert!(pollster::block_on(activate_user(42).run_with(&App::default())).is_err());
+```
+
+The generated code refers to `::efekt`. A crate that renames the dependency, for example to `fx`,
+adds `extern crate fx as efekt;` to its root.
+[`examples/renamed-dependency`](examples/renamed-dependency) does this.
+
+### Names and supported traits
+
+The names follow from the trait:
+
+| Service          | Requirement         | Accessor            |
+| ---------------- | ------------------- | ------------------- |
+| `Database`       | `HasDatabase`       | `database()`        |
+| `UserRepository` | `HasUserRepository` | `user_repository()` |
+| `HttpClient`     | `HasHttpClient`     | `http_client()`     |
+| `S3Storage`      | `HasS3Storage`      | `s3_storage()`      |
+
+`#[service(accessor = "db")]` changes only the accessor, here to `db()`.
+
+A service trait can have synchronous, asynchronous, generic and default methods, associated types
+and constants, supertraits and `where` clauses. These forms are not supported:
+
+- A service trait cannot be generic. Use associated types.
+- An environment must be a struct with named fields.
+- A service that extends another service cannot be derived. Implement `efekt::Provides` by hand for
+  it, as for services that are not directly in a field.
 
 ### Missing services
 
@@ -191,8 +254,8 @@ let result = pollster::block_on(activate_user(42).provide(env).run());
 ```
 
 ```text
-error[E0277]: the trait bound `(): user_activation::Mailer` is not satisfied
-  = note: required for `Env<InMemoryDatabase, ()>` to implement `HasMailer`
+error[E0277]: the trait bound `Env<InMemoryDatabase, ()>: HasMailer` is not satisfied
+  = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
 note: required by a bound in `activate_user`
 ```
 
@@ -230,27 +293,31 @@ Three separate properties decide what you can do with a program:
 `activate_user(42).run_with(&env)` is `Send` but not `'static`: it can be awaited inside a `Send`
 task, but not spawned. To spawn it, give the program its environment with `provide(env)`, share one
 in an `Arc`, or move `env` into an `async` block that lends it. An environment never needs to be
-`Clone`, and `Arc` is optional. To use one, implement the accessor traits for `Arc<T>` as for `&T`.
+`Clone`, and `Arc` is optional. It needs efekt's `alloc` feature.
 
 ### Write services for `Send` programs
 
-A service trait can use a plain `async fn`. The compiler checks `Send` where the environment's type
-is known, so the same trait accepts shareable and local implementations.
+By default, a service promises nothing about `Send`. The compiler checks it where the environment's
+type is known, so the same trait accepts shareable and local implementations.
 
-Code that is generic over the environment cannot see the implementation. To spawn there, the trait
-must promise `Send`, which excludes local implementations:
+Code that is generic over the environment cannot see the implementation. To spawn there, declare the
+service with `#[service(send)]`, which excludes local implementations:
 
 ```rust
-use efekt::{Computation, Effect};
+use efekt::{Computation, Effect, service};
 use tokio::task::JoinHandle;
 
-trait Clock: Send + Sync {
-    fn now(&self) -> impl Future<Output = u64> + Send;
+#[service(send)]
+trait Clock {
+    async fn now(&self) -> u64;
 }
 
-trait HasClock {
-    type Clock: Clock;
-    fn clock(&self) -> &Self::Clock;
+struct FixedClock;
+
+impl Clock for FixedClock {
+    async fn now(&self) -> u64 {
+        7
+    }
 }
 
 fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
@@ -262,8 +329,10 @@ fn spawn_now<R: HasClock + Send + Sync + 'static>(env: R) -> JoinHandle<Result<u
 }
 ```
 
-Implementations can still write `async fn now(&self) -> u64`. `Send + Sync` on an environment or
-service says nothing about the futures that its methods return.
+The bounds on `R` are not enough on their own: that an environment is `Send + Sync` says nothing
+about the futures that its services return. `#[service(send)]` adds that promise to every
+`async fn`. It also makes `Sync` a supertrait, because a future that borrows the service is `Send`
+only if the service is `Sync`. Synchronous methods do not change, and nothing has to be `'static`.
 
 ### Run local effects
 
@@ -295,6 +364,11 @@ produces `Result<Output, Error>`. Functions name it as
 - **Requirements.** `R` stays generic until the environment is supplied. Combinators require both
   effects to use the same `R`, so a function must declare every bound that its parts need. `run`
   uses `()`, which supplies no service.
+- **Services.** `#[service] trait Database` generates a key type, `DatabaseKey`, and records it in a
+  supertrait of `Database` that every type implements. `#[provides(path)]` reads the key from the
+  trait at that path and implements `Provides<DatabaseKey>` for the environment. `HasDatabase` is
+  implemented for everything that implements `Provides<DatabaseKey>`. The derive therefore never
+  guesses the name of an accessor, and efekt itself forwards `Provides` through references.
 - **`Send`.** Each combinator is a struct that contains the effects it combines, and the future
   contains the whole program. The compiler therefore infers `Send` from the parts, even behind
   `impl Computation`. No API requires it.
@@ -307,10 +381,10 @@ produces `Result<Output, Error>`. Functions name it as
 
 - **The environment is supplied all at once.** Calling `.provide(database).provide(mailer)` in any
   order is possible, but each function would need an extra type parameter per service, and a
-  partially provided program would not be an effect. A generic environment such as `Env` above gives
+  partially provided program would not be an effect. A generic environment such as `App` above gives
   the same checks.
-- **Accessor traits are boilerplate.** Each service needs one, plus an implementation for each
-  environment type and for each kind of reference to it.
+- **`HasDatabase` cannot be implemented by hand.** Implement `Provides<DatabaseKey>` instead, which
+  also covers references to the environment.
 - **Outputs cannot borrow from the environment.** They can borrow from anything else.
 - **Branches need one type.** Two functions that return effects return different types, even if
   their signatures match. To choose between them, use `run_with` inside `Effect::from_env`. Running
@@ -340,11 +414,14 @@ Combinators reuse the space of the effects that have finished, and do not copy c
 1.101. They depend on the program, so they do not show that efekt is always as small as handwritten
 code.
 
+The macros add nothing to this. Their accessors compile to the same instructions as handwritten
+ones, and programs that use them have futures of the same size.
+
 ### Planned
 
 None of this exists yet:
 
-- Procedural macros to generate the accessor traits. `efekt-macros` is an empty placeholder.
+- `#[effect]` and `#[requires]`, which would shorten the signatures of effectful functions.
 - Quantitative effect grades, which would limit how often an effect uses a service.
 - Optional verification of those grades with Verus.
 
@@ -404,7 +481,7 @@ cargo nextest run --workspace
 cargo test --doc --workspace
 cargo clippy --workspace --all-targets
 cargo fmt --all
-cargo expand -p efekt
+cargo expand -p user-activation --lib services
 cargo llvm-cov
 cargo deny check
 cargo hack check --feature-powerset

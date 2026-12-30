@@ -336,34 +336,35 @@ impl<C> Effect<C> {
     ///
     /// The environment is any value that meets the requirements. Pass a reference to keep the
     /// environment, for example to inspect a test service afterwards or to run several effects in it.
-    /// The accessor traits of the services must then be implemented for references:
+    /// A reference provides the same services as the environment itself:
     ///
     /// ```
-    /// use efekt::{Computation, Effect};
+    /// use efekt::{Computation, Effect, Environment, service};
     ///
-    /// trait HasName {
+    /// #[service]
+    /// trait Name {
     ///     fn name(&self) -> &str;
     /// }
     ///
-    /// impl HasName for String {
+    /// impl Name for String {
     ///     fn name(&self) -> &str {
     ///         self
     ///     }
     /// }
     ///
-    /// impl<T: HasName> HasName for &T {
-    ///     fn name(&self) -> &str {
-    ///         T::name(self)
-    ///     }
+    /// #[derive(Environment)]
+    /// struct App {
+    ///     #[provides(Name)]
+    ///     name: String,
     /// }
     ///
     /// fn length<R: HasName>() -> Effect<impl Computation<R, Output = usize, Error = String>> {
-    ///     Effect::from_env(async |env: &R| Ok(env.name().len()))
+    ///     Effect::from_env(async |env: &R| Ok(env.name().name().len()))
     /// }
     ///
-    /// let name = "efekt".to_owned();
+    /// let app = App { name: "efekt".to_owned() };
     ///
-    /// assert_eq!(pollster::block_on(length().run_with(&name)), Ok(name.len()));
+    /// assert_eq!(pollster::block_on(length().run_with(&app)), Ok(app.name.len()));
     /// ```
     ///
     /// Nothing executes until the returned future is polled.

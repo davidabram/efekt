@@ -1,0 +1,18 @@
+error[E0277]: the trait bound `NotADatabase: Database` is not satisfied
+  --> tests/ui/environment_wrong_implementation.rs:10:16
+   |
+10 |       #[provides(Database)]
+   |  ________________^
+11 | |     database: NotADatabase,
+   | |__________________________^ unsatisfied trait bound
+   |
+help: the trait `Database` is not implemented for `NotADatabase`
+  --> tests/ui/environment_wrong_implementation.rs:6:1
+   |
+ 6 | struct NotADatabase;
+   | ^^^^^^^^^^^^^^^^^^^
+help: this trait has no implementations, consider adding one
+  --> tests/ui/environment_wrong_implementation.rs:4:1
+   |
+ 4 | trait Database {}
+   | ^^^^^^^^^^^^^^^^^

@@ -1,4 +1,4 @@
-//! Checks that the compiler rejects incorrect uses of effects.
+//! Checks what the compiler accepts and rejects.
 
 #[test]
 fn incorrect_uses_do_not_compile() {
@@ -18,7 +18,31 @@ fn local_effects_are_not_send() {
 }
 
 #[test]
+fn services_are_checked_at_compile_time() {
+    let cases = trybuild::TestCases::new();
+    cases.pass("tests/ui/service_forms.rs");
+    cases.pass("tests/ui/service_hygiene.rs");
+    cases.pass("tests/ui/service_send.rs");
+    cases.compile_fail("tests/ui/service_misuse.rs");
+    cases.compile_fail("tests/ui/service_name_conflict.rs");
+    cases.compile_fail("tests/ui/service_send_local_implementation.rs");
+    cases.compile_fail("tests/ui/service_wrong_signature.rs");
+}
+
+#[test]
+fn environments_are_checked_at_compile_time() {
+    let cases = trybuild::TestCases::new();
+    cases.pass("tests/ui/environment_forms.rs");
+    cases.compile_fail("tests/ui/environment_duplicate_alias.rs");
+    cases.compile_fail("tests/ui/environment_misuse.rs");
+    cases.compile_fail("tests/ui/environment_missing_service.rs");
+    cases.compile_fail("tests/ui/environment_wrong_implementation.rs");
+    cases.compile_fail("tests/ui/environment_wrong_service.rs");
+}
+
+#[test]
 fn documented_limitations_still_apply() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/limitation_output_borrows_environment.rs");
+    cases.compile_fail("tests/ui/limitation_service_extends_service.rs");
 }

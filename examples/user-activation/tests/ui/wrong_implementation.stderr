@@ -1,15 +1,10 @@
-error[E0277]: the trait bound `InMemoryDatabase: user_activation::Mailer` is not satisfied
+error[E0277]: the trait bound `Env<InMemoryDatabase, InMemoryDatabase>: HasMailer` is not satisfied
  --> tests/ui/wrong_implementation.rs:8:13
   |
 8 |     let _ = activate_user(42).provide(env).run();
-  |             ^^^^^^^^^^^^^^^^^ the trait `user_activation::Mailer` is not implemented for `InMemoryDatabase`
+  |             ^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `Env<InMemoryDatabase, InMemoryDatabase>`
   |
-help: the trait `user_activation::Mailer` is implemented for `RecordingMailer`
- --> src/memory.rs
-  |
-  | impl Mailer for RecordingMailer {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = note: required for `Env<InMemoryDatabase, InMemoryDatabase>` to implement `HasMailer`
+  = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |

@@ -4,6 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use efekt::{Computation, Effect, Environment, service};
+use tokio::task::{JoinError, JoinHandle};
 use user_activation::{
     Env, InMemoryDatabase, Mailer, MailerError, RecordingMailer, User, activate_user,
 };
@@ -17,6 +19,44 @@ impl Mailer for LocalMailer {
     }
 }
 
+/// Announces finished activations.
+///
+/// It promises that its futures are `Send`, so that [`spawn_report`] accepts every implementation.
+#[service(send)]
+trait Reporter {
+    async fn report(&self, id: u64);
+}
+
+struct ConsoleReporter;
+
+impl Reporter for ConsoleReporter {
+    async fn report(&self, id: u64) {
+        println!("  reported from {:?}: {id}", std::thread::current().id());
+    }
+}
+
+#[derive(Environment)]
+struct Reporting<T> {
+    #[provides(Reporter)]
+    reporter: T,
+}
+
+fn report<R: HasReporter>(
+    id: u64,
+) -> Effect<impl Computation<R, Output = (), Error = MailerError>> {
+    Effect::from_env(async move |env: &R| {
+        env.reporter().report(id).await;
+        Ok(())
+    })
+}
+
+fn spawn_report<R>(id: u64, env: R) -> JoinHandle<Result<(), MailerError>>
+where
+    R: HasReporter + Send + Sync + 'static,
+{
+    tokio::spawn(report(id).run_with(env))
+}
+
 fn database() -> InMemoryDatabase {
     InMemoryDatabase::new([User {
         id: 42,
@@ -25,7 +65,7 @@ fn database() -> InMemoryDatabase {
     }])
 }
 
-async fn multithreaded() -> Result<(), tokio::task::JoinError> {
+async fn multithreaded() -> Result<(), JoinError> {
     println!("owned environment on tokio::spawn");
     let program = activate_user(42).provide(Env {
         database: database(),
@@ -48,6 +88,12 @@ async fn multithreaded() -> Result<(), tokio::task::JoinError> {
     let missing = tokio::spawn(activate_user(7).run_with(Arc::clone(&env)));
     println!("  missing user: {:?}", missing.await?);
     println!("  recipients: {:?}", env.mailer.recipients());
+
+    println!("generic environment on tokio::spawn");
+    let reporting = Reporting {
+        reporter: ConsoleReporter,
+    };
+    println!("  result: {:?}", spawn_report(42, reporting).await?);
 
     Ok(())
 }

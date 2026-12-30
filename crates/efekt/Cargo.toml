@@ -6,6 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+alloc = []
+
 [dependencies]
 efekt-macros.workspace = true
 pin-project-lite.workspace = true

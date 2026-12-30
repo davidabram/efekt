@@ -1,0 +1,18 @@
+[package]
+name = "renamed-dependency"
+description = "A consumer that renames efekt and provides the services of another crate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+fx = { package = "efekt", path = "../../crates/efekt" }
+user-activation = { path = "../user-activation" }
+
+[dev-dependencies]
+pollster.workspace = true
+
+[lints]
+workspace = true

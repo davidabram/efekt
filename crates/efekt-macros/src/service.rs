@@ -1,0 +1,430 @@
+use std::mem;
+
+use proc_macro2::{Span, TokenStream};
+use quote::{format_ident, quote};
+use syn::parse::Parser;
+use syn::{
+    Error, FnArg, Ident, Item, ItemTrait, LitStr, Pat, PatIdent, PatType, ReturnType, TraitItem,
+    TraitItemFn, parse_quote, parse_quote_spanned,
+};
+
+use crate::names::Names;
+
+pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
+    let expansion = match syn::parse2(item.clone()) {
+        Ok(Item::Trait(service)) => expand_trait(options, service),
+        Ok(_) => Err(Error::new(
+            Span::call_site(),
+            "#[service] can only be applied to a trait",
+        )),
+        Err(error) => Err(error),
+    };
+    expansion.unwrap_or_else(|error| {
+        let error = error.into_compile_error();
+        quote!(#item #error)
+    })
+}
+
+#[derive(Debug, Default)]
+struct Options {
+    send: bool,
+    accessor: Option<Ident>,
+}
+
+impl Options {
+    fn parse(tokens: TokenStream) -> syn::Result<Self> {
+        let mut options = Self::default();
+        let parser = syn::meta::parser(|option| {
+            if option.path.is_ident("send") {
+                if mem::replace(&mut options.send, true) {
+                    return Err(option.error("`send` is set more than once"));
+                }
+            } else if option.path.is_ident("accessor") {
+                let name: LitStr = option.value()?.parse()?;
+                let accessor = name.parse().map_err(|_| {
+                    let message = format!("`{}` is not a valid accessor name", name.value());
+                    Error::new(name.span(), message)
+                })?;
+                if options.accessor.replace(accessor).is_some() {
+                    return Err(option.error("`accessor` is set more than once"));
+                }
+            } else {
+                return Err(option
+                    .error("unsupported service option; expected `send` or `accessor = \"...\"`"));
+            }
+            Ok(())
+        });
+        parser.parse2(tokens)?;
+        Ok(options)
+    }
+}
+
+fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<TokenStream> {
+    let options = Options::parse(options).and_then(|options| {
+        let names = Names::new(&service.ident, options.accessor)?;
+        Ok((options.send, names))
+    });
+    let (send, names) = match (options, reject_generics(&service)) {
+        (Ok(options), Ok(())) => options,
+        (Err(mut error), Err(other)) => {
+            error.combine(other);
+            return Err(error);
+        }
+        (Err(error), _) | (_, Err(error)) => return Err(error),
+    };
+    let Names {
+        key,
+        accessor_trait,
+        accessor,
+    } = &names;
+
+    service.colon_token.get_or_insert_default();
+    service
+        .supertraits
+        .push(parse_quote!(::efekt::Service<#key, ServiceKey = #key>));
+    if send {
+        service.supertraits.push(parse_quote!(::core::marker::Sync));
+        for method in methods(&mut service) {
+            promise_send(method);
+        }
+    } else if methods(&mut service).any(|method| method.sig.asyncness.is_some()) {
+        service
+            .attrs
+            .insert(0, parse_quote!(#[allow(async_fn_in_trait)]));
+    }
+
+    let name = &service.ident;
+    let vis = &service.vis;
+    let cfg: Vec<_> = service
+        .attrs
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .collect();
+    let key_doc = format!("Identifies the [`{name}`] service.");
+    let accessor_trait_doc = format!("An environment that provides the [`{name}`] service.");
+    let accessor_doc = format!("Borrows the [`{name}`] service.");
+    let hint = format!(
+        "an environment provides `{name}` through a `#[provides({name})]` field whose type \
+         implements `{name}`"
+    );
+
+    Ok(quote! {
+        #service
+
+        #(#cfg)*
+        #[doc = #key_doc]
+        #vis enum #key {}
+
+        #(#cfg)*
+        #[doc = #accessor_trait_doc]
+        #[diagnostic::on_unimplemented(note = #hint)]
+        #vis trait #accessor_trait:
+            ::efekt::Provides<#key, Provided = <Self as #accessor_trait>::#name>
+        {
+            /// The implementation that the environment provides.
+            type #name: #name;
+
+            #[doc = #accessor_doc]
+            fn #accessor(&self) -> &<Self as #accessor_trait>::#name;
+        }
+
+        #(#cfg)*
+        #[diagnostic::do_not_recommend]
+        impl<__Env> #accessor_trait for __Env
+        where
+            __Env: ::efekt::Provides<#key> + ?::core::marker::Sized,
+            __Env::Provided: #name,
+        {
+            type #name = __Env::Provided;
+
+            fn #accessor(&self) -> &__Env::Provided {
+                <__Env as ::efekt::Provides<#key>>::provided(self)
+            }
+        }
+    })
+}
+
+fn reject_generics(service: &ItemTrait) -> syn::Result<()> {
+    let parameters = &service.generics.params;
+    if parameters.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new_spanned(
+            parameters,
+            "#[service] does not support generic traits; use associated types instead",
+        ))
+    }
+}
+
+fn methods(service: &mut ItemTrait) -> impl Iterator<Item = &mut TraitItemFn> {
+    service.items.iter_mut().filter_map(|item| match item {
+        TraitItem::Fn(method) => Some(method),
+        _ => None,
+    })
+}
+
+/// Rewrites an `async fn` as a function that returns a `Send` future.
+fn promise_send(method: &mut TraitItemFn) {
+    let Some(asyncness) = method.sig.asyncness.take() else {
+        return;
+    };
+    let output = match &method.sig.output {
+        ReturnType::Default => parse_quote!(()),
+        ReturnType::Type(_, output) => output.clone(),
+    };
+    method.sig.output = parse_quote_spanned! {asyncness.span=>
+        -> impl ::core::future::Future<Output = #output> + ::core::marker::Send
+    };
+    if let Some(body) = &mut method.default {
+        let parameters = method.sig.inputs.iter_mut().enumerate();
+        let moves = parameters.filter_map(|(index, parameter)| match parameter {
+            FnArg::Typed(parameter) => Some(move_into_future(index, parameter)),
+            FnArg::Receiver(_) => None,
+        });
+        let statements = &body.stmts;
+        *body = parse_quote!({
+            async move {
+                #(#moves)*
+                #(#statements)*
+            }
+        });
+    }
+}
+
+/// Binds a parameter inside the future, so that it lives as long as it does in an `async fn`.
+fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
+    let (name, capture) = match &*parameter.pat {
+        Pat::Ident(PatIdent {
+            by_ref: None,
+            subpat: None,
+            ident,
+            ..
+        }) if !ident.to_string().starts_with('_') => (ident.clone(), None),
+        _ => {
+            let name = format_ident!("__parameter{index}");
+            let capture = quote!(let #name = #name;);
+            (name, Some(capture))
+        }
+    };
+    let pattern = mem::replace(&mut *parameter.pat, parse_quote!(#name));
+    quote! {
+        #capture
+        let #pattern = #name;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::File;
+
+    use super::*;
+    use crate::environment::compact;
+
+    fn items(options: TokenStream, item: TokenStream) -> Vec<Item> {
+        syn::parse2::<File>(expand(options, item)).unwrap().items
+    }
+
+    fn declaration(options: TokenStream, item: TokenStream) -> String {
+        compact(&items(options, item)[0])
+    }
+
+    fn options_error(options: TokenStream) -> String {
+        Options::parse(options).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn options_are_parsed_in_any_order() {
+        assert!(!Options::parse(quote!()).unwrap().send);
+        for options in [
+            quote!(send, accessor = "db"),
+            quote!(accessor = "db", send,),
+        ] {
+            let options = Options::parse(options).unwrap();
+            assert!(options.send);
+            assert_eq!(options.accessor.unwrap(), "db");
+        }
+    }
+
+    #[test]
+    fn invalid_options_are_explained() {
+        let unsupported = "unsupported service option; expected `send` or `accessor = \"...\"`";
+
+        assert_eq!(options_error(quote!(unknown)), unsupported);
+        assert_eq!(options_error(quote!(Send)), unsupported);
+        assert_eq!(options_error(quote!(send = true)), "expected `,`");
+        assert_eq!(
+            options_error(quote!(accessor = "a", accessor = "b")),
+            "`accessor` is set more than once",
+        );
+        for name in ["", "1db", "my db", "self", "db()"] {
+            assert_eq!(
+                options_error(quote!(accessor = #name)),
+                format!("`{name}` is not a valid accessor name"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_local_service_keeps_its_declaration() {
+        let actual = declaration(
+            quote!(),
+            quote! {
+                /// Stores users.
+                #[must_use]
+                pub(crate) unsafe trait Database: Debug
+                where
+                    Self: Sized,
+                {
+                    type Row;
+                    const LIMIT: usize = 10;
+                    #[inline]
+                    async fn find<T: Id>(&self, mut id: T) -> Option<&Self::Row> {
+                        id.next().await
+                    }
+                    fn count(&self) -> usize;
+                }
+            },
+        );
+        let expected = quote! {
+            #[allow(async_fn_in_trait)]
+            /// Stores users.
+            #[must_use]
+            pub(crate) unsafe trait Database:
+                Debug + ::efekt::Service<DatabaseKey, ServiceKey = DatabaseKey>
+            where
+                Self: Sized,
+            {
+                type Row;
+                const LIMIT: usize = 10;
+                #[inline]
+                async fn find<T: Id>(&self, mut id: T) -> Option<&Self::Row> {
+                    id.next().await
+                }
+                fn count(&self) -> usize;
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn a_send_service_changes_only_async_methods() {
+        let actual = declaration(
+            quote!(send),
+            quote! {
+                trait Database {
+                    /// Finds a user.
+                    #[must_use]
+                    async fn find<'a, T>(&self, id: &'a T) -> Option<&'a str>
+                    where
+                        T: Id;
+                    async fn clear(&self);
+                    fn count(&self, (a, b): Range) -> usize { a + b }
+                    fn watch(&self) -> impl Future<Output = ()>;
+                }
+            },
+        );
+        let expected = quote! {
+            trait Database:
+                ::efekt::Service<DatabaseKey, ServiceKey = DatabaseKey> + ::core::marker::Sync
+            {
+                /// Finds a user.
+                #[must_use]
+                fn find<'a, T>(&self, id: &'a T)
+                    -> impl ::core::future::Future<Output = Option<&'a str>> + ::core::marker::Send
+                where
+                    T: Id;
+                fn clear(&self)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
+                fn count(&self, (a, b): Range) -> usize { a + b }
+                fn watch(&self) -> impl Future<Output = ()>;
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn a_send_service_moves_every_parameter_into_the_default_future() {
+        let actual = declaration(
+            quote!(send),
+            quote! {
+                trait Database {
+                    async fn find(&self, mut id: u64, _guard: Guard, (a, b): Range) {
+                        id += a;
+                    }
+                }
+            },
+        );
+        let expected = quote! {
+            trait Database:
+                ::efekt::Service<DatabaseKey, ServiceKey = DatabaseKey> + ::core::marker::Sync
+            {
+                fn find(&self, id: u64, __parameter2: Guard, __parameter3: Range)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                {
+                    async move {
+                        let mut id = id;
+                        let __parameter2 = __parameter2;
+                        let _guard = __parameter2;
+                        let __parameter3 = __parameter3;
+                        let (a, b) = __parameter3;
+                        id += a;
+                    }
+                }
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn generated_items_share_the_visibility_and_conditions_of_the_service() {
+        let items = items(
+            quote!(accessor = "db"),
+            quote! {
+                #[doc = "Stores users."]
+                #[cfg(unix)]
+                pub(super) trait Database {}
+            },
+        );
+        let [
+            Item::Trait(_),
+            Item::Enum(key),
+            Item::Trait(accessor),
+            Item::Impl(forward),
+        ] = &items[..]
+        else {
+            panic!("unexpected items");
+        };
+
+        assert_eq!(compact(&key.vis), "pub(super)");
+        assert_eq!(compact(&accessor.vis), "pub(super)");
+        for attributes in [&key.attrs, &accessor.attrs, &forward.attrs] {
+            assert_eq!(compact(&attributes[0]), "#[cfg(unix)]");
+        }
+        assert!(compact(accessor).contains("fndb(&self)"));
+    }
+
+    #[test]
+    fn independent_errors_are_reported_together() {
+        let service = syn::parse_quote!(
+            trait Repository<T> {}
+        );
+        let error = expand_trait(quote!(unknown), service).unwrap_err();
+
+        assert_eq!(error.into_iter().count(), 2);
+    }
+
+    #[test]
+    fn the_annotated_item_survives_an_error() {
+        let items = items(
+            quote!(unknown),
+            quote!(
+                trait Database {}
+            ),
+        );
+
+        assert!(matches!(&items[..], [Item::Trait(_), Item::Macro(_)]));
+    }
+}

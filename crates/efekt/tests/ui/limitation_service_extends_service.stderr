@@ -1,0 +1,9 @@
+error[E0221]: ambiguous associated type `ServiceKey` in bounds of `__Service`
+ --> tests/ui/limitation_service_extends_service.rs:9:10
+  |
+9 | #[derive(Environment)]
+  |          ^^^^^^^^^^^ ambiguous associated type `ServiceKey`
+  |
+  = note: associated type `ServiceKey` could derive from `Service<PreciseClockKey>`
+  = note: associated type `ServiceKey` could derive from `Service<ClockKey>`
+  = note: this error originates in the derive macro `Environment` (in Nightly builds, run with -Z macro-backtrace for more info)

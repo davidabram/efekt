@@ -1,0 +1,71 @@
+error: #[derive(Environment)] can only be applied to a struct with named fields
+  --> tests/ui/environment_misuse.rs:10:8
+   |
+10 | struct Tuple(#[provides(Database)] ());
+   |        ^^^^^
+
+error: #[derive(Environment)] can only be applied to a struct with named fields
+  --> tests/ui/environment_misuse.rs:13:8
+   |
+13 | struct Unit;
+   |        ^^^^
+
+error: #[derive(Environment)] can only be applied to a struct with named fields
+  --> tests/ui/environment_misuse.rs:16:6
+   |
+16 | enum Choice {
+   |      ^^^^^^
+
+error: #[derive(Environment)] needs a field with `#[provides(Service)]`
+  --> tests/ui/environment_misuse.rs:22:8
+   |
+22 | struct Unannotated {
+   |        ^^^^^^^^^^^
+
+error: expected attribute arguments in parentheses: #[provides(...)]
+  --> tests/ui/environment_misuse.rs:28:7
+   |
+28 |     #[provides]
+   |       ^^^^^^^^
+
+error: expected a service
+  --> tests/ui/environment_misuse.rs:30:5
+   |
+30 |     #[provides()]
+   |     ^^^^^^^^^^^^^
+
+error: expected parentheses: #[provides(...)]
+  --> tests/ui/environment_misuse.rs:32:16
+   |
+32 |     #[provides = "Database"]
+   |                ^
+
+error: expected identifier
+  --> tests/ui/environment_misuse.rs:34:16
+   |
+34 |     #[provides("Database")]
+   |                ^^^^^^^^^^
+
+error: `Database` is provided more than once
+  --> tests/ui/environment_misuse.rs:44:16
+   |
+44 |     #[provides(Database, crate::Mailer)]
+   |                ^^^^^^^^
+
+error: `crate::Mailer` is provided more than once
+  --> tests/ui/environment_misuse.rs:46:16
+   |
+46 |     #[provides(crate::Mailer)]
+   |                ^^^^^^^^^^^^^
+
+error: cannot find attribute `provides` in this scope
+  --> tests/ui/environment_misuse.rs:50:3
+   |
+50 | #[provides(Database)]
+   |   ^^^^^^^^
+   |
+help: `provides` is an attribute that can be used by the derive macro `Environment`, you might be missing a `derive` attribute
+   |
+51 + #[derive(Environment)]
+52 | struct WithoutDerive;
+   |

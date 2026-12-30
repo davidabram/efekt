@@ -1,0 +1,20 @@
+error[E0053]: method `find` has an incompatible type for trait
+  --> tests/ui/service_wrong_signature.rs:11:30
+   |
+10 | impl Database for Wrong {
+11 |     async fn find(&self, id: &str) -> u64 {
+   |                              ^^^^ expected `u64`, found `&str`
+   |
+note: type in trait
+  --> tests/ui/service_wrong_signature.rs:5:30
+   |
+ 4 | trait Database {
+ 5 |     async fn find(&self, id: u64) -> u64;
+   |                              ^^^
+   = note: expected signature `fn(&Wrong, u64) -> impl Future<Output = u64>`
+              found signature `fn(&Wrong, &str) -> impl Future<Output = u64>`
+help: change the parameter type to match the trait
+   |
+11 -     async fn find(&self, id: &str) -> u64 {
+11 +     async fn find(&self, id: u64) -> u64 {
+   |

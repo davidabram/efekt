@@ -1,0 +1,33 @@
+error[E0428]: the name `HasDatabase` is defined multiple times
+ --> tests/ui/service_name_conflict.rs:5:1
+  |
+3 | trait HasDatabase {}
+  | ----------------- previous definition of the trait `HasDatabase` here
+4 |
+5 | #[service]
+  | ^^^^^^^^^^ `HasDatabase` redefined here
+  |
+  = note: `HasDatabase` must be defined only once in the type namespace of this module
+  = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0437]: type `Database` is not a member of trait `HasDatabase`
+ --> tests/ui/service_name_conflict.rs:5:1
+  |
+5 | #[service]
+  | ^^^^^^^^^^ not a member of trait `HasDatabase`
+  |
+  = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0407]: method `database` is not a member of trait `HasDatabase`
+ --> tests/ui/service_name_conflict.rs:5:1
+  |
+5 | #[service]
+  | ^^^^^^^^^^ not a member of trait `HasDatabase`
+  |
+  = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0576]: cannot find associated type `Database` in trait `HasDatabase`
+ --> tests/ui/service_name_conflict.rs:6:7
+  |
+6 | trait Database {}
+  |       ^^^^^^^^ not found in `HasDatabase`

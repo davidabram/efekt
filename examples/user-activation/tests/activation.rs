@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-use efekt::{Computation, Effect};
+use efekt::{Computation, Effect, Environment, service};
 use pollster::block_on;
 use user_activation::{
     ActivationError, Database, DatabaseError, Env, HasDatabase, HasMailer, InMemoryDatabase,
@@ -44,46 +44,30 @@ impl Database for FailingDatabase {
     }
 }
 
-trait HasAudit {
+#[service]
+trait Audit {
     fn record(&self);
 }
 
+impl Audit for Cell<usize> {
+    fn record(&self) {
+        self.update(|count| count + 1);
+    }
+}
+
+#[derive(Environment)]
 struct AuditedEnv {
-    services: Env<InMemoryDatabase, RecordingMailer>,
+    #[provides(Database)]
+    database: InMemoryDatabase,
+    #[provides(Mailer)]
+    mailer: RecordingMailer,
+    #[provides(Audit)]
     records: Cell<usize>,
-}
-
-impl HasDatabase for AuditedEnv {
-    type Database = InMemoryDatabase;
-
-    fn database(&self) -> &InMemoryDatabase {
-        &self.services.database
-    }
-}
-
-impl HasMailer for AuditedEnv {
-    type Mailer = RecordingMailer;
-
-    fn mailer(&self) -> &RecordingMailer {
-        &self.services.mailer
-    }
-}
-
-impl<T: HasAudit> HasAudit for &T {
-    fn record(&self) {
-        T::record(self);
-    }
-}
-
-impl HasAudit for AuditedEnv {
-    fn record(&self) {
-        self.records.update(|count| count + 1);
-    }
 }
 
 fn audit<R: HasAudit>() -> Effect<impl Computation<R, Output = (), Error = ActivationError>> {
     Effect::from_env(async |env: &R| {
-        env.record();
+        env.audit().record();
         Ok(())
     })
 }
@@ -95,8 +79,10 @@ fn audited_activation<R: HasDatabase + HasMailer + HasAudit>(
 }
 
 fn audited_env() -> AuditedEnv {
+    let Env { database, mailer } = env(false);
     AuditedEnv {
-        services: env(false),
+        database,
+        mailer,
         records: Cell::new(0),
     }
 }

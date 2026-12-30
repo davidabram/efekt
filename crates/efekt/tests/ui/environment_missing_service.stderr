@@ -1,0 +1,12 @@
+error[E0277]: the trait bound `&App<Memory, ()>: HasMailer` is not satisfied
+  --> tests/ui/environment_missing_service.rs:43:30
+   |
+43 |     let _ = load(1).and_then(send).run_with(&partial);
+   |                              ^^^^ the trait `HasMailer` is not implemented for `&App<Memory, ()>`
+   |
+   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+note: required by a bound in `send`
+  --> tests/ui/environment_missing_service.rs:33:12
+   |
+33 | fn send<R: HasMailer>(id: u64) -> Effect<impl Computation<R, Output = (), Error = String>> {
+   |            ^^^^^^^^^ required by this bound in `send`

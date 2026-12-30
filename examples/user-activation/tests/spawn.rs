@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
-use efekt::{Computation, Effect};
+use efekt::{Computation, Effect, Environment, service};
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::{JoinHandle, LocalSet, yield_now};
 use user_activation::{
@@ -62,14 +62,9 @@ impl Mailer for LocalMailer {
     }
 }
 
-trait Audit: Send + Sync {
-    fn record(&self, id: u64) -> impl Future<Output = ThreadId> + Send;
-}
-
-trait HasAudit {
-    type Audit: Audit;
-
-    fn audit(&self) -> &Self::Audit;
+#[service(send)]
+trait Audit {
+    async fn record(&self, id: u64) -> ThreadId;
 }
 
 struct ThreadAudit;
@@ -81,12 +76,10 @@ impl Audit for ThreadAudit {
     }
 }
 
-impl HasAudit for ThreadAudit {
-    type Audit = Self;
-
-    fn audit(&self) -> &Self {
-        self
-    }
+#[derive(Environment)]
+struct AuditEnv<A> {
+    #[provides(Audit)]
+    audit: A,
 }
 
 fn audit<R: HasAudit>(
@@ -168,7 +161,7 @@ fn a_task_can_borrow_an_environment_that_it_owns() {
 #[test]
 fn generic_code_can_spawn_when_the_service_promises_send() {
     let (first, second) = multithreaded()
-        .block_on(async { spawn_audit(ThreadAudit).await })
+        .block_on(async { spawn_audit(AuditEnv { audit: ThreadAudit }).await })
         .unwrap()
         .unwrap();
 
