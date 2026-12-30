@@ -216,12 +216,16 @@ fn effects_can_be_awaited_in_the_arguments_of_macros() {
         let mut names = vec![load(1).await?, load(2).await?];
         names.truncate(2);
         assert_eq!(names[0], load(1).await?);
+        names.extend(vec![load(4).await?; 2]);
         Ok(format!("{} {last}", names.len(), last = load(3).await?))
     }
 
     let app = App::default();
-    assert_eq!(block_on(describe().run_with(&app)).unwrap(), "2 name 3");
-    assert_eq!(app.calls(), ["load 1", "load 2", "load 1", "load 3"]);
+    assert_eq!(block_on(describe().run_with(&app)).unwrap(), "4 name 3");
+    assert_eq!(
+        app.calls(),
+        ["load 1", "load 2", "load 1", "load 4", "load 3"],
+    );
 }
 
 #[test]

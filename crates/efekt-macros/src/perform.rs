@@ -1,5 +1,6 @@
 use proc_macro2::{Ident, Span};
-use quote::ToTokens;
+use quote::{ToTokens, quote};
+use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, Token, parse_quote_spanned};
@@ -61,16 +62,26 @@ impl VisitMut for ShareEnvironment<'_> {
         if !invocation.path.get_ident().is_some_and(is_transparent) {
             return;
         }
-        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
-        if let Ok(mut arguments) = invocation.parse_body_with(parser) {
+        let list = Punctuated::<Expr, Token![,]>::parse_terminated;
+        if let Ok(mut arguments) = invocation.parse_body_with(list) {
             for argument in &mut arguments {
                 self.visit_expr_mut(argument);
             }
             invocation.tokens = arguments.into_token_stream();
+        } else if let Ok((mut element, semicolon, mut length)) = invocation.parse_body_with(repeat)
+        {
+            self.visit_expr_mut(&mut element);
+            self.visit_expr_mut(&mut length);
+            invocation.tokens = quote!(#element #semicolon #length);
         }
     }
 
     fn visit_item_mut(&mut self, _: &mut Item) {}
+}
+
+/// Parses the arguments of `vec![element; length]`.
+fn repeat(input: ParseStream) -> syn::Result<(Expr, Token![;], Expr)> {
+    Ok((input.parse()?, input.parse()?, input.parse()?))
 }
 
 /// The span of generated code that starts where an expression does.
@@ -169,11 +180,14 @@ mod tests {
             shared(&quote!(vec![vec![load(id).await?], Vec::new()])),
             compact(quote!({ vec![vec![#load?], Vec::new()] })),
         );
+        assert_eq!(
+            shared(&quote!(vec![load(id).await?; load(id).await])),
+            compact(quote!({ vec![#load?; #load] })),
+        );
         for body in [
             quote!(select! { user = load(id).await => user }),
             quote!(join!(load(id).await)),
             quote!(custom::vec![load(id).await]),
-            quote!(vec![load(id).await; 2]),
         ] {
             assert_eq!(shared(&body), compact(quote!({ #body })));
         }
