@@ -266,10 +266,20 @@ pub mod __private {
 ///
 /// - Closures and async blocks. They have to borrow the environment explicitly, as in
 ///   `async { load_user(1).run_with(env).await }`.
-/// - The arguments of macros, except for those of `format!`, `print!`, `write!`, `panic!`, `vec!`,
-///   `assert_eq!`, `assert_ne!` and their variants.
+/// - The arguments of macros, except for those of the standard macros below. Other macros receive
+///   what is written, so an effect needs `run_with(env)` there.
 ///
 /// Forgetting this is a compile error, because an [`Effect`] is not a future.
+///
+/// The supported macros are `assert!`, `assert_eq!`, `assert_ne!`, their `debug_` variants, `vec!`,
+/// `format!`, `format_args!`, `print!`, `println!`, `eprint!`, `eprintln!`, `write!`, `writeln!`,
+/// `panic!`, `todo!`, `unimplemented!`, `unreachable!` and `matches!`, also with a path such as
+/// `std::vec!` or `::core::assert!`. They evaluate their arguments as usual, so the message of an
+/// assertion that holds runs no effect.
+///
+/// `#[effect]` recognizes these macros by name, because it cannot see where a name comes from. A
+/// macro that is imported as `std::vec as list` counts as another macro. One that has the name of a
+/// standard macro counts as that one if its arguments look the same.
 ///
 /// # The environment
 ///

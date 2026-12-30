@@ -4,6 +4,7 @@ mod common;
 
 use std::cell::RefCell;
 use std::convert::Infallible;
+use std::fmt::Write;
 use std::future::{pending, poll_fn, ready};
 use std::pin::Pin;
 use std::task::Poll;
@@ -226,6 +227,100 @@ fn effects_can_be_awaited_in_the_arguments_of_macros() {
         app.calls(),
         ["load 1", "load 2", "load 1", "load 4", "load 3"],
     );
+}
+
+#[test]
+fn standard_macros_evaluate_effects_like_other_expressions() {
+    extern crate alloc;
+
+    #[effect]
+    #[requires(Store)]
+    async fn describe(text: &mut String) -> Result<Vec<String>, StoreError> {
+        assert!(load(1).await? == "name 1");
+        assert!(
+            !load(2).await?.is_empty(),
+            "{} is evaluated only on failure",
+            load(0).await?
+        );
+        ::core::assert_ne!(load(3).await?, "", "{name}", name = load(0).await?);
+        debug_assert!(false || load(4).await.is_ok(),);
+        std::debug_assert_eq!(load(5).await.as_deref(), Ok("name 5"));
+        write!(
+            text,
+            "{0} {0} {last}",
+            load(6).await?,
+            last = load(7).await?
+        )
+        .unwrap();
+        let is_long = matches!(
+            load(8).await?.as_str(),
+            "name 7" | "name 8" if load(9).await?.len() > 100,
+        );
+        assert!(!is_long && !matches!(load(10).await, Err(StoreError(_)) if load(0).await.is_ok()));
+        let mut names = ::std::vec![load(11).await?; 2];
+        names.extend(alloc::vec![
+            load(12).await?,
+            std::format!("{}", load(13).await?)
+        ]);
+        Ok(names)
+    }
+
+    let app = App::default();
+    let mut text = String::new();
+    let names = block_on(describe(&mut text).run_with(&app)).unwrap();
+
+    assert_eq!(names, ["name 11", "name 11", "name 12", "name 13"]);
+    assert_eq!(text, "name 6 name 6 name 7");
+    let calls: Vec<_> = (1..=13).map(|id| format!("load {id}")).collect();
+    assert_eq!(app.calls(), calls);
+}
+
+#[test]
+fn assertions_quote_what_the_user_wrote() {
+    #[effect]
+    #[requires(Store)]
+    async fn check(id: u64) -> Result<(), StoreError> {
+        assert!(id < 10);
+        assert!(id < 5 && load(id).await?.is_empty());
+        Ok(())
+    }
+
+    let message = |id| {
+        let run = || block_on(check(id).run_with(App::default()));
+        let panic = std::panic::catch_unwind(run).unwrap_err();
+        let formatted = panic.downcast_ref::<String>().cloned();
+        let message = formatted.unwrap_or_else(|| (*panic.downcast_ref::<&str>().unwrap()).into());
+        message.replace(' ', "")
+    };
+
+    assert_eq!(message(10), "assertionfailed:id<10");
+    assert_eq!(
+        message(1),
+        "assertionfailed:id<5&&load(id).await?.is_empty()"
+    );
+    assert_eq!(message(6), message(1));
+    assert_eq!(
+        block_on(check(0).run_with(App::default())),
+        Err(StoreError(0))
+    );
+}
+
+#[test]
+fn a_macro_with_the_name_of_a_standard_one_receives_what_it_can_parse() {
+    macro_rules! vec {
+        ($($element:expr),*) => {
+            [$($element),*]
+        };
+    }
+
+    #[effect]
+    #[requires(Store)]
+    async fn load_two() -> Result<[String; 2], StoreError> {
+        Ok(vec![load(1).await?, load(2).await?])
+    }
+
+    let names = block_on(load_two().run_with(App::default()));
+    assert_eq!(names.unwrap(), ["name 1", "name 2"]);
 }
 
 #[test]

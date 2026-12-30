@@ -89,8 +89,7 @@ impl VisitMut for ReplaceExits<'_> {
         if invocation::transform_arguments(invocation, |argument| self.visit_expr_mut(argument)) {
             return;
         }
-        let name = invocation.path.get_ident();
-        let is_inert = name.is_some_and(|name| INERT.iter().any(|inert| name == inert));
+        let is_inert = invocation::is_standard(&invocation.path, &INERT);
         self.is_certain &= is_inert && !contains_exit(invocation.tokens.clone());
     }
 

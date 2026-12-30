@@ -128,6 +128,50 @@ mod tests {
     }
 
     #[test]
+    fn standard_macros_keep_their_syntax() {
+        let load = perform(&quote!(load(id)));
+
+        for (body, expected) in [
+            (
+                quote!(assert!(ready, "{id}",);),
+                quote!(assert!(ready, "{id}",);),
+            ),
+            (quote!(assert!(ready,);), quote!(assert!(ready,);)),
+            (
+                quote!(debug_assert!(load(id).await, "{}", load(id).await);),
+                quote!(debug_assert!(#load, "{}", #load);),
+            ),
+            (
+                quote!(::core::assert!(load(id).await?);),
+                quote!(::core::assert!(
+                    #load?,
+                    "assertion failed: {}",
+                    ::core::stringify!(load(id).await?)
+                );),
+            ),
+            (
+                quote!(matches!(load(id).await, | A | B { c: 1.. } if load(id).await,)),
+                quote!(matches!(#load, | A | B { c: 1.. } if #load,)),
+            ),
+            (
+                quote!(std::matches!(load(id).await, Some(_))),
+                quote!(std::matches!(#load, Some(_))),
+            ),
+            (
+                quote!(alloc::vec![load(id).await,]),
+                quote!(alloc::vec![#load,]),
+            ),
+            (
+                quote!(::std::vec![0; load(id).await]),
+                quote!(::std::vec![0; #load]),
+            ),
+            (quote!(vec![]), quote!(vec![])),
+        ] {
+            assert_eq!(shared(&body), compact(quote!({ #expected })));
+        }
+    }
+
+    #[test]
     fn the_arguments_of_well_known_macros_belong_to_the_function() {
         let load = perform(&quote!(load(id)));
 
@@ -149,6 +193,9 @@ mod tests {
             quote!(select! { user = load(id).await => user }),
             quote!(join!(load(id).await)),
             quote!(custom::vec![load(id).await]),
+            quote!(::vec![load(id).await]),
+            quote!(std::vec::vec![load(id).await]),
+            quote!(matches!(load(id).await)),
         ] {
             assert_eq!(shared(&body), compact(quote!({ #body })));
         }
