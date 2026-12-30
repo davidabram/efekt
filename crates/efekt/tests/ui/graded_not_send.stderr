@@ -1,0 +1,78 @@
+error[E0277]: `Rc<u32>` cannot be shared between threads safely
+  --> tests/ui/graded_not_send.rs:61:17
+   |
+61 |     assert_send(count().run_with(&local));
+   |     ----------- ^^^^^^^^^^^^^^^^^^^^^^^^ `Rc<u32>` cannot be shared between threads safely
+   |     |
+   |     required by a bound introduced by this call
+   |
+   = help: within `App<Local>`, the trait `Sync` is not implemented for `Rc<u32>`
+note: required because it appears within the type `Local`
+  --> tests/ui/graded_not_send.rs:15:14
+   |
+15 | struct Local(Rc<u32>);
+   |              ^^^^^^^ required by this field
+note: required because it appears within the type `App<Local>`
+  --> tests/ui/graded_not_send.rs:34:5
+   |
+32 | struct App<C> {
+33 |     #[provides(Counter)]
+34 |     counter: C,
+   |     ^^^^^^^^^^ required by this field
+   = note: required for `&App<Local>` to implement `Send`
+note: required because it's used within this `async` block
+  --> tests/ui/graded_not_send.rs:37:1
+   |
+37 | #[effect]
+   | ^^^^^^^^^
+note: required because it appears within the type `efekt::computation::Suspended<{closure@$DIR/tests/ui/graded_not_send.rs:37:1: 37:10}, &App<Local>, (Occurs<Read, Exactly<Times<1>>>, ())>`
+  --> src/computation.rs
+   |
+   |     pub struct Suspended<F, R, G = Ungraded>
+   |                ^^^^^^^^^
+note: required because it appears within the type `impl Computation<&App<Local>, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())>`
+  --> tests/ui/graded_not_send.rs:37:1
+   |
+37 | #[effect]
+   | ^^^^^^^^^
+note: required because it appears within the type `efekt::computation::Run<impl Computation<&App<Local>, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())>, &App<Local>>`
+  --> src/computation.rs
+   |
+   |     pub struct Run<C, R> {
+   |                ^^^
+note: required because it appears within the type `impl Future<Output = Result<<impl Computation<&App<Local>, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Computation<&App<Local>>>::Output, <impl Computation<&App<Local>, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Computation<&App<Local>>>::Error>>`
+  --> src/effect.rs
+   |
+   |     pub fn run_with<R>(self, env: R) -> impl Future<Output = Result<C::Output, C::Error>>
+   |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `assert_send`
+  --> tests/ui/graded_not_send.rs:52:19
+   |
+52 | fn assert_send<T: Send>(_: T) {}
+   |                   ^^^^ required by this bound in `assert_send`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: consider removing this method call, as the receiver has type `Effect<impl Computation<_, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())>>` and `Effect<impl Computation<_, Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())>>: Sync` trivially holds
+   |
+61 -     assert_send(count().run_with(&local));
+61 +     assert_send(count());
+   |
+
+error: future cannot be sent between threads safely
+  --> tests/ui/graded_not_send.rs:62:17
+   |
+62 |     assert_send(holds_a_local_value().run());
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+   = help: within `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = String> + Planned<Plan = impl Sized, Grade = ()> as Computation<()>>::Error>>`, the trait `Send` is not implemented for `Rc<u32>`
+note: future is not `Send` as this value is used across an await
+  --> tests/ui/graded_not_send.rs:48:39
+   |
+47 |     let value = Rc::new(1);
+   |         ----- has type `Rc<u32>` which is not `Send`
+48 |     untracked(std::future::ready(())).await;
+   |                                       ^^^^^ await occurs here, with `value` maybe used later
+note: required by a bound in `assert_send`
+  --> tests/ui/graded_not_send.rs:52:19
+   |
+52 | fn assert_send<T: Send>(_: T) {}
+   |                   ^^^^ required by this bound in `assert_send`

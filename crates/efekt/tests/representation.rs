@@ -6,7 +6,7 @@
 use std::process::Command;
 use std::thread;
 
-use efekt::{Computation, Effect, effect};
+use efekt::{Computation, Effect, Environment, effect, grade, service, untracked};
 use pollster::block_on;
 
 const KIBIBYTE: usize = 1024;
@@ -119,6 +119,103 @@ fn an_effectful_function_needs_no_more_than_an_async_fn_with_the_environment() {
     let native = size_of_val(&native_sum(&env));
     assert!(size_of_val(&sum().run_with(&env)) <= native + pointers);
     assert_eq!(block_on(sum().run_with(&env)), block_on(native_sum(&env)));
+}
+
+#[test]
+fn a_contract_costs_one_reference_for_each_service() {
+    struct Read;
+
+    #[service]
+    trait Numbers {
+        #[emits(Read)]
+        async fn read(&self, index: u64) -> Result<u64, u64>;
+    }
+
+    impl Numbers for u64 {
+        async fn read(&self, index: u64) -> Result<u64, u64> {
+            std::future::ready(Ok(*self + index)).await
+        }
+    }
+
+    #[derive(Environment)]
+    struct App {
+        #[provides(Numbers)]
+        numbers: u64,
+    }
+
+    #[effect]
+    #[requires(Numbers)]
+    async fn load(index: u64) -> Result<u64, u64> {
+        env.numbers().read(index).await
+    }
+
+    #[effect]
+    #[requires(Numbers)]
+    async fn sum() -> Result<u64, u64> {
+        std::future::ready(()).await;
+        Ok(load(1).await? + load(2).await? + env.numbers().read(3).await?)
+    }
+
+    #[effect]
+    #[requires(Numbers)]
+    #[effects(Read = exactly(1))]
+    async fn graded_load(index: u64) -> Result<u64, u64> {
+        env.numbers().read(index).await
+    }
+
+    #[effect]
+    #[requires(Numbers)]
+    #[effects(Read = between(1, 3))]
+    async fn graded_sum() -> Result<u64, u64> {
+        untracked(std::future::ready(())).await;
+        Ok(graded_load(1).await? + graded_load(2).await? + env.numbers().read(3).await?)
+    }
+
+    let app = &App { numbers: 1 };
+    let pointer = size_of::<usize>();
+    assert_eq!(
+        size_of_effect(|| graded_load(1).provide(app)),
+        size_of_effect(|| load(1).provide(app))
+    );
+    assert!(
+        size_of_val(&graded_load(1).run_with(app)) <= size_of_val(&load(1).run_with(app)) + pointer
+    );
+    assert!(
+        size_of_val(&graded_sum().run_with(app)) <= size_of_val(&sum().run_with(app)) + 2 * pointer
+    );
+    assert_eq!(
+        block_on(graded_sum().run_with(app)),
+        block_on(sum().run_with(app))
+    );
+}
+
+#[test]
+fn futures_grow_linearly_when_graded_effects_are_passed_to_effects() {
+    type Nothing = grade!();
+
+    #[effect]
+    #[effects()]
+    async fn number() -> Result<u64, u64> {
+        Ok(1)
+    }
+
+    #[effect(env = "env: R")]
+    #[effects()]
+    async fn graded<R: Copy>(
+        operation: Effect<impl Computation<R, Output = u64, Error = u64, Grade = Nothing>>,
+    ) -> Result<u64, u64> {
+        Ok(env.provide_to(operation).await? + 1)
+    }
+
+    assert_linear([
+        size_of_future(|| graded(graded(number()))),
+        size_of_future(|| graded(graded(graded(graded(number()))))),
+        size_of_future(|| {
+            graded(graded(graded(graded(graded(graded(graded(graded(
+                number(),
+            ))))))))
+        }),
+    ]);
 }
 
 #[test]

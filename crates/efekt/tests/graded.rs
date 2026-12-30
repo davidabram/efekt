@@ -525,6 +525,47 @@ fn labels_are_types_and_not_names() {
 }
 
 #[test]
+fn the_first_of_two_services_with_the_same_accessor_is_provided() {
+    #[service(accessor = "store")]
+    trait Archive {
+        #[emits(Read)]
+        async fn read(&self) -> Result<u32, ()>;
+    }
+
+    impl Archive for () {
+        async fn read(&self) -> Result<u32, ()> {
+            Ok(7)
+        }
+    }
+
+    #[derive(Default, Environment)]
+    struct Both {
+        #[provides(Store)]
+        store: Script,
+        #[provides(Archive)]
+        archive: (),
+    }
+
+    #[effect]
+    #[requires(Store, Archive)]
+    #[effects(Read = exactly(1))]
+    async fn store_first() -> Result<u32, ()> {
+        env.store().read().await
+    }
+
+    #[effect]
+    #[requires(Archive, Store)]
+    #[effects(Read = exactly(1))]
+    async fn archive_first() -> Result<u32, ()> {
+        env.store().read().await
+    }
+
+    let both = Both::default();
+    assert_eq!(block_on(store_first().run_with(&both)), Ok(1));
+    assert_eq!(block_on(archive_first().run_with(&both)), Ok(7));
+}
+
+#[test]
 fn large_numbers_are_exact() {
     #[service]
     trait Bulk {

@@ -13,6 +13,7 @@ fn incorrect_uses_do_not_compile() {
 fn local_effects_are_not_send() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/effect_not_send.rs");
+    cases.compile_fail("tests/ui/graded_not_send.rs");
     cases.compile_fail("tests/ui/send_environment_is_not_sync.rs");
     cases.compile_fail("tests/ui/send_rc_across_suspension.rs");
     cases.compile_fail("tests/ui/send_rc_captured.rs");
