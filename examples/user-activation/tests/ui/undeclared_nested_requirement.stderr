@@ -1,0 +1,51 @@
+error[E0277]: the trait bound `&__Env: HasMailer` is not satisfied
+ --> tests/ui/undeclared_nested_requirement.rs:8:5
+  |
+8 |     activate_user(id).await
+  |     ^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `&__Env`
+  |
+  = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+  = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
+note: required by a bound in `activate_user`
+ --> src/effects.rs
+  |
+  | #[requires(Database, Mailer)]
+  |                      ^^^^^^ required by this bound in `activate_user`
+  | pub async fn activate_user(id: u64) -> Result<User, ActivationError> {
+  |
+help: consider extending the `where` clause, but there might be an alternative better way to express this requirement
+  |
+4 | #[effect], &__Env: HasMailer
+  |          +++++++++++++++++++
+
+error[E0599]: no method named `database` found for reference `&__Env` in the current scope
+  --> tests/ui/undeclared_nested_requirement.rs:13:9
+   |
+13 |     env.database();
+   |         ^^^^^^^^ method not found in `&__Env`
+   |
+   = help: items from traits can only be used if the type parameter is bounded by the trait
+help: the following trait defines an item `database`, perhaps you need to restrict type parameter `__Env` with it:
+   |
+11 | #[effect]: HasDatabase
+   |          +++++++++++++
+
+error[E0277]: the trait bound `&__Env: HasDatabase` is not satisfied
+  --> tests/ui/undeclared_nested_requirement.rs:14:5
+   |
+14 |     activate_quietly(id).await
+   |     ^^^^^^^^^^^^^^^^^^^^ the trait `HasDatabase` is not implemented for `&__Env`
+   |
+   = note: an environment provides `Database` through a `#[provides(Database)]` field whose type implements `Database`
+   = note: a function with `#[effect]` that uses `Database`, directly or through another effect, needs `#[requires(Database)]`
+note: required by a bound in `activate_quietly`
+  --> tests/ui/undeclared_nested_requirement.rs:5:12
+   |
+ 5 | #[requires(Database)]
+   |            ^^^^^^^^ required by this bound in `activate_quietly`
+ 6 | async fn activate_quietly(id: u64) -> Result<User, ActivationError> {
+   |
+help: consider introducing a `where` clause, but there might be an alternative better way to express this requirement
+   |
+11 | #[effect] where &__Env: HasDatabase
+   |           +++++++++++++++++++++++++

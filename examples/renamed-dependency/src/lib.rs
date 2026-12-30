@@ -4,9 +4,9 @@
 
 extern crate fx as efekt;
 
-use fx::{Computation, Effect, Environment, service};
+use fx::{Environment, effect, service};
 use user_activation::{
-    ActivationError, HasDatabase, HasMailer, Mailer as Notifications, User, activate_user,
+    ActivationError, HasMailer as HasNotifications, Mailer as Notifications, User, activate_user,
 };
 
 /// Tells the time.
@@ -31,10 +31,11 @@ pub struct App<D, M, C> {
 }
 
 /// Activates a user and returns when that happened.
-pub fn activate_now<R: HasDatabase + HasMailer + HasClock>(
-    id: u64,
-) -> Effect<impl Computation<R, Output = (User, u64), Error = ActivationError>> {
-    activate_user(id).zip(Effect::from_env(async |env: &R| Ok(env.time().now().await)))
+#[effect]
+#[requires(user_activation::Database, Notifications, Clock)]
+pub async fn activate_now(id: u64) -> Result<(User, u64), ActivationError> {
+    let user = activate_user(id).await?;
+    Ok((user, env.time().now().await))
 }
 
 #[cfg(test)]

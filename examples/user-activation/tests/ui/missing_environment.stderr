@@ -9,8 +9,10 @@ error[E0277]: the trait bound `(): HasDatabase` is not satisfied
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |
-  | pub fn activate_user<R: HasDatabase + HasMailer>(
-  |                         ^^^^^^^^^^^ required by this bound in `activate_user`
+  | #[requires(Database, Mailer)]
+  |            ^^^^^^^^ required by this bound in `activate_user`
+  | pub async fn activate_user(id: u64) -> Result<User, ActivationError> {
+  |
 
 error[E0277]: the trait bound `(): HasMailer` is not satisfied
  --> tests/ui/missing_environment.rs:4:13
@@ -23,5 +25,7 @@ error[E0277]: the trait bound `(): HasMailer` is not satisfied
 note: required by a bound in `activate_user`
  --> src/effects.rs
   |
-  | pub fn activate_user<R: HasDatabase + HasMailer>(
-  |                                       ^^^^^^^^^ required by this bound in `activate_user`
+  | #[requires(Database, Mailer)]
+  |                      ^^^^^^ required by this bound in `activate_user`
+  | pub async fn activate_user(id: u64) -> Result<User, ActivationError> {
+  |

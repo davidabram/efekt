@@ -33,3 +33,15 @@ pub enum ActivationError {
     /// The user is already active.
     AlreadyActive(u64),
 }
+
+impl From<DatabaseError> for ActivationError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<MailerError> for ActivationError {
+    fn from(error: MailerError) -> Self {
+        Self::Mailer(error)
+    }
+}

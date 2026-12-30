@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::{self, ThreadId};
 
-use efekt::{Computation, Effect, Environment, service};
+use efekt::{Effect, Environment, effect, service};
 use tokio::runtime::{Builder, Runtime};
 use tokio::task::{JoinHandle, LocalSet, yield_now};
 use user_activation::{
@@ -82,16 +82,24 @@ struct AuditEnv<A> {
     audit: A,
 }
 
-fn audit<R: HasAudit>(
-    id: u64,
-) -> Effect<impl Computation<R, Output = ThreadId, Error = ActivationError>> {
-    Effect::from_env(async move |env: &R| Ok(env.audit().record(id).await))
+#[effect]
+#[requires(Audit)]
+async fn audit(id: u64) -> Result<ThreadId, ActivationError> {
+    Ok(env.audit().record(id).await)
+}
+
+#[effect]
+#[requires(Audit)]
+async fn audit_twice(ids: &[u64; 2]) -> Result<(ThreadId, ThreadId), ActivationError> {
+    let first = audit(ids[0]).await?;
+    yield_now().await;
+    Ok((first, audit(ids[1]).await?))
 }
 
 fn spawn_audit<R: HasAudit + Send + Sync + 'static>(
     env: R,
 ) -> JoinHandle<Result<(ThreadId, ThreadId), ActivationError>> {
-    tokio::spawn(audit(1).zip(audit(2)).run_with(env))
+    tokio::spawn(audit_twice(&[1, 2]).run_with(env))
 }
 
 #[test]
@@ -99,8 +107,8 @@ fn every_public_function_yields_a_send_future() {
     let env = env();
 
     drop(assert_send(load_user(1).run_with(&env)));
-    drop(assert_send(save_user(user(1, true)).run_with(&env)));
-    drop(assert_send(send_welcome(user(1, true)).run_with(&env)));
+    drop(assert_send(save_user(&user(1, true)).run_with(&env)));
+    drop(assert_send(send_welcome(&user(1, true)).run_with(&env)));
     drop(assert_send(activate_user(1).run_with(&env)));
     drop(assert_send(
         activate_user_then(1, activate_user(2)).run_with(&env),

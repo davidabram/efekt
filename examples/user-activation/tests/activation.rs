@@ -2,11 +2,11 @@
 
 use std::cell::Cell;
 
-use efekt::{Computation, Effect, Environment, service};
+use efekt::{Computation, Effect, Environment, effect, service};
 use pollster::block_on;
 use user_activation::{
     ActivationError, Database, DatabaseError, Env, HasDatabase, HasMailer, InMemoryDatabase,
-    Mailer, MailerError, RecordingMailer, User, activate_user, activate_user_then,
+    Mailer, MailerError, RecordingMailer, User, activate_user, activate_user_then, load_user,
 };
 
 fn user(active: bool) -> User {
@@ -72,10 +72,34 @@ fn audit<R: HasAudit>() -> Effect<impl Computation<R, Output = (), Error = Activ
     })
 }
 
-fn audited_activation<R: HasDatabase + HasMailer + HasAudit>(
-    id: u64,
-) -> Effect<impl Computation<R, Output = User, Error = ActivationError>> {
-    activate_user_then(id, audit()).map(|(user, ())| user)
+#[effect]
+#[requires(Database, Mailer, Audit)]
+async fn audited_activation(id: u64) -> Result<User, ActivationError> {
+    let (user, ()) = activate_user_then(id, audit()).await?;
+    Ok(user)
+}
+
+#[derive(Debug, PartialEq)]
+enum RegistrationError {
+    Taken(u64),
+    Activation(ActivationError),
+}
+
+impl From<ActivationError> for RegistrationError {
+    fn from(error: ActivationError) -> Self {
+        Self::Activation(error)
+    }
+}
+
+#[effect]
+#[requires(Database, Mailer, Audit)]
+async fn register(id: u64) -> Result<User, RegistrationError> {
+    if load_user(id).await.is_ok_and(|user| user.active) {
+        return Err(RegistrationError::Taken(id));
+    }
+    let user = activate_user(id).await?;
+    audit().await?;
+    Ok(user)
 }
 
 fn audited_env() -> AuditedEnv {
@@ -188,4 +212,23 @@ fn an_effect_argument_does_not_run_after_a_failure() {
         Err(ActivationError::Database(DatabaseError::NotFound(7))),
     );
     assert_eq!(env.records.get(), 0);
+}
+
+#[test]
+fn another_crate_can_compose_effectful_functions() {
+    let env = audited_env();
+
+    assert_eq!(block_on(register(42).run_with(&env)), Ok(user(true)));
+    assert_eq!(env.records.get(), 1);
+    assert_eq!(
+        block_on(register(42).run_with(&env)),
+        Err(RegistrationError::Taken(42)),
+    );
+    assert_eq!(
+        block_on(register(7).run_with(&env)),
+        Err(RegistrationError::Activation(ActivationError::Database(
+            DatabaseError::NotFound(7)
+        ))),
+    );
+    assert_eq!(env.records.get(), 1);
 }

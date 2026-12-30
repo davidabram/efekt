@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use efekt::{Computation, Effect, Environment, service};
+use efekt::{Environment, effect, service};
 use tokio::task::{JoinError, JoinHandle};
 use user_activation::{
     Env, InMemoryDatabase, Mailer, MailerError, RecordingMailer, User, activate_user,
@@ -41,13 +41,11 @@ struct Reporting<T> {
     reporter: T,
 }
 
-fn report<R: HasReporter>(
-    id: u64,
-) -> Effect<impl Computation<R, Output = (), Error = MailerError>> {
-    Effect::from_env(async move |env: &R| {
-        env.reporter().report(id).await;
-        Ok(())
-    })
+#[effect]
+#[requires(Reporter)]
+async fn report(id: u64) -> Result<(), MailerError> {
+    env.reporter().report(id).await;
+    Ok(())
 }
 
 fn spawn_report<R>(id: u64, env: R) -> JoinHandle<Result<(), MailerError>>
