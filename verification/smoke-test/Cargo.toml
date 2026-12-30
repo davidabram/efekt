@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "verus-smoke-test"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+vstd = "=0.0.0-2026-12-27-0304"
+
+[features]
+invalid-postcondition = []
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)"] }
+unsafe_code = "forbid"
