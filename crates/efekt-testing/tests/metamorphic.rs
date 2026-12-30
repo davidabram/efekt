@@ -1,5 +1,6 @@
 //! Changes programs in ways that must not change the decision of the compiler.
 
+use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::contract::{Bound, Contract};
 use efekt_testing::interpreter::explore;
@@ -7,6 +8,7 @@ use efekt_testing::profile::settings;
 use efekt_testing::program::{Dialect, Expression, Handling, Label, OPERATIONS, Wrapper};
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
+use efekt_testing::unroll::unroll;
 use hegel::{TestCase, generators as gs};
 
 /// A change of a program.
@@ -24,6 +26,9 @@ enum Change {
     Reverse,
     /// Exchanges the branches of every `if`.
     Exchange,
+    /// Writes the iterations of every `for` one after the other. The compiler knows more about them
+    /// if it cannot count the iterations of the loop.
+    Unroll,
     /// Adds statements that do not exist in the compiled program.
     Disabled(usize),
     /// Allows the last function one effect more and one less. For the others, this would also add
@@ -31,7 +36,7 @@ enum Change {
     Weaken,
 }
 
-const CHANGES: [Change; 16] = [
+const CHANGES: [Change; 18] = [
     Change::Wrap(Wrapper::Parentheses),
     Change::Wrap(Wrapper::Negation),
     Change::Wrap(Wrapper::Cast),
@@ -48,6 +53,8 @@ const CHANGES: [Change; 16] = [
     Change::Disabled(1),
     Change::Disabled(3),
     Change::Weaken,
+    Change::Unroll,
+    Change::Unroll,
 ];
 
 fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
@@ -80,12 +87,13 @@ impl Change {
                 *expression = Expression::Block(None, Vec::new(), take(expression));
             }),
             Self::Rename => program.visit(&mut |expression| {
-                relabel(expression, |label| label.name = 1 - label.name);
+                relabel(expression, |label| label.name ^= 1);
             }),
             Self::Unraw => program.visit(&mut |expression| {
                 relabel(expression, |label| label.is_raw = false);
             }),
             Self::Reverse => program.is_reversed = !program.is_reversed,
+            Self::Unroll => unroll(program),
             Self::Exchange => program.visit(&mut |expression| {
                 if let Expression::If(then, otherwise) = expression {
                     std::mem::swap(then, otherwise);
@@ -123,10 +131,19 @@ impl Change {
 /// Whether the decision about the changed program is right.
 fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool {
     let is_accepted = *after == Decision::Accepted;
-    match before {
-        Decision::Accepted => is_accepted,
-        _ => changes.contains(&Change::Weaken) || !is_accepted,
+    if *before == Decision::Accepted {
+        return is_accepted;
     }
+    let is_easier = |change: &_| matches!(change, Change::Weaken | Change::Unroll);
+    changes.iter().any(is_easier) || !is_accepted
+}
+
+/// Whether a program does the same if its loops are written out.
+fn is_unrolled(program: &Program) -> bool {
+    let mut other = program.clone();
+    unroll(&mut other);
+    let main = program.functions.len() - 1;
+    explore(program, main).all == explore(&other, main).all
 }
 
 /// Generates a program and up to four changes.
@@ -174,7 +191,8 @@ fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<
             let (source, changed) = (subject.source(), subjects[other].source());
             format!("{source}// {before:?}\n\n// {changes:?}\n{changed}// {after:?}")
         };
-        (!is_preserved(changes, before, after)).then(failure)
+        let is_right = is_preserved(changes, before, after) && is_unrolled(&subject.program);
+        (!is_right).then(failure)
     });
     results.collect()
 }

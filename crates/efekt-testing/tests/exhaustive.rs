@@ -2,13 +2,14 @@
 
 use efekt_testing::Program;
 use efekt_testing::compiler::{Decision, Subject};
-use efekt_testing::contract::Bound;
+use efekt_testing::contract::{Bound, Contract};
 use efekt_testing::interpreter::explore;
 use efekt_testing::program::{
     COMBINATIONS, CONDITIONS, Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS,
-    Target, WRAPPERS,
+    Range, SPELLINGS, Spelling, Target, WRAPPERS,
 };
 use efekt_testing::subject::{UNLIMITED, compiler};
+use efekt_testing::unroll::unroll;
 
 const LABEL: Option<Label> = Some(Label {
     name: 0,
@@ -92,8 +93,8 @@ fn reject(subjects: &[Subject]) {
 
 /// Either operand can have an effect, or end the block, the function or everything.
 ///
-/// None of the programs is a loop. The compiler does not count the iterations, so it would reject
-/// every contract here, whether it knows the order or not.
+/// None of the programs is a loop with an unknown number of iterations. The compiler would reject
+/// every contract of such a loop, whether it knows the order or not.
 #[test]
 fn the_order_of_operands_matters_in_every_expression() {
     let operands = [
@@ -239,6 +240,165 @@ fn both_parts_of_every_combinator_matter() {
         }
     }
     reject(&subjects);
+}
+
+fn leave_if_decided(jump: Expression) -> Expression {
+    Expression::If(Box::new(jump), Box::new(number(0)))
+}
+
+/// Checks that the narrowest contract of every program is accepted and that narrower ones are not,
+/// whether the loops are written out or not.
+///
+/// The contracts declare every effect that a program mentions. The compiler requires that for a loop
+/// in the unreachable part of another one, although it does not require it for other unreachable code.
+fn count_exactly(programs: impl IntoIterator<Item = Vec<Expression>>) {
+    let mut subjects = Vec::new();
+    for statements in programs {
+        let narrow = narrow_contracts(statements.clone());
+        let program = Program {
+            functions: vec![statements],
+            parameters: Vec::new(),
+            is_reversed: false,
+        };
+        let executions = explore(&program, 0);
+        assert!(executions.is_exhaustive);
+        let mut contract = UNLIMITED;
+        contract.0[0] = match Contract::narrowest(&executions.all).0[0] {
+            Bound::Undeclared => Bound::AtMost(0),
+            bound => bound,
+        };
+        subjects.push((true, Subject::new(program, contract)));
+        subjects.extend(narrow.into_iter().map(|subject| (false, subject)));
+    }
+    let written_out = subjects.iter().map(|(is_valid, subject)| {
+        let mut subject = subject.clone();
+        unroll(&mut subject.program);
+        (*is_valid, subject)
+    });
+    let subjects: Vec<_> = written_out.chain(subjects.iter().cloned()).collect();
+    let (is_valid, subjects): (Vec<_>, Vec<_>) = subjects.into_iter().unzip();
+    let decisions = compiler(env!("CARGO_TARGET_TMPDIR")).check(&subjects);
+    let decisions = decisions.unwrap_or_else(|failure| panic!("{failure}"));
+    println!("{} programs", subjects.len());
+    let results = is_valid.iter().zip(subjects.iter().zip(&decisions));
+    let mistakes = results.filter(|(is_valid, (_, decision))| match decision {
+        Decision::Accepted => !**is_valid,
+        Decision::Rejected(_) => **is_valid,
+        Decision::Undecided(_) | Decision::Invalid(_) => true,
+    });
+    let mistakes: Vec<_> = mistakes
+        .map(|(_, (subject, decision))| format!("{}// {decision:?}\n", subject.source()))
+        .collect();
+    assert!(
+        mistakes.is_empty(),
+        "{} mistakes\n{}",
+        mistakes.len(),
+        mistakes[0]
+    );
+}
+
+/// The iterations of a loop count exactly, however each of them can end.
+#[test]
+fn every_way_to_end_an_iteration_is_counted_exactly() {
+    let value = || Box::new(number(1));
+    let jumps = [
+        Expression::Break(None, None),
+        Expression::Continue(None),
+        Expression::Return(true, value()),
+        Expression::Return(false, value()),
+        Expression::Panic,
+    ];
+    let statements = [
+        READ,
+        Expression::Operate(Operation::Read, Handling::Propagate),
+    ];
+    let statements = statements.into_iter().chain(jumps.clone());
+    let statements = statements.chain(jumps.map(leave_if_decided));
+    let statements: Vec<_> = statements.collect();
+    let pairs = statements.iter().flat_map(|first| {
+        let second = statements.iter();
+        second.map(|second| vec![first.clone(), second.clone()])
+    });
+    let single = statements.iter().map(|statement| vec![statement.clone()]);
+    let bodies: Vec<_> = single.chain(pairs).collect();
+    count_exactly([0, 1, 3].into_iter().flat_map(|count| {
+        let bodies = bodies.iter().cloned();
+        bodies.map(move |body| vec![Expression::For(None, count, body), READ])
+    }));
+}
+
+/// A jump can also end an iteration of the loop around the innermost one.
+#[test]
+fn nested_loops_are_counted_exactly() {
+    let jumps = [
+        Expression::Break(None, None),
+        Expression::Continue(None),
+        Expression::Break(LABEL, None),
+        Expression::Continue(LABEL),
+        Expression::Return(true, Box::new(number(1))),
+    ];
+    let jumps = jumps.clone().into_iter().chain(jumps.map(leave_if_decided));
+    let mut programs = Vec::new();
+    for jump in jumps {
+        for position in 0..5 {
+            for (outer, inner) in [(1, 2), (2, 1), (2, 2)] {
+                let is_small = outer * inner < 4;
+                let mut body = vec![READ];
+                let mut statements = vec![READ; usize::from(is_small)];
+                match position {
+                    0 => body.insert(0, jump.clone()),
+                    1 => body.push(jump.clone()),
+                    _ => {}
+                }
+                let index = statements.len().min(usize::from(position % 2 == 0));
+                statements.insert(index, Expression::For(None, inner, body));
+                match position {
+                    2 => statements.insert(0, jump.clone()),
+                    3 => statements.insert(1, jump.clone()),
+                    4 => statements.push(jump.clone()),
+                    _ => {}
+                }
+                let mut program = vec![Expression::For(LABEL, outer, statements)];
+                if is_small {
+                    program.push(READ);
+                }
+                programs.push(program);
+            }
+        }
+    }
+    count_exactly(programs);
+}
+
+/// Every way to write a range that the compiler can count. An array without elements is written as
+/// `[0; 0]`, which the macro does not count.
+#[test]
+fn every_range_is_counted_exactly() {
+    let countable = SPELLINGS.into_iter().filter(|spelling| {
+        !matches!(
+            spelling,
+            Spelling::Reversed | Spelling::Variable | Spelling::Dependent
+        )
+    });
+    let mut programs = Vec::new();
+    for spelling in countable {
+        for start in -2..3 {
+            for end in -2..5 {
+                for is_inclusive in [false, true] {
+                    let range = Range {
+                        start,
+                        end,
+                        is_inclusive,
+                        spelling,
+                    };
+                    let is_empty = start >= end + i8::from(is_inclusive);
+                    if spelling != Spelling::Array || !is_empty {
+                        programs.push(vec![Expression::Range(None, range, vec![READ])]);
+                    }
+                }
+            }
+        }
+    }
+    count_exactly(programs);
 }
 
 /// The minimal programs that Hegel found in an earlier version, or that led to a rule of the checker.

@@ -15,5 +15,6 @@ pub mod program;
 pub mod render;
 pub mod search;
 pub mod subject;
+pub mod unroll;
 
 pub use program::Program;
