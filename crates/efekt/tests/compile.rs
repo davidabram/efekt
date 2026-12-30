@@ -33,6 +33,7 @@ fn services_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/service_send_local_receiver.rs");
     cases.compile_fail("tests/ui/service_send_mutable_receiver.rs");
     cases.compile_fail("tests/ui/service_send_unused_braces.rs");
+    cases.compile_fail("tests/ui/service_send_wrong_output.rs");
     cases.compile_fail("tests/ui/service_wrong_signature.rs");
 }
 

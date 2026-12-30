@@ -2,6 +2,7 @@
 //!
 //! Use them through `efekt`, which documents them. The generated code refers to that crate.
 
+mod capture;
 mod environment;
 mod names;
 mod service;

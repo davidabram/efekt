@@ -1,14 +1,15 @@
 use std::mem;
 
-use proc_macro2::{Group, Span, TokenStream, TokenTree};
-use quote::{ToTokens, TokenStreamExt, format_ident, quote};
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
 use syn::parse::Parser;
 use syn::{
-    Attribute, Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent,
-    PatType, PathArguments, Receiver, ReceiverKind, ReturnType, Signature, TraitItem, TraitItemFn,
-    Type, TypePath, parse_quote, parse_quote_spanned,
+    Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, PathArguments, Receiver,
+    ReceiverKind, ReturnType, Signature, TraitItem, TraitItemFn, Type, TypePath, parse_quote,
+    parse_quote_spanned,
 };
 
+use crate::capture;
 use crate::names::Names;
 
 pub fn expand(options: TokenStream, item: &TokenStream) -> TokenStream {
@@ -166,11 +167,6 @@ fn methods(service: &mut ItemTrait) -> impl Iterator<Item = &mut TraitItemFn> {
 }
 
 /// Rewrites an `async fn` as a function that returns a `Send` future.
-///
-/// The body remains a block of its own, because the edition of a block decides when the temporaries
-/// of its last expression are dropped, and the block around it has the edition of this crate. The
-/// `match` keeps the compiler from reporting the braces of the body as unnecessary, without hiding
-/// such reports about braces within the body.
 fn promise_send(method: &mut TraitItemFn) {
     let Some(asyncness) = method.sig.asyncness.take() else {
         return;
@@ -194,15 +190,14 @@ fn promise_send(method: &mut TraitItemFn) {
         }
         let parameters = method.sig.inputs.iter_mut().enumerate();
         let moves = parameters.filter_map(|(index, parameter)| match parameter {
-            FnArg::Typed(parameter) => Some(move_into_future(index, parameter)),
-            FnArg::Receiver(receiver) => is_owned(receiver).then(|| capture(receiver)),
+            FnArg::Typed(parameter) => Some(capture::parameter(index, parameter)),
+            FnArg::Receiver(receiver) => is_owned(receiver).then(|| capture_receiver(receiver)),
         });
+        let isolated = capture::isolate(body, &output);
         *body = parse_quote!({
             async move {
                 #(#moves)*
-                match () {
-                    () => #body
-                }
+                #isolated
             }
         });
     }
@@ -280,93 +275,14 @@ fn target(ty: &Type) -> Option<&Type> {
 ///
 /// `self` cannot be bound again like a parameter. Borrowing it makes the `async move` block capture
 /// it, whereas `let _ = self` would not.
-fn capture(receiver: &Receiver) -> TokenStream {
+fn capture_receiver(receiver: &Receiver) -> TokenStream {
     let conditions = receiver
         .attrs
         .iter()
-        .filter(|attribute| is_condition(attribute));
-    let conditions = conditions.map(allow_expected);
+        .filter(|attribute| capture::is_condition(attribute));
+    let conditions = conditions.map(capture::allow_expected);
     let receiver = &receiver.self_token;
     quote!(#(#conditions)* let _ = &#receiver;)
-}
-
-/// Binds a parameter inside the future, so that it lives as long as it does in an `async fn`.
-///
-/// Lint attributes of a parameter apply to its pattern, so they move into the future with it. The
-/// parameter that stays behind allows what the pattern is expected to violate, because the compiler
-/// would otherwise check the expectation twice.
-fn move_into_future(index: usize, parameter: &mut PatType) -> TokenStream {
-    let remaining = parameter.attrs.iter().map(allow_expected).collect();
-    let attributes = mem::replace(&mut parameter.attrs, remaining);
-    let conditions = parameter
-        .attrs
-        .iter()
-        .filter(|attribute| is_condition(attribute));
-    let (name, capture) = match &*parameter.pat {
-        Pat::Ident(PatIdent {
-            by_ref: None,
-            subpat: None,
-            ident,
-            ..
-        }) if !ident.to_string().starts_with('_') => (ident.clone(), None),
-        _ => {
-            let name = format_ident!("__parameter{index}", span = Span::mixed_site());
-            let capture = quote!(#(#conditions)* let #name = #name;);
-            (name, Some(capture))
-        }
-    };
-    let pattern = mem::replace(&mut *parameter.pat, parse_quote!(#name));
-    let attributes = attributes
-        .iter()
-        .filter(|attribute| is_condition(attribute) || is_lint(attribute));
-    quote! {
-        #capture
-        #(#attributes)*
-        let #pattern = #name;
-    }
-}
-
-/// Returns whether an attribute can remove a parameter, and has to remove its uses as well.
-fn is_condition(attribute: &Attribute) -> bool {
-    ["cfg", "cfg_attr"]
-        .iter()
-        .any(|name| attribute.path().is_ident(name))
-}
-
-/// Returns whether an attribute sets the level of a lint.
-fn is_lint(attribute: &Attribute) -> bool {
-    let levels = ["allow", "deny", "expect", "forbid", "warn"];
-    levels.iter().any(|name| attribute.path().is_ident(name))
-}
-
-/// Replaces `expect` by `allow`, also if the attribute is conditional.
-fn allow_expected(attribute: &Attribute) -> Attribute {
-    let mut attribute = attribute.clone();
-    if is_condition(&attribute) || is_lint(&attribute) {
-        let meta = allow_expected_in(attribute.meta.to_token_stream());
-        attribute.meta = parse_quote!(#meta);
-    }
-    attribute
-}
-
-fn allow_expected_in(tokens: TokenStream) -> TokenStream {
-    let mut tokens = tokens.into_iter().peekable();
-    let mut allowed = TokenStream::new();
-    while let Some(token) = tokens.next() {
-        let has_arguments = matches!(tokens.peek(), Some(TokenTree::Group(_)));
-        allowed.append(match token {
-            TokenTree::Ident(name) if name == "expect" && has_arguments => {
-                Ident::new("allow", name.span()).into()
-            }
-            TokenTree::Group(group) => {
-                let mut inner = Group::new(group.delimiter(), allow_expected_in(group.stream()));
-                inner.set_span(group.span());
-                inner.into()
-            }
-            token => token,
-        });
-    }
-    allowed
 }
 
 #[cfg(test)]
@@ -501,6 +417,53 @@ mod tests {
     }
 
     #[test]
+    fn a_send_service_states_the_type_of_returned_values() {
+        let actual = declaration(
+            quote!(send),
+            &quote! {
+                trait Database {
+                    async fn find(&self) -> Option<Box<dyn Id>> {
+                        if self.empty() {
+                            return None;
+                        }
+                        let ids = || return 1;
+                        let ids = async { return 1 };
+                        fn id() { return 1; }
+                        Some(Box::new(1))
+                    }
+                }
+            },
+        );
+        let expected = quote! {
+            trait Database: ::efekt::Service<DatabaseKey, ServiceKey = DatabaseKey>
+                + ::core::marker::Sync
+            {
+                fn find(&self) -> impl ::core::future::Future<Output = Option<Box<dyn Id>>>
+                    + ::core::marker::Send
+                {
+                    async move {
+                        let result: Option<Box<dyn Id>> = match () {
+                            () => {
+                                if self.empty() {
+                                    return ::core::convert::identity::<Option<Box<dyn Id>>>(None);
+                                }
+                                let ids = || return 1;
+                                let ids = async { return 1 };
+                                fn id() { return 1; }
+                                Some(Box::new(1))
+                            }
+                        };
+                        #[allow(unreachable_code)]
+                        return result;
+                    }
+                }
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
     fn a_send_service_moves_every_parameter_into_the_default_future() {
         let actual = declaration(
             quote!(send),
@@ -525,7 +488,9 @@ mod tests {
                         let _guard = __parameter2;
                         let __parameter3 = __parameter3;
                         let (a, b) = __parameter3;
-                        match () { () => { id += a; } }
+                        let result: () = match () { () => { id += a; } };
+                        #[allow(unreachable_code)]
+                        return result;
                     }
                 }
             }
@@ -558,7 +523,7 @@ mod tests {
                 where
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; match () { () => {} } }
+                    async move { let _ = &self; let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
                 }
                 fn share(self: Arc<Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
@@ -566,22 +531,22 @@ mod tests {
                     Self: Sized,
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; match () { () => {} } }
+                    async move { let _ = &self; let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
                 }
                 fn ping(&mut self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { match () { () => {} } }
+                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
                 }
                 fn poll(self: &Self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { match () { () => {} } }
+                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
                 }
                 fn pinned(self: ::core::pin::Pin<&mut Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { match () { () => {} } }
+                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
                 }
                 fn open(self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
@@ -671,7 +636,7 @@ mod tests {
                         #[expect(unused)]
                         #[cfg_attr(expect, expect(unused))]
                         let _ = __parameter2;
-                        match () { () => {} }
+                        let result: () = match () { () => {} }; #[allow(unreachable_code)] return result;
                     }
                 }
             }

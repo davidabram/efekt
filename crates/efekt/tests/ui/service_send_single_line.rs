@@ -32,6 +32,10 @@ pub trait Clock: Sized {
 
     async fn result(&self) -> Result<u64, String> { Ok(self.time()) }
 
+    async fn early(&self) -> u64 { return self.time() }
+
+    async fn never(&self) -> u64 { unimplemented!() }
+
     async fn unit(&self) -> () { () }
 
     async fn nothing(&self) {}
@@ -57,6 +61,7 @@ fn main() {
     assert_eq!(block_on(clock.borrowed("name")), "name");
     assert_eq!(block_on(clock.mutable()), 7);
     assert_eq!(block_on(clock.result()), Ok(7));
+    assert_eq!(block_on(clock.early()), 7);
     block_on(clock.unit());
     block_on(clock.nothing());
     assert_eq!(block_on(clock.owned()), 7);

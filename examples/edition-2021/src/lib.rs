@@ -68,6 +68,19 @@ mod tests {
                     let _local = Guard("local");
                     argument.len() + Guard("temporary").len()
                 }
+
+                #[allow(clippy::needless_return)]
+                async fn returned(&self, argument: Guard) -> usize {
+                    let _local = Guard("local");
+                    return argument.len() + Guard("temporary").len();
+                }
+
+                #[allow(clippy::needless_return)]
+                #[rustfmt::skip]
+                async fn returned_last(&self, argument: Guard) -> usize {
+                    let _local = Guard("local");
+                    return argument.len() + Guard("temporary").len()
+                }
             }
 
             impl $service for () {}
@@ -92,6 +105,24 @@ mod tests {
 
         assert_eq!(native, ["local", "temporary", "argument"]);
         assert_eq!(generated, native);
+    }
+
+    #[test]
+    fn temporaries_of_returned_expressions_are_dropped_like_in_an_async_fn() {
+        macro_rules! observe {
+            ($service:ident, $method:ident) => {{
+                assert_eq!(block_on($service::$method(&(), Guard("argument"))), 17);
+                DROPPED.with(RefCell::take)
+            }};
+        }
+
+        let native = observe!(Native, returned);
+        assert_eq!(native, ["temporary", "local", "argument"]);
+        assert_eq!(observe!(Generated, returned), native);
+
+        let native = observe!(Native, returned_last);
+        assert_eq!(native, ["local", "temporary", "argument"]);
+        assert_eq!(observe!(Generated, returned_last), native);
     }
 
     #[test]

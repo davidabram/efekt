@@ -1,5 +1,7 @@
 //! Compares default methods of `#[service(send)]` with the `async fn` that they are written as.
 
+use std::error::Error;
+use std::fmt::{self, Display};
 use std::future::pending;
 use std::pin::{Pin, pin};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -509,4 +511,28 @@ fn a_parameter_can_have_the_name_of_a_generated_one() {
     assert_eq!(drops.dropped_unpolled, ["first", "second"]);
     assert_eq!(drops.completed, ["second", "first"]);
     assert_eq!(drops.dropped_suspended, drops.completed);
+}
+
+#[service(send)]
+trait Describe {
+    async fn describe(&self, id: u64) -> Result<Box<dyn Display + Send>, Box<dyn Error + Send>> {
+        if id == 0 {
+            return Err(Box::new(fmt::Error));
+        }
+        if id == 1 {
+            return Ok(Box::new("one"));
+        }
+        Ok(Box::new(id))
+    }
+}
+
+impl Describe for () {}
+
+#[test]
+fn returned_values_are_coerced_like_in_an_async_fn() {
+    let describe = |id| block_on(().describe(id)).map(|description| description.to_string());
+
+    assert!(describe(0).is_err());
+    assert_eq!(describe(1).unwrap(), "one");
+    assert_eq!(describe(2).unwrap(), "2");
 }
