@@ -6,6 +6,7 @@ mod capture;
 mod effect;
 mod environment;
 mod names;
+mod perform;
 mod requirements;
 mod service;
 

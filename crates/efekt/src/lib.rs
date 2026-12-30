@@ -88,6 +88,7 @@ mod computation;
 mod effect;
 mod environment;
 mod outcome;
+mod perform;
 
 pub use computation::Computation;
 pub use effect::Effect;
@@ -171,6 +172,7 @@ pub use efekt_macros::Environment;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::outcome::Outcome;
+    pub use crate::perform::Perform;
 }
 
 /// Turns an `async fn` that returns a [`Result`] into a function that returns an [`Effect`].

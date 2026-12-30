@@ -347,7 +347,7 @@ where
 }
 
 pin_project! {
-    pub(crate) struct Provide<C, R> {
+    pub struct Provide<C, R> {
         #[pin]
         computation: C,
         env: Option<R>,

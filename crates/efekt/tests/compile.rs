@@ -44,6 +44,7 @@ fn effectful_functions_are_checked_at_compile_time() {
     cases.pass("tests/ui/effect_requirements.rs");
     cases.compile_fail("tests/ui/effect_misuse.rs");
     cases.compile_fail("tests/ui/effect_missing_service.rs");
+    cases.compile_fail("tests/ui/effect_nested_misuse.rs");
     cases.compile_fail("tests/ui/effect_requirements_misuse.rs");
     cases.compile_fail("tests/ui/effect_unknown_service.rs");
     cases.compile_fail("tests/ui/effect_wrong_types.rs");

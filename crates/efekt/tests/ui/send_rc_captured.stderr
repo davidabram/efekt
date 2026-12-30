@@ -37,8 +37,8 @@ note: required because it appears within the type `impl Computation<(), Output =
 note: required because it appears within the type `efekt::computation::Provide<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> as Computation<()>>::Error>, ()>`
   --> src/computation.rs
    |
-   |     pub(crate) struct Provide<C, R> {
-   |                       ^^^^^^^
+   |     pub struct Provide<C, R> {
+   |                ^^^^^^^
 note: required because it appears within the type `impl Future<Output = Result<<impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> as Computation<()>>::Error> as Computation<()>>::Output, <impl Computation<(), Output = u32, Error = <impl Computation<(), Output = u32, Error = ()> as Computation<()>>::Error> as Computation<()>>::Error>>`
   --> src/effect.rs
    |

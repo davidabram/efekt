@@ -52,8 +52,8 @@ note: required because it appears within the type `impl efekt::computation::Comp
 note: required because it appears within the type `efekt::computation::Provide<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError>, R>`
   --> $WORKSPACE/crates/efekt/src/computation.rs
    |
-   |     pub(crate) struct Provide<C, R> {
-   |                       ^^^^^^^
+   |     pub struct Provide<C, R> {
+   |                ^^^^^^^
 note: required because it appears within the type `impl Future<Output = Result<<impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Output, <impl efekt::computation::Computation<R, Output = User, Error = DatabaseError> as efekt::computation::Computation<R>>::Error>>`
   --> $WORKSPACE/crates/efekt/src/effect.rs
    |

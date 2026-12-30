@@ -8,6 +8,7 @@ use syn::{
 };
 
 use crate::capture;
+use crate::perform;
 use crate::requirements::Requirements;
 
 pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
@@ -133,8 +134,9 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         FnArg::Receiver(_) => None,
     });
     let moves: TokenStream = moves.collect();
-    let body = capture::isolate(&mut block, &result);
     let shared = Ident::new("environment", Span::mixed_site());
+    perform::share_environment(&mut block, &shared);
+    let body = capture::isolate(&mut block, &result);
 
     Ok(quote! {
         #(#attrs)*
@@ -311,7 +313,7 @@ mod tests {
                     #[cfg(test)]
                     let (a, b) = __parameter2;
                     let result: Result<User<T>, LoadError> = match () {
-                        () => { find(id).await }
+                        () => { ::efekt::__private::Perform::perform(find(id), environment).await }
                     };
                     #[allow(unreachable_code)]
                     return result;

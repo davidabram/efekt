@@ -1,0 +1,139 @@
+error[E0277]: the trait bound `&__Env: HasMailer` is not satisfied
+  --> tests/ui/effect_nested_misuse.rs:49:5
+   |
+49 |     send(&name).await
+   |     ^^^^^^^^^^^ the trait `HasMailer` is not implemented for `&__Env`
+   |
+   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+   = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
+note: required by a bound in `send`
+  --> tests/ui/effect_nested_misuse.rs:33:12
+   |
+33 | #[requires(Mailer)]
+   |            ^^^^^^ required by this bound in `send`
+34 | async fn send(name: &str) -> Result<(), String> {
+   |
+help: consider extending the `where` clause, but there might be an alternative better way to express this requirement
+   |
+45 | #[effect], &__Env: HasMailer
+   |          +++++++++++++++++++
+
+error[E0277]: `u64` is not a future
+  --> tests/ui/effect_nested_misuse.rs:54:18
+   |
+52 | #[effect]
+   | --------- in this attribute macro expansion
+53 | async fn not_awaitable() -> Result<u64, String> {
+54 |     let number = 42_u64.await;
+   |                  ^^^^^^ `u64` is not a future
+   |
+   = help: the trait `Future` is not implemented for `u64`
+   = note: required for `u64` to implement `IntoFuture`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `u64` is not a future
+  --> tests/ui/effect_nested_misuse.rs:54:25
+   |
+54 |     let number = 42_u64.await;
+   |                  ------ ^^^^^ `u64` is not a future
+   |                  |
+   |                  this call returns `u64`
+   |
+   = help: the trait `Future` is not implemented for `u64`
+   = note: u64 must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `u64` to implement `IntoFuture`
+
+error[E0277]: `?` couldn't convert the error to `LoadError`
+  --> tests/ui/effect_nested_misuse.rs:63:19
+   |
+60 | #[effect]
+   | --------- in this attribute macro expansion
+...
+63 |     let name = load(id).await?;
+   |                ---^
+   |                |  |
+   |                |  the trait `From<String>` is not implemented for `LoadError`
+   |                this can't be annotated with `?` because it has type `Result<_, String>`
+   |
+note: `LoadError` needs to implement `From<String>`
+  --> tests/ui/effect_nested_misuse.rs:58:1
+   |
+58 | struct LoadError;
+   | ^^^^^^^^^^^^^^^^
+   = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Effect<impl Computation<_, Output = String, Error = String>>` is not a future
+  --> tests/ui/effect_nested_misuse.rs:70:33
+   |
+70 |     let name = async { load(id).await };
+   |                        -------- ^^^^^ `Effect<impl Computation<_, Output = String, Error = String>>` is not a future
+   |                        |
+   |                        this call returns `Effect<impl Computation<_, Output = String, Error = String>>`
+   |
+   = help: the trait `Future` is not implemented for `Effect<impl Computation<_, Output = String, Error = String>>`
+   = note: Effect<impl Computation<_, Output = String, Error = String>> must be a future or must implement `IntoFuture` to be awaited
+   = note: required for `Effect<impl Computation<_, Output = String, Error = String>>` to implement `IntoFuture`
+help: remove the `.await`
+   |
+70 -     let name = async { load(id).await };
+70 +     let name = async { load(id) };
+   |
+help: alternatively, consider making `fn load` asynchronous
+   |
+26 | async #[effect]
+   | +++++
+
+error[E0308]: mismatched types
+  --> tests/ui/effect_nested_misuse.rs:74:1
+   |
+74 | #[effect(env = "env: R")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ expected type parameter `R`, found `&R`
+75 | async fn argument<R>(
+   |                   - expected this type parameter
+...
+78 |     effect.await
+   |     ------ arguments to this function are incorrect
+   |
+   = note: expected type parameter `R`
+                   found reference `&R`
+help: the return type of this call is `&R` due to the type of the argument passed
+  --> tests/ui/effect_nested_misuse.rs:78:5
+   |
+74 | #[effect(env = "env: R")]
+   | -------------------------
+   | |
+   | this argument influences the return type of `perform`
+   | in this attribute macro expansion
+...
+78 |     effect.await
+   |     ^^^^^^
+note: method defined here
+  --> src/perform.rs
+   |
+   | pub trait Perform<R> {
+...
+   |     fn perform(self, env: R) -> Self::Future;
+   |        ^^^^^^^
+note: method provided through this `impl`
+  --> src/perform.rs
+   |
+   | impl<R, C: Computation<R>> Perform<R> for Effect<C> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `&App<()>: HasMailer` is not satisfied
+  --> tests/ui/effect_nested_misuse.rs:82:22
+   |
+82 |     let _ = block_on(welcome(1).run_with(&App { database: () }));
+   |                      ^^^^^^^^^^ the trait `HasMailer` is not implemented for `&App<()>`
+   |
+   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
+   = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
+note: required by a bound in `welcome`
+  --> tests/ui/effect_nested_misuse.rs:39:22
+   |
+39 | #[requires(Database, Mailer)]
+   |                      ^^^^^^ required by this bound in `welcome`
+40 | async fn welcome(id: u64) -> Result<(), String> {
+   |
