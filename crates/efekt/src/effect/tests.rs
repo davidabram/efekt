@@ -286,15 +286,6 @@ fn effects_run_other_effects_in_loops() {
 }
 
 #[test]
-fn effects_can_move_to_another_thread() {
-    let program = Effect::from_env(async |env: &Unique| Ok::<_, Failure>(env.0)).provide(Unique(1));
-
-    let result = std::thread::spawn(move || block_on(program.run())).join();
-
-    assert_eq!(result.unwrap(), Ok(1));
-}
-
-#[test]
 fn combinators_do_not_copy_captures() {
     let load = || {
         let payload = [0_u8; 1024];

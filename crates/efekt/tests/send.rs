@@ -208,3 +208,12 @@ fn local_effects_can_borrow_local_state() {
 
     assert_eq!(block_on(program.run()).map(Cell::get), Ok(2));
 }
+
+#[test]
+fn effects_can_move_to_another_thread() {
+    let program = Effect::from_env(async |env: &Unique| Ok::<_, Failure>(env.0)).provide(Unique(1));
+
+    let result = std::thread::spawn(move || block_on(program.run())).join();
+
+    assert_eq!(result.unwrap(), Ok(1));
+}
