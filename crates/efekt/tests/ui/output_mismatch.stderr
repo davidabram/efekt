@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+  --> tests/ui/output_mismatch.rs:12:42
+   |
+12 |     let _ = load().and_then(|value| send(value)).run();
+   |                                     ---- ^^^^^ expected `String`, found `u32`
+   |                                     |
+   |                                     arguments to this function are incorrect
+   |
+note: function defined here
+  --> tests/ui/output_mismatch.rs:7:4
+   |
+ 7 | fn send<R>(_: String) -> Effect<impl AsyncFnOnce(&R) -> Result<(), ()>> {
+   |    ^^^^    ---------
+help: try using a conversion method
+   |
+12 |     let _ = load().and_then(|value| send(value.to_string())).run();
+   |                                               ++++++++++++

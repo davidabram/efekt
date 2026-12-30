@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `(): user_activation::Mailer` is not satisfied
+ --> tests/ui/missing_service.rs:8:13
+  |
+8 |     let _ = activate_user(42).provide(env).run();
+  |             ^^^^^^^^^^^^^^^^^ the trait `user_activation::Mailer` is not implemented for `()`
+  |
+help: the trait `user_activation::Mailer` is implemented for `RecordingMailer`
+ --> src/memory.rs
+  |
+  | impl Mailer for RecordingMailer {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: required for `Env<InMemoryDatabase, ()>` to implement `HasMailer`
+note: required by a bound in `activate_user`
+ --> src/effects.rs
+  |
+  | pub fn activate_user<R: HasDatabase + HasMailer>(
+  |                                       ^^^^^^^^^ required by this bound in `activate_user`

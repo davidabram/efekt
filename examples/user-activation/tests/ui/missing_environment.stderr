@@ -1,0 +1,33 @@
+error[E0277]: the trait bound `(): HasDatabase` is not satisfied
+ --> tests/ui/missing_environment.rs:4:13
+  |
+4 |     let _ = activate_user(42).run();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasDatabase` is not implemented for `()`
+  |
+help: the trait `HasDatabase` is implemented for `Env<D, M>`
+ --> src/services.rs
+  |
+  | impl<D: Database, M> HasDatabase for Env<D, M> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `activate_user`
+ --> src/effects.rs
+  |
+  | pub fn activate_user<R: HasDatabase + HasMailer>(
+  |                         ^^^^^^^^^^^ required by this bound in `activate_user`
+
+error[E0277]: the trait bound `(): HasMailer` is not satisfied
+ --> tests/ui/missing_environment.rs:4:13
+  |
+4 |     let _ = activate_user(42).run();
+  |             ^^^^^^^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `()`
+  |
+help: the trait `HasMailer` is implemented for `Env<D, M>`
+ --> src/services.rs
+  |
+  | impl<D, M: Mailer> HasMailer for Env<D, M> {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `activate_user`
+ --> src/effects.rs
+  |
+  | pub fn activate_user<R: HasDatabase + HasMailer>(
+  |                                       ^^^^^^^^^ required by this bound in `activate_user`

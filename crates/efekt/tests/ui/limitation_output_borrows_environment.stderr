@@ -1,0 +1,8 @@
+error: lifetime may not live long enough
+ --> tests/ui/limitation_output_borrows_environment.rs:4:58
+  |
+4 |     let program = Effect::from_env(async |name: &String| Ok::<&str, ()>(name.as_str()));
+  |                                                 -      - ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`
+  |                                                 |      |
+  |                                                 |      return type of async closure is `Result<&'2 str, ()>`
+  |                                                 let's call the lifetime of this reference `'1`

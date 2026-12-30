@@ -1,0 +1,15 @@
+error[E0277]: the trait bound `R: HasMailer` is not satisfied
+ --> tests/ui/undeclared_requirement.rs:7:5
+  |
+7 |     activate_user(id)
+  |     ^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `R`
+  |
+note: required by a bound in `activate_user`
+ --> src/effects.rs
+  |
+  | pub fn activate_user<R: HasDatabase + HasMailer>(
+  |                                       ^^^^^^^^^ required by this bound in `activate_user`
+help: consider further restricting type parameter `R` with trait `HasMailer`
+  |
+4 | fn activate_quietly<R: HasDatabase + user_activation::HasMailer>(
+  |                                    ++++++++++++++++++++++++++++
