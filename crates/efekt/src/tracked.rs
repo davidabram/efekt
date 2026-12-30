@@ -1,6 +1,6 @@
 use core::marker::PhantomData;
 
-use crate::{Computation, Effect};
+use crate::{Computation, Effect, Operation};
 
 /// The environment of a function with [`#[effects]`](macro@crate::effect#effects).
 ///
@@ -18,7 +18,7 @@ impl<'a, R> Tracked<'a, R> {
         Self(env)
     }
 
-    /// Provides a copy of the environment to an effect.
+    /// Provides a copy of the environment to an effect, and returns the operation that runs it.
     ///
     /// An effect that is received as an argument needs the environment by value, and the function
     /// has to name its type:
@@ -42,17 +42,15 @@ impl<'a, R> Tracked<'a, R> {
     ///     }
     /// }
     /// ```
-    pub fn provide_to<C, S>(
+    pub fn provide_to<C>(
         &self,
         effect: Effect<C>,
-    ) -> Effect<
-        impl Computation<S, Output = C::Output, Error = C::Error, Plan = impl Sized, Grade = C::Grade>,
-    >
+    ) -> Operation<impl Future<Output = Result<C::Output, C::Error>>, C::Grade>
     where
         R: Clone,
         C: Computation<R>,
     {
-        effect.provide(self.0.clone())
+        Operation::__new(effect.run_with(self.0.clone()))
     }
 }
 

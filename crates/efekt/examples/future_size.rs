@@ -31,11 +31,19 @@ async fn handwritten(payload: Payload) -> Result<u64, ()> {
     Ok(value + 1)
 }
 
-/// The same three functions, which call each other, written in three ways.
+/// Reads a user.
+struct Read;
+
+/// Changes a user.
+struct Write;
+
+/// The same three functions, which call each other, written in four ways.
 #[service]
 trait Users {
+    #[emits(Read)]
     async fn find(&self, id: u64) -> Result<u64, ()>;
 
+    #[emits(Write)]
     async fn save(&self, user: u64) -> Result<(), ()>;
 }
 
@@ -137,6 +145,37 @@ mod generated {
     }
 }
 
+mod graded {
+    use super::{HasUsers, Read, Users, Write, effect};
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(Read = exactly(1))]
+    pub async fn load(id: u64) -> Result<u64, ()> {
+        env.users().find(id).await
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(Read = exactly(1), Write = at_most(1))]
+    pub async fn update(id: u64) -> Result<u64, ()> {
+        let user = load(id).await? + 1;
+        env.users().save(user).await?;
+        Ok(user)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(Read = unlimited, Write = unlimited)]
+    pub async fn update_all(ids: &[u64]) -> Result<u64, ()> {
+        let mut last = 0;
+        for id in ids {
+            last = update(*id).await?;
+        }
+        Ok(last)
+    }
+}
+
 fn main() {
     combinators();
     println!();
@@ -171,22 +210,25 @@ fn functions() {
             let plain = plain::$name(env, $argument);
             let handwritten = handwritten::$name($argument).run_with(env);
             let generated = generated::$name($argument).run_with(env);
+            let graded = graded::$name($argument).run_with(env);
             println!(
-                "{:<16} {:>6} bytes {:>6} bytes {:>6} bytes",
+                "{:<16} {:>6} bytes {:>6} bytes {:>6} bytes {:>6} bytes",
                 stringify!($name),
                 size_of_val(&plain),
                 size_of_val(&handwritten),
                 size_of_val(&generated),
+                size_of_val(&graded),
             );
             let expected = pollster::block_on(plain);
             assert_eq!(pollster::block_on(handwritten), expected);
             assert_eq!(pollster::block_on(generated), expected);
+            assert_eq!(pollster::block_on(graded), expected);
         }};
     }
 
     println!(
-        "{:<16} {:>12} {:>12} {:>12}",
-        "", "async fn", "from_env", "#[effect]"
+        "{:<16} {:>12} {:>12} {:>12} {:>12}",
+        "", "async fn", "from_env", "#[effect]", "#[effects]"
     );
     report!(load, 1);
     report!(update, 1);

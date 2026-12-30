@@ -9,10 +9,14 @@
 
 use std::future::ready;
 
-use efekt::{Computation, Effect, Environment, effect, service};
+use efekt::{Computation, Effect, Environment, effect, grade, service};
+
+/// Advances the counter.
+struct Count;
 
 #[service]
 trait Counter {
+    #[emits(Count)]
     async fn next(&self) -> u32;
 }
 
@@ -41,6 +45,23 @@ async fn wrap<R: Copy, A: Default, E>(
     Ok(operation.run_with(*env).await.unwrap_or_default())
 }
 
+#[effect]
+#[requires(Counter)]
+#[effects(Count = exactly(1))]
+async fn graded_load(id: u32) -> Result<u32, ()> {
+    Ok(env.counter().next().await + id)
+}
+
+#[effect(env = "env: R")]
+#[effects(Count = exactly(1))]
+async fn graded_wrap<R: Copy, A: Default, E>(
+    operation: Effect<
+        impl Computation<R, Output = A, Error = E, Grade = grade!(Count = exactly(1))>,
+    >,
+) -> Result<A, E> {
+    Ok(env.provide_to(operation).await.unwrap_or_default())
+}
+
 fn recover<R, A: Default, E>(
     operation: Effect<impl Computation<R, Output = A, Error = E>>,
 ) -> Effect<impl Computation<R, Output = A, Error = E>> {
@@ -62,8 +83,18 @@ async fn native_wrap<A: Default, E>(operation: impl Future<Output = Result<A, E>
 }
 
 macro_rules! nested {
-    ($($name:ident / $native:ident => $inner:ident / $native_inner:ident),* $(,)?) => {
+    ($(
+        $name:ident / $graded:ident / $native:ident
+            => $inner:ident / $graded_inner:ident / $native_inner:ident
+    ),* $(,)?) => {
         $(
+            #[effect]
+            #[requires(Counter)]
+            #[effects(Count = exactly(1))]
+            async fn $graded(id: u32) -> Result<u32, ()> {
+                Ok($graded_inner(id).await? + 1)
+            }
+
             #[effect]
             #[requires(Counter)]
             async fn $name(id: u32) -> Result<u32, ()> {
@@ -78,18 +109,18 @@ macro_rules! nested {
 }
 
 nested! {
-    nested_1 / native_1 => load / native_load,
-    nested_2 / native_2 => nested_1 / native_1,
-    nested_3 / native_3 => nested_2 / native_2,
-    nested_4 / native_4 => nested_3 / native_3,
-    nested_5 / native_5 => nested_4 / native_4,
-    nested_6 / native_6 => nested_5 / native_5,
-    nested_7 / native_7 => nested_6 / native_6,
-    nested_8 / native_8 => nested_7 / native_7,
-    nested_9 / native_9 => nested_8 / native_8,
-    nested_10 / native_10 => nested_9 / native_9,
-    nested_11 / native_11 => nested_10 / native_10,
-    nested_12 / native_12 => nested_11 / native_11,
+    nested_1 / graded_1 / native_1 => load / graded_load / native_load,
+    nested_2 / graded_2 / native_2 => nested_1 / graded_1 / native_1,
+    nested_3 / graded_3 / native_3 => nested_2 / graded_2 / native_2,
+    nested_4 / graded_4 / native_4 => nested_3 / graded_3 / native_3,
+    nested_5 / graded_5 / native_5 => nested_4 / graded_4 / native_4,
+    nested_6 / graded_6 / native_6 => nested_5 / graded_5 / native_5,
+    nested_7 / graded_7 / native_7 => nested_6 / graded_6 / native_6,
+    nested_8 / graded_8 / native_8 => nested_7 / graded_7 / native_7,
+    nested_9 / graded_9 / native_9 => nested_8 / graded_8 / native_8,
+    nested_10 / graded_10 / native_10 => nested_9 / graded_9 / native_9,
+    nested_11 / graded_11 / native_11 => nested_10 / graded_10 / native_10,
+    nested_12 / graded_12 / native_12 => nested_11 / graded_11 / native_11,
 }
 
 macro_rules! around {
@@ -105,14 +136,15 @@ fn size<T>(_: impl FnOnce() -> T) -> usize {
 
 fn wrappers(app: &App) {
     println!("effects passed to effects");
-    println!("depth       effect       future  combinators  async functions");
+    println!("depth       effect       future       graded  combinators  async functions");
     macro_rules! row {
         ($depth:literal: $($level:tt)*) => {
             println!(
-                "{:>5} {:>12} {:>12} {:>12} {:>16}",
+                "{:>5} {:>12} {:>12} {:>12} {:>12} {:>16}",
                 $depth,
                 size(|| around!(wrap, load(1); $($level)*).provide::<_, ()>(app)),
                 size(|| around!(wrap, load(1); $($level)*).run_with(app)),
+                size(|| around!(graded_wrap, graded_load(1); $($level)*).run_with(app)),
                 size(|| around!(recover, load(1); $($level)*).run_with(app)),
                 size(|| around!(native_wrap, native_load(app, 1); $($level)*)),
             );
@@ -130,24 +162,25 @@ fn wrappers(app: &App) {
 
 fn calls(app: &App) {
     println!("\neffectful functions that await each other");
-    println!("depth       future  async functions");
+    println!("depth       future       graded  async functions");
     macro_rules! rows {
-        ($($depth:literal: $name:ident, $native:ident;)*) => {
+        ($($depth:literal: $name:ident, $graded:ident, $native:ident;)*) => {
             $(println!(
-                "{:>5} {:>12} {:>16}",
+                "{:>5} {:>12} {:>12} {:>16}",
                 $depth,
                 size(|| $name(1).run_with(app)),
+                size(|| $graded(1).run_with(app)),
                 size(|| $native(app, 1)),
             );)*
         };
     }
     rows! {
-        0: load, native_load;
-        1: nested_1, native_1;
-        2: nested_2, native_2;
-        4: nested_4, native_4;
-        8: nested_8, native_8;
-        12: nested_12, native_12;
+        0: load, graded_load, native_load;
+        1: nested_1, graded_1, native_1;
+        2: nested_2, graded_2, native_2;
+        4: nested_4, graded_4, native_4;
+        8: nested_8, graded_8, native_8;
+        12: nested_12, graded_12, native_12;
     }
 }
 

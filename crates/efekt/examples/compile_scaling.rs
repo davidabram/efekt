@@ -3,13 +3,16 @@
 //! ```sh
 //! cargo run --release -p efekt --example compile_scaling
 //! cargo run --release -p efekt --example compile_scaling -- release incremental
+//! cargo run --release -p efekt --example compile_scaling -- check "#[effect]" graded
 //! cargo run --release -p efekt --example compile_scaling -- --efekt ../old/crates/efekt
 //! ```
 //!
 //! The modes are `check`, `debug`, `release` and `incremental`, which edits a program and checks it
-//! again. Each number is the median of three runs, in milliseconds, with every dependency already
+//! again. The names of shapes select them. Each number is the median of three runs, in milliseconds, with every dependency already
 //! compiled. It includes Cargo, which `async fn` shows. The last column is the deepest program that
 //! compiles with the default recursion limit. The others compile with a higher one.
+//!
+//! In the shapes that begin with "steps", the depth is the number of calls in a single function.
 //!
 //! A program that takes longer than five seconds counts as one that does not compile.
 //!
@@ -110,6 +113,8 @@ struct Shape {
     prelude: &'static str,
     /// A function of each level, where `{level}` calls `{inner}`.
     level: &'static str,
+    /// What precedes everything else in the body of the program.
+    start: &'static str,
     /// What precedes and follows the innermost operation, once for each level.
     around: (&'static str, &'static str),
     innermost: &'static str,
@@ -120,12 +125,18 @@ const EFFECT: Shape = Shape {
     name: "",
     prelude: "",
     level: "",
+    start: "",
     around: ("", ""),
     innermost: "load(1)",
     run: ".run_with(app)",
 };
 
-const SHAPES: [Shape; 10] = [
+const GRADED: &str = "pub struct Read; type Once = efekt::grade!(Read = exactly(1)); \
+                      fn level_0<R: HasClock>(id: u32) \
+                      -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Once>> { \
+                      load(id).assume_grade() }";
+
+const SHAPES: [Shape; 15] = [
     Shape {
         name: "async fn",
         prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
@@ -140,6 +151,15 @@ const SHAPES: [Shape; 10] = [
         name: "#[effect]",
         prelude: "use load as level_0;",
         level: "#[effect] #[requires(Clock)] async fn level_{level}(id: u32) -> Result<u32, ()> { \
+                Ok(level_{inner}(id).await? + 1) }",
+        innermost: "level_{depth}(1)",
+        ..EFFECT
+    },
+    Shape {
+        name: "graded",
+        prelude: GRADED,
+        level: "#[effect] #[requires(Clock)] #[effects(Read = exactly(1))] \
+                async fn level_{level}(id: u32) -> Result<u32, ()> { \
                 Ok(level_{inner}(id).await? + 1) }",
         innermost: "level_{depth}(1)",
         ..EFFECT
@@ -175,6 +195,17 @@ const SHAPES: [Shape; 10] = [
         ..EFFECT
     },
     Shape {
+        name: "graded arg.",
+        prelude: "pub struct Read; type Once = efekt::grade!(Read = exactly(1)); \
+                  #[effect(env = 'env: R')] #[effects(Read = exactly(1))] \
+                  async fn graded<R: Copy, A: Default, E>(\
+                  operation: Effect<impl Computation<R, Output = A, Error = E, Grade = Once>>) \
+                  -> Result<A, E> { Ok(env.provide_to(operation).await.unwrap_or_default()) }",
+        around: ("graded(", ")"),
+        innermost: "load(1).assume_grade()",
+        ..EFFECT
+    },
+    Shape {
         name: "passed on",
         prelude: "use wrap as level_0;",
         level: "#[effect(env = 'env: R')] async fn level_{level}<R: Copy, A: Default, E>(\
@@ -198,6 +229,32 @@ const SHAPES: [Shape; 10] = [
         innermost: "other::load(1)",
         ..EFFECT
     },
+    Shape {
+        name: "steps, async",
+        prelude: "async fn load_natively(app: &App, id: u32) -> Result<u32, ()> { \
+                  Ok(app.clock().now().await + id) }",
+        start: "async fn steps(app: &App) -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("sum += load_natively(app, 1).await?; ", ""),
+        innermost: "Ok(sum) } steps(app)",
+        run: "",
+        ..EFFECT
+    },
+    Shape {
+        name: "steps, effect",
+        start: "#[effect] #[requires(Clock)] async fn steps() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("sum += load(1).await?; ", ""),
+        innermost: "Ok(sum) } steps()",
+        ..EFFECT
+    },
+    Shape {
+        name: "steps, graded",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] #[effects(Read = at_most(100))] \
+                async fn steps() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("sum += level_0(1).await?; ", ""),
+        innermost: "Ok(sum) } steps()",
+        ..EFFECT
+    },
 ];
 
 impl Shape {
@@ -214,10 +271,10 @@ impl Shape {
         }
         let (before, after) = self.around;
         let innermost = self.innermost.replace("{depth}", &depth.to_string());
-        let run = self.run;
+        let Self { start, run, .. } = self;
         _ = write!(
             program,
-            "\nfn program(app: &App) -> impl Future<Output = Result<u32, ()>> {{ {}{innermost}{}{run} }}\n",
+            "\nfn program(app: &App) -> impl Future<Output = Result<u32, ()>> {{ {start}{}{innermost}{}{run} }}\n",
             before.repeat(depth),
             after.repeat(depth),
         );
@@ -338,20 +395,27 @@ impl Drop for Package {
 
 fn main() -> io::Result<()> {
     let mut modes = Vec::new();
+    let mut shapes: Vec<&Shape> = Vec::new();
     let mut efekt = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let mut arguments = env::args().skip(1);
     while let Some(argument) = arguments.next() {
         match &*argument {
             "check" | "debug" | "release" | "incremental" => modes.push(argument),
             "--efekt" => efekt = arguments.next().map(PathBuf::from).unwrap_or(efekt),
-            _ => {
-                let message = format!("unknown argument `{argument}`");
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+            name => {
+                let Some(shape) = SHAPES.iter().find(|shape| shape.name == name) else {
+                    let message = format!("unknown argument `{name}`");
+                    return Err(io::Error::new(io::ErrorKind::InvalidInput, message));
+                };
+                shapes.push(shape);
             }
         }
     }
     if modes.is_empty() {
         modes.extend(["check", "debug"].map(String::from));
+    }
+    if shapes.is_empty() {
+        shapes.extend(&SHAPES);
     }
 
     let package = Package::create(&efekt)?;
@@ -362,7 +426,7 @@ fn main() -> io::Result<()> {
             print!("{depth:>8}");
         }
         println!("{}", if *mode == modes[0] { "   deepest" } else { "" });
-        for shape in &SHAPES {
+        for shape in &shapes {
             print!("{:<14}", shape.name);
             let mut is_too_deep = false;
             for depth in DEPTHS {
