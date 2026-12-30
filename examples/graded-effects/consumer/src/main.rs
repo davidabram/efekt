@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use application::services::{Database, Mailer, ServiceError, User};
-use application::{Env, activate_user, compare, copy_user};
+use application::{Env, activate_user, compare, copy_user, load_two_batches};
 use pollster::block_on;
 
 /// Keeps users in memory, and counts how often they are accessed.
@@ -66,6 +66,9 @@ fn main() -> Result<(), ServiceError> {
     block_on(copy_user(1, 2).run_with(&env))?;
     let (active, changes) = block_on(compare(1, 2).run_with(&env))?;
     println!("both active: {active}, changes: {changes}");
+
+    let users = block_on(load_two_batches(1).run_with(&env))?;
+    println!("{} users", users.len());
 
     let reads = env.database.reads.load(Ordering::Relaxed);
     let writes = env.database.writes.load(Ordering::Relaxed);

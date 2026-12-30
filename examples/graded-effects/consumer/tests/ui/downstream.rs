@@ -56,9 +56,38 @@ async fn calls_generic_functions(id: u64) -> Result<u64, ServiceError> {
     generic(first.id).await
 }
 
+/// Multiplies a contract of another crate with a constant of a third one.
+#[effect]
+#[requires(Users)]
+#[effects(prelude::Fetch = exactly(50), prelude::Write = at_most(20))]
+async fn repeated() -> Result<usize, ServiceError> {
+    let mut found = 0;
+    for batch in 0..domain::BATCH {
+        found += application::load_two_batches(batch * 10).await.map_or(0, |users| users.len());
+    }
+    for id in 0..domain::BATCH {
+        let _ = domain::save_with_retries(&User { id, active: true }).await;
+    }
+    Ok(found)
+}
+
+/// Repeats a generic function of another crate.
+#[effect(env = "env: R")]
+#[requires(Users)]
+#[effects(Lookup = between(3, 6))]
+async fn generic_loop<R>(ids: [u64; 3]) -> Result<u64, ServiceError> {
+    let mut sum = 0;
+    for index in 0..3 {
+        sum += generic(ids[index]).await.unwrap_or_default();
+    }
+    Ok(sum)
+}
+
 fn main() {
     let _: Effect<_> = qualified(1)
         .and_then(|()| calls_generic_functions(1))
+        .and_then(|_| repeated())
+        .and_then(|_| generic_loop([1, 2, 3]))
         .map(drop)
         .provide::<_, ()>(application::Env {
             database: Nothing,

@@ -41,6 +41,37 @@ pub async fn load_pair(first: u64, second: u64) -> Result<(User, User), ServiceE
     Ok((first, second))
 }
 
+/// The number of users that [`load_batch`] loads.
+pub const BATCH: u64 = 5;
+
+/// Loads the users with five consecutive identifiers, and leaves out those that are missing.
+#[effect]
+#[requires(Database)]
+#[effects(Query = exactly(5))]
+pub async fn load_batch(first: u64) -> Result<Vec<User>, ServiceError> {
+    let mut users = Vec::new();
+    for offset in 0..BATCH {
+        if let Ok(user) = load_user(first + offset).await {
+            users.push(user);
+        }
+    }
+    Ok(users)
+}
+
+/// Saves a user, and tries again up to three times while the database is unavailable.
+#[effect]
+#[requires(Database)]
+#[effects(Change = between(1, 4))]
+pub async fn save_with_retries(user: &User) -> Result<(), ServiceError> {
+    for _ in 0..=3 {
+        match save_user(user).await {
+            Err(ServiceError::Unavailable) => {}
+            result => return result,
+        }
+    }
+    Err(ServiceError::Unavailable)
+}
+
 /// Removes users that are not in use. Its effects are not known.
 #[effect]
 #[requires(Database)]

@@ -90,6 +90,27 @@ pub async fn count_words(text: &str) -> Result<usize, String> {
     Ok(words.await.len())
 }
 
+/// The words that [`count_known_words`] searches for.
+pub const KNOWN: [&str; 3] = ["one", "two", "three"];
+
+/// Counts how many known words a text contains.
+#[effect]
+#[requires(Index)]
+#[effects(Search = exactly(6))]
+pub async fn count_known_words(text: &str) -> Result<usize, String> {
+    let mut count = 0;
+    for index in 0..3 {
+        count += usize::from(env.index().find(text, KNOWN[index]).await.is_some());
+    }
+    for word in ["one", "two", "three"] {
+        if env.index().find(text, word).await.is_none() {
+            continue;
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
 /// Returns the longer text.
 #[effect]
 pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
@@ -112,7 +133,9 @@ mod tests {
     use efekt::{Environment, effect, service};
     use pollster::block_on;
 
-    use super::{Clock, Index, Measure, count_words, find_both, longer, measure_all, trim};
+    use super::{
+        Clock, Index, Measure, count_known_words, count_words, find_both, longer, measure_all, trim,
+    };
 
     impl Measure for () {}
 
@@ -286,5 +309,6 @@ mod tests {
         assert_eq!(block_on(program("two")), Ok([0, 4]));
         assert_eq!(block_on(program("three")), Err("three".to_owned()));
         assert_eq!(block_on(count_words("one two").run_with(&app)), Ok(2));
+        assert_eq!(block_on(count_known_words("one two").run_with(&app)), Ok(4));
     }
 }

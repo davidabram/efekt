@@ -8,6 +8,7 @@ error[E0277]: effect budget exceeded: `Email` is declared as `AtMost<Times<1>>`,
    |     exceeds the budget for `Email`
    |
    = help: the trait `grade::flow::AllowedBy<Email, AtMost<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: an operation in a loop counts for every iteration
 help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs
    |
@@ -16,6 +17,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    |
    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `Times<2>` to implement `grade::flow::Within<Email, AtMost<Times<1>>>`
    = note: required for `(Occurs<Email, AtMost<Times<1>>>, (Occurs<Network, AtMost<Times<1>>>, ()))` to implement `grade::flow::Respects<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<2>, Times<4>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<2>>, (grade::flow::Tally<Email, AtMost<Times<1>>, Times<0>, Times<2>>, (grade::flow::Tally<Network, AtMost<Times<2>>, Times<0>, Times<2>>, ())))), (grade::flow::There<grade::flow::There<grade::flow::Here>>, (grade::flow::There<grade::flow::There<grade::flow::There<grade::flow::Here>>>, ()))>`
    = note: 2 redundant requirements hidden
    = note: required for `(Occurs<effect_labels::Read, Between<Times<1>, Times<2>>>, (Occurs<effect_labels::Write, AtMost<Times<1>>>, (Occurs<Email, AtMost<Times<1>>>, (Occurs<Network, AtMost<Times<1>>>, ()))))` to implement `grade::flow::Respects<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<2>, Times<4>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<2>>, (grade::flow::Tally<Email, AtMost<Times<1>>, Times<0>, Times<2>>, (grade::flow::Tally<Network, AtMost<Times<2>>, Times<0>, Times<2>>, ())))), (grade::flow::Here, (grade::flow::There<grade::flow::Here>, (grade::flow::There<grade::flow::There<grade::flow::Here>>, (grade::flow::There<grade::flow::There<grade::flow::There<grade::flow::Here>>>, ()))))>`

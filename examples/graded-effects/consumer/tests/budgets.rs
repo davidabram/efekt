@@ -105,6 +105,50 @@ fn a_spawned_workflow_stays_within_its_budget() {
 }
 
 #[test]
+fn loops_stay_within_their_budget() {
+    let runtime = Runtime::new().unwrap();
+    for (failures, loaded, activated, found, counts) in [
+        (0, 10, Ok(5), Ok(Some(1)), [[10, 0], [5, 5], [2, 0]]),
+        (
+            2,
+            8,
+            Ok(3),
+            Err(ServiceError::Unavailable),
+            [[10, 0], [5, 5], [1, 0]],
+        ),
+        (
+            5,
+            5,
+            Ok(0),
+            Err(ServiceError::Unavailable),
+            [[10, 0], [5, 0], [1, 0]],
+        ),
+    ] {
+        let service = Unreliable {
+            failures,
+            ..Unreliable::default()
+        };
+        let env = Arc::new(Env {
+            database: service.clone(),
+            mailer: (),
+        });
+        let take = || {
+            let [reads, writes, _] = service.counts.take();
+            [reads, writes]
+        };
+        let task = runtime.spawn(application::load_two_batches(1).run_with(Arc::clone(&env)));
+        let users = runtime.block_on(task).unwrap().unwrap();
+        assert_eq!((users.len(), take()), (loaded, counts[0]));
+        let task = runtime.spawn(application::activate_batch(1).run_with(Arc::clone(&env)));
+        assert_eq!(runtime.block_on(task).unwrap(), activated);
+        assert_eq!(take(), counts[1]);
+        let task = runtime.spawn(application::find_inactive().run_with(env));
+        assert_eq!(runtime.block_on(task).unwrap(), found);
+        assert_eq!(take(), counts[2]);
+    }
+}
+
+#[test]
 fn combinators_stay_within_their_budget() {
     let runtime = Runtime::new().unwrap();
     for (failures, counts) in [(0, [1, 1, 0]), (1, [1, 0, 0])] {
