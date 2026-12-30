@@ -17,21 +17,30 @@
 //!
 //! # Requirements
 //!
-//! A service is an ordinary trait. [`#[service]`](macro@service) generates an accessor trait for it,
-//! and a bound on `R` says that an effect needs it. `R` stays generic, so composing effects requires
-//! every bound of every part. [`#[derive(Environment)]`](macro@Environment) turns a struct into an
-//! environment:
+//! A service is an ordinary trait, declared with [`#[service]`](macro@service).
+//! [`#[effect]`](macro@effect) turns an `async fn` into a function that returns an effect, and
+//! `#[requires]` states the services that it needs. [`#[derive(Environment)]`](macro@Environment)
+//! turns a struct into an environment that provides them:
 //!
 //! ```
-//! use efekt::{Computation, Effect, Environment, service};
+//! use efekt::{Environment, effect, service};
 //!
 //! #[service]
 //! trait Clock {
 //!     async fn now(&self) -> u64;
 //! }
 //!
-//! fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
-//!     Effect::from_env(async |env: &R| Ok(env.clock().now().await))
+//! #[effect]
+//! #[requires(Clock)]
+//! async fn now() -> Result<u64, String> {
+//!     Ok(env.clock().now().await)
+//! }
+//!
+//! #[effect]
+//! #[requires(Clock)]
+//! async fn elapsed(start: u64) -> Result<u64, String> {
+//!     let now = now().await?;
+//!     now.checked_sub(start).ok_or_else(|| format!("{start} is after {now}"))
 //! }
 //!
 //! struct FixedClock(u64);
@@ -50,9 +59,14 @@
 //!
 //! let app = App { clock: FixedClock(7) };
 //!
-//! assert_eq!(pollster::block_on(now().run_with(&app)), Ok(7));
-//! assert_eq!(pollster::block_on(now().provide(app).run()), Ok(7));
+//! assert_eq!(pollster::block_on(elapsed(3).run_with(&app)), Ok(4));
+//! assert_eq!(pollster::block_on(elapsed(3).provide(app).run()), Ok(4));
 //! ```
+//!
+//! The same functions can be written without macros. `now` is then
+//! `fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>>` and builds its
+//! effect with [`Effect::from_env`]. `R` stays generic, so composing effects requires every bound of
+//! every part.
 //!
 //! The compiler resolves every service. Nothing is looked up, cloned or allocated at run time.
 //!
@@ -176,6 +190,155 @@ pub mod __private {
 }
 
 /// Turns an `async fn` that returns a [`Result`] into a function that returns an [`Effect`].
+///
+/// Calling the function only captures its arguments. The body runs when the effect does. It can use
+/// `return`, `?`, loops and everything else that an `async fn` can:
+///
+/// ```
+/// use std::num::ParseIntError;
+///
+/// use efekt::effect;
+///
+/// #[effect]
+/// async fn sum(numbers: &[&str]) -> Result<u32, ParseIntError> {
+///     let mut sum = 0;
+///     for number in numbers {
+///         sum += parse(number).await?;
+///     }
+///     Ok(sum)
+/// }
+///
+/// #[effect]
+/// async fn parse(number: &str) -> Result<u32, ParseIntError> {
+///     number.parse()
+/// }
+///
+/// assert_eq!(pollster::block_on(sum(&["20", "22"]).run()), Ok(42));
+/// ```
+///
+/// # Requirements
+///
+/// `#[requires(Database, Mailer)]` below `#[effect]` states which services the function uses, itself
+/// or through other effects. Each of them must be declared with [`#[service]`](macro@service). The
+/// body refers to the environment as `env`:
+///
+/// ```
+/// use efekt::{Environment, effect, service};
+///
+/// #[service]
+/// pub trait Database {
+///     async fn find_user(&self, id: u64) -> Result<String, String>;
+/// }
+///
+/// #[service]
+/// pub trait Mailer {
+///     async fn send(&self, name: &str) -> Result<(), String>;
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// pub async fn load_user(id: u64) -> Result<String, String> {
+///     env.database().find_user(id).await
+/// }
+///
+/// #[effect]
+/// #[requires(Database, Mailer)]
+/// pub async fn welcome(id: u64) -> Result<(), String> {
+///     let name = load_user(id).await?;
+///     env.mailer().send(&name).await
+/// }
+/// ```
+///
+/// Without `Database` in its list, `welcome` would not compile, because `load_user` needs it.
+/// Without a mailer, an environment cannot run `welcome`.
+///
+/// For a bare name, both the service and its accessor trait must be in scope, here `Database` and
+/// `HasDatabase`. A path such as `domain::Database` needs no import. A service that is imported as
+/// `Storage` needs its accessor trait as `HasStorage`.
+///
+/// # Awaiting effects
+///
+/// `.await` accepts effects and futures. An effect runs in the environment of the function, which is
+/// borrowed and not cloned. A future is awaited as usual. The compiler decides by type.
+///
+/// This applies to every `.await` that belongs to the function itself. It does not apply within:
+///
+/// - Closures and async blocks. They have to borrow the environment explicitly, as in
+///   `async { load_user(1).run_with(env).await }`.
+/// - The arguments of macros, except for those of `format!`, `print!`, `write!`, `panic!`, `vec!`,
+///   `assert_eq!`, `assert_ne!` and their variants.
+///
+/// Forgetting this is a compile error, because an [`Effect`] is not a future.
+///
+/// # The environment
+///
+/// `#[effect(env = "ctx")]` gives the environment another name, for example because a parameter is
+/// called `env`.
+///
+/// `#[effect(env = "env: R")]` also names its type, which must be a type parameter of the function.
+/// An effect that is passed as an argument needs this, since it has to run in the same environment.
+/// `R: Copy` allows that for borrowed environments, and `R: Clone` with `env.clone()` also for an
+/// `Arc`:
+///
+/// ```
+/// use efekt::{Computation, Effect, effect};
+///
+/// #[effect(env = "env: R")]
+/// async fn both<R: Copy, A, E>(
+///     first: Effect<impl Computation<R, Output = A, Error = E>>,
+///     second: Effect<impl Computation<R, Output = A, Error = E>>,
+/// ) -> Result<[A; 2], E> {
+///     Ok([first.run_with(*env).await?, second.run_with(*env).await?])
+/// }
+///
+/// let program = both(Effect::succeed(1), Effect::succeed(2));
+/// assert_eq!(pollster::block_on(program.run()), Ok::<_, String>([1, 2]));
+/// ```
+///
+/// A function that calls itself needs the same, and a `Box` as in any recursive `async fn`:
+///
+/// ```
+/// use std::pin::Pin;
+///
+/// use efekt::effect;
+///
+/// #[effect(env = "env: R")]
+/// async fn factorial<R: Copy>(number: u64) -> Result<u64, String> {
+///     if number == 0 {
+///         return Ok(1);
+///     }
+///     let rest: Pin<Box<dyn Future<Output = _>>> = Box::pin(factorial(number - 1).run_with(*env));
+///     number.checked_mul(rest.await?).ok_or_else(|| "overflow".to_owned())
+/// }
+///
+/// assert_eq!(pollster::block_on(factorial(5).run()), Ok(120));
+/// ```
+///
+/// # Supported functions
+///
+/// Visibility, documentation, attributes, generic parameters, `where` clauses, borrowed arguments,
+/// patterns and `impl Trait` are kept. Arguments are dropped as in the `async fn`. The environment
+/// becomes the last type parameter, so explicit type arguments need an additional `_`.
+///
+/// The return type is a [`Result`], by any path, or an alias of one such as `std::io::Result<A>`.
+/// An alias that is itself called `Result` and has two parameters must list the output first.
+///
+/// These are not supported:
+///
+/// - Methods with a receiver, `const` and `extern` functions, and functions that are not `async`.
+/// - Outputs that borrow from the environment. They can borrow from the arguments.
+/// - `#[requires]` above `#[effect]`.
+///
+/// `#[cfg_attr(feature = "audit", requires(Audit))]` states a conditional requirement.
+///
+/// # `Send`
+///
+/// The macro neither requires nor promises [`Send`]. The compiler infers it as [`Effect`] describes.
+///
+/// # Renamed dependency
+///
+/// The generated code refers to `::efekt`. If `Cargo.toml` gives this crate another name, such as
+/// `fx`, add `extern crate fx as efekt;` to the crate root.
 pub use efekt_macros::effect;
 
 /// Declares a service, which environments provide and effects require.
@@ -183,16 +346,25 @@ pub use efekt_macros::effect;
 /// The trait stays an ordinary trait. For `Database`, the macro adds:
 ///
 /// - `HasDatabase`, an accessor trait with the associated type `Database` and the method
-///   `database()`. Effects name it as a bound. Every environment that provides the service
-///   implements it, and so do references to that environment.
+///   `database()`. Every environment that provides the service implements it, and so do references to
+///   that environment.
 /// - `DatabaseKey`, a type that identifies the service in [`Provides`].
 ///
+/// Functions with [`#[effect]`](macro@effect) name the service itself. Without that macro, an effect
+/// names the accessor trait as a bound:
+///
 /// ```
-/// use efekt::{Computation, Effect, service};
+/// use efekt::{Computation, Effect, effect, service};
 ///
 /// #[service]
 /// pub trait Database {
 ///     async fn find_user(&self, id: u64) -> Result<String, String>;
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// pub async fn find_user(id: u64) -> Result<String, String> {
+///     env.database().find_user(id).await
 /// }
 ///
 /// pub fn load_user<R: HasDatabase>(
@@ -215,7 +387,7 @@ pub use efekt_macros::effect;
 /// `Send`, for example to spawn an effect, declare the service with `#[service(send)]`:
 ///
 /// ```
-/// use efekt::{Computation, Effect, service};
+/// use efekt::{effect, service};
 ///
 /// #[service(send)]
 /// trait Clock {
@@ -234,8 +406,10 @@ pub use efekt_macros::effect;
 ///     }
 /// }
 ///
-/// fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
-///     Effect::from_env(async |env: &R| Ok(env.clock().now().await))
+/// #[effect]
+/// #[requires(Clock)]
+/// async fn now() -> Result<u64, String> {
+///     Ok(env.clock().now().await)
 /// }
 ///
 /// fn now_send<R: HasClock + Send + Sync>(env: R) -> impl Future<Output = Result<u64, String>> + Send {

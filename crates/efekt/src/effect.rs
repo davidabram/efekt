@@ -65,7 +65,8 @@ mod tests;
 /// # Limitations
 ///
 /// - The output cannot borrow from the environment. It can borrow from anything else.
-/// - The compiler limits how deeply effects can nest. A program that exceeds the limit needs a higher
+/// - The compiler limits how deeply effects can nest. By default, that is about 13 levels of effects
+///   that run each other, or 50 combinators in a row. A program that exceeds the limit needs a higher
 ///   `#![recursion_limit]`.
 #[must_use = "effects do nothing until they are run"]
 pub struct Effect<C>(C);

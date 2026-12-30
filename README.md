@@ -9,13 +9,213 @@ uses stable Rust, static dispatch and native `async`/`await`. It is `no_std`, do
 works with any executor, multithreaded or local.
 
 Quantitative effect tracking and formal verification are [planned](#planned), not implemented.
+`#[requires]` states which services a function uses, but not how often.
 
 ## Usage
 
 The crates are not published. The examples below are compiled and run by `cargo test --doc`, with
 [pollster](https://docs.rs/pollster) as the executor.
 
-### Create, fail and compose
+### Write effectful functions
+
+`#[service]` declares a service as an ordinary trait. `#[effect]` turns an `async fn` into a function
+that returns an effect, and `#[requires]` states which services it needs. `#[derive(Environment)]`
+turns a struct into an environment that provides its fields:
+
+```rust
+use efekt::{Environment, effect, service};
+use pollster::block_on;
+
+#[derive(Debug, PartialEq)]
+pub struct User {
+    id: u64,
+    active: bool,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct DatabaseError(u64);
+
+#[derive(Debug, PartialEq)]
+pub enum ActivationError {
+    AlreadyActive(u64),
+    Database(DatabaseError),
+}
+
+impl From<DatabaseError> for ActivationError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Database(error)
+    }
+}
+
+#[service]
+pub trait Database {
+    async fn find_user(&self, id: u64) -> Result<User, DatabaseError>;
+}
+
+#[service]
+pub trait Mailer {
+    async fn send_welcome(&self, user: &User);
+}
+
+#[effect]
+#[requires(Database)]
+pub async fn load_user(id: u64) -> Result<User, DatabaseError> {
+    env.database().find_user(id).await
+}
+
+#[effect]
+#[requires(Database, Mailer)]
+pub async fn activate_user(id: u64) -> Result<User, ActivationError> {
+    let mut user = load_user(id).await?;
+    if user.active {
+        return Err(ActivationError::AlreadyActive(id));
+    }
+    user.active = true;
+    env.mailer().send_welcome(&user).await;
+    Ok(user)
+}
+
+struct FixedDatabase;
+
+impl Database for FixedDatabase {
+    async fn find_user(&self, id: u64) -> Result<User, DatabaseError> {
+        if id == 0 { Err(DatabaseError(id)) } else { Ok(User { id, active: false }) }
+    }
+}
+
+struct ConsoleMailer;
+
+impl Mailer for ConsoleMailer {
+    async fn send_welcome(&self, user: &User) {
+        println!("welcome, user {}!", user.id);
+    }
+}
+
+#[derive(Environment)]
+struct App {
+    #[provides(Database)]
+    database: FixedDatabase,
+    #[provides(Mailer)]
+    mailer: ConsoleMailer,
+}
+
+let app = App { database: FixedDatabase, mailer: ConsoleMailer };
+
+let program = activate_user(42);
+assert_eq!(block_on(program.run_with(&app)), Ok(User { id: 42, active: true }));
+
+let program = activate_user(0).provide(app);
+assert_eq!(block_on(program.run()), Err(ActivationError::Database(DatabaseError(0))));
+```
+
+- Calling `activate_user(42)` only captures the argument. The body runs when the future of the
+  program is polled.
+- `env` is the environment. `env.database()` borrows the service, without a lookup at run time.
+- `load_user(id).await` runs another effect in the same environment, which is borrowed.
+- `?` converts errors with `From`, as everywhere in Rust.
+- `run_with(&app)` lends an environment to a program. `provide(app)` gives it one to own, which
+  leaves a program without requirements that `run()` accepts.
+
+If `activate_user` did not list `Mailer`, or `App` did not provide one, this would
+[not compile](#missing-services).
+
+A function without `#[requires]` needs no services. It runs with `run()`, and also within effects
+that do need some.
+
+### Await effects and futures
+
+In an effectful function, `.await` accepts effects and futures. The compiler decides by type: an
+effect runs in the environment of the function, and a future is awaited as usual. Effects therefore
+work in loops, branches and matches like any other async code:
+
+```rust
+use std::future::ready;
+
+use efekt::{Environment, effect, service};
+
+#[service]
+trait Database {
+    async fn find_name(&self, id: u64) -> Option<String>;
+}
+
+#[effect]
+#[requires(Database)]
+async fn load_name(id: u64) -> Result<String, u64> {
+    env.database().find_name(id).await.ok_or(id)
+}
+
+#[effect]
+#[requires(Database)]
+async fn load_names(ids: &[u64]) -> Result<Vec<String>, u64> {
+    let mut names = Vec::new();
+    for id in ids {
+        ready(()).await;
+        match load_name(*id).await {
+            Ok(name) => names.push(name),
+            Err(0) => {}
+            Err(id) => return Err(id),
+        }
+    }
+    let last = async { load_name(7).run_with(env).await };
+    names.push(last.await?);
+    Ok(names)
+}
+
+impl Database for () {
+    async fn find_name(&self, id: u64) -> Option<String> {
+        (id > 0).then(|| format!("user {id}"))
+    }
+}
+
+#[derive(Environment)]
+struct App {
+    #[provides(Database)]
+    database: (),
+}
+
+let names = pollster::block_on(load_names(&[1, 0, 2]).run_with(&App { database: () }));
+assert_eq!(names.unwrap(), ["user 1", "user 2", "user 7"]);
+```
+
+This applies to every `.await` of the function itself. Closures and async blocks borrow the
+environment explicitly with `run_with(env)`, as `last` does above. Otherwise a block that only awaits
+futures could no longer be spawned. Macros also need `run_with(env)`, except for standard ones that
+evaluate their arguments in place, such as `vec!`, `println!` and `assert_eq!`. If you forget it, the
+program does not compile, because an effect is not a future.
+
+### Pass effects to effects
+
+An effect that is passed as an argument has to run in the same environment as the function that
+receives it. `#[effect(env = "env: R")]` names the environment and its type:
+
+```rust
+use efekt::{Computation, Effect, effect};
+
+#[effect]
+async fn double(value: u32) -> Result<u32, String> {
+    value.checked_mul(2).ok_or_else(|| format!("{value} is too large"))
+}
+
+#[effect(env = "env: R")]
+async fn or_default<R: Copy, A: Default, E>(
+    operation: Effect<impl Computation<R, Output = A, Error = E>>,
+) -> Result<A, E> {
+    Ok(operation.run_with(*env).await.unwrap_or_default())
+}
+
+assert_eq!(pollster::block_on(or_default(double(21)).run()), Ok(42));
+assert_eq!(pollster::block_on(or_default(double(u32::MAX)).run()), Ok(0));
+```
+
+Only such functions need a bound on `R`. `Copy` is enough for a borrowed environment. An `Arc` needs
+`Clone` and `env.clone()`. Neither copies a service.
+
+`#[effect(env = "ctx")]` only chooses another name, for example if a parameter is called `env`.
+
+### Compose with combinators
+
+Effects also have methods that combine them. Without the macros, functions name their environment as
+`R` and their output and error in `impl Computation`. Both styles can call each other:
 
 ```rust
 use efekt::{Computation, Effect};
@@ -67,16 +267,15 @@ assert_eq!(block_on(failed.run()), Err::<u32, _>(AppError::TooLarge(1)));
 | `run()`           | Runs an effect without requirements                                     |
 | `run_with(env)`   | Runs an effect in an environment, which can be a reference              |
 
-### Require, provide and substitute services
+### Substitute services
 
-`#[service]` declares a service as an ordinary trait and generates an accessor trait for it.
-Effects declare what they need as bounds on `R`. `#[derive(Environment)]` turns a struct into an
-environment that provides its fields:
+A test substitutes a service by putting another implementation in the field. Running the program in
+a borrowed environment keeps the services, so the test can inspect them afterwards:
 
 ```rust
 use std::cell::RefCell;
 
-use efekt::{Computation, Effect, Environment, service};
+use efekt::{Environment, effect, service};
 use pollster::block_on;
 
 #[service]
@@ -89,16 +288,17 @@ trait Mailer {
     async fn send(&self, email: &str) -> Result<(), String>;
 }
 
-fn find_email<R: HasDatabase>(id: u64) -> Effect<impl Computation<R, Output = String, Error = String>> {
-    Effect::from_env(async move |env: &R| env.database().find_email(id).await)
+#[effect]
+#[requires(Mailer)]
+async fn send(email: &str) -> Result<(), String> {
+    env.mailer().send(email).await
 }
 
-fn send<R: HasMailer>(email: String) -> Effect<impl Computation<R, Output = (), Error = String>> {
-    Effect::from_env(async move |env: &R| env.mailer().send(&email).await)
-}
-
-fn welcome<R: HasDatabase + HasMailer>(id: u64) -> Effect<impl Computation<R, Output = (), Error = String>> {
-    find_email(id).and_then(send)
+#[effect]
+#[requires(Database, Mailer)]
+async fn welcome(id: u64) -> Result<(), String> {
+    let email = env.database().find_email(id).await?;
+    send(&email).await
 }
 
 #[derive(Environment)]
@@ -117,18 +317,6 @@ impl Database for FixedDatabase {
     }
 }
 
-struct ConsoleMailer;
-
-impl Mailer for ConsoleMailer {
-    async fn send(&self, email: &str) -> Result<(), String> {
-        println!("to {email}: welcome!");
-        Ok(())
-    }
-}
-
-let program = welcome(42).provide(App { database: FixedDatabase, mailer: ConsoleMailer });
-assert_eq!(block_on(program.run()), Ok(()));
-
 #[derive(Default)]
 struct RecordingMailer(RefCell<Vec<String>>);
 
@@ -139,16 +327,13 @@ impl Mailer for RecordingMailer {
     }
 }
 
-let env = App { database: FixedDatabase, mailer: RecordingMailer::default() };
-assert_eq!(block_on(welcome(42).run_with(&env)), Ok(()));
-assert_eq!(*env.mailer.0.borrow(), ["user-42@example.com"]);
+let app = App { database: FixedDatabase, mailer: RecordingMailer::default() };
+assert_eq!(block_on(welcome(42).run_with(&app)), Ok(()));
+assert_eq!(*app.mailer.0.borrow(), ["user-42@example.com"]);
 
 let partial = App { database: (), mailer: RecordingMailer::default() };
-assert_eq!(block_on(send("ada@example.com".to_owned()).run_with(&partial)), Ok(()));
+assert_eq!(block_on(send("ada@example.com").run_with(&partial)), Ok(()));
 ```
-
-A test substitutes a service by putting another implementation in the field. Running the program in
-a borrowed environment keeps the services, so the test can inspect them afterwards.
 
 The last environment is partial. `()` is not a `Database`, so it provides only a `Mailer`. That is
 enough for `send`, but `welcome` would not compile with it. Each service depends only on its own
@@ -158,6 +343,49 @@ field.
 accepts an `Arc` or `Rc` of an environment.
 
 ### What the macros replace
+
+`#[effect]` replaces the signature and the closure of an effect. This is `activate_user` from
+[`examples/user-activation`](examples/user-activation) with the macro, and an equivalent without it:
+
+```rust
+use efekt::effect;
+use user_activation::{ActivationError, User, load_user, save_user, send_welcome};
+use user_activation::{Database, HasDatabase, HasMailer, Mailer};
+
+#[effect]
+#[requires(Database, Mailer)]
+pub async fn activate_user(id: u64) -> Result<User, ActivationError> {
+    let mut user = load_user(id).await?;
+    if user.active {
+        return Err(ActivationError::AlreadyActive(id));
+    }
+    user.active = true;
+    save_user(&user).await?;
+    send_welcome(&user).await?;
+    Ok(user)
+}
+```
+
+```rust
+use efekt::{Computation, Effect};
+use user_activation::{ActivationError, User, load_user, save_user, send_welcome};
+use user_activation::{HasDatabase, HasMailer};
+
+pub fn activate_user<R: HasDatabase + HasMailer>(
+    id: u64,
+) -> Effect<impl Computation<R, Output = User, Error = ActivationError>> {
+    Effect::from_env(async move |env: &R| {
+        let mut user = load_user(id).run_with(env).await?;
+        if user.active {
+            return Err(ActivationError::AlreadyActive(id));
+        }
+        user.active = true;
+        save_user(&user).run_with(env).await?;
+        send_welcome(&user).run_with(env).await?;
+        Ok(user)
+    })
+}
+```
 
 For each service, `#[service]` replaces an accessor trait and its implementations for references.
 `#[derive(Environment)]` replaces one implementation per service and environment. Without them, a
@@ -193,7 +421,8 @@ impl<D, M: Mailer> HasMailer for App<D, M> {
 
 In [`examples/user-activation`](examples/user-activation), which has two services and also shares
 environments in an `Arc`, the macros replaced 49 lines of accessors and environment with 7.
-`cargo expand` shows the generated code.
+Its four effectful functions and a helper were 43 lines of signatures and combinators before
+`#[effect]`, and are 30 lines with it. `cargo expand` shows the generated code.
 
 ### Services from other crates
 
@@ -215,6 +444,25 @@ struct App {
 
 assert!(pollster::block_on(activate_user(42).run_with(&App::default())).is_err());
 ```
+
+`#[requires]` also accepts any path. The methods of the service are then available without an import:
+
+```rust
+use efekt::effect;
+use user_activation::{ActivationError, User, activate_user};
+
+#[effect]
+#[requires(user_activation::Database, user_activation::Mailer)]
+async fn reactivate(id: u64) -> Result<User, ActivationError> {
+    let user = env.database().find_user(id).await?;
+    env.database().save_user(&User { active: false, ..user }).await?;
+    activate_user(id).await
+}
+```
+
+A bare name such as `#[requires(Database)]` needs both `Database` and `HasDatabase` in scope. If you
+import a service under another name, import its accessor trait to match: `Mailer as Notifications` and
+`HasMailer as HasNotifications`.
 
 The generated code refers to `::efekt`. A crate that renames the dependency, for example to `fx`,
 adds `extern crate fx as efekt;` to its root.
@@ -241,6 +489,15 @@ and constants, supertraits and `where` clauses. These forms are not supported:
 - A service that extends another service cannot be derived. Implement `efekt::Provides` by hand for
   it, as for services that are not directly in a field.
 
+An effectful function can have generic parameters, `where` clauses, borrowed arguments, patterns,
+attributes and conditional parameters. It returns a `Result`, or an alias of one such as
+`io::Result<A>`. These forms are not supported:
+
+- Methods with a receiver, and functions that are `const`, `extern` or not `async`.
+- `#[requires]` above `#[effect]`.
+
+`#[cfg_attr(feature = "audit", requires(Audit))]` states a conditional requirement.
+
 ### Missing services
 
 [`examples/user-activation`](examples/user-activation) is a complete workflow in its own crate. Run
@@ -257,6 +514,28 @@ let result = pollster::block_on(activate_user(42).provide(env).run());
 error[E0277]: the trait bound `Env<InMemoryDatabase, ()>: HasMailer` is not satisfied
   = note: an environment provides `Mailer` through a `#[provides(Mailer)]` field whose type implements `Mailer`
 note: required by a bound in `activate_user`
+  | #[requires(Database, Mailer)]
+  |                      ^^^^^^ required by this bound in `activate_user`
+```
+
+A function must also list the services of the effects that it awaits, wherever they are defined:
+
+```rust,compile_fail
+use efekt::effect;
+use user_activation::{ActivationError, User, activate_user};
+
+#[effect]
+#[requires(user_activation::Database)]
+async fn activate_quietly(id: u64) -> Result<User, ActivationError> {
+    activate_user(id).await
+}
+```
+
+```text
+error[E0277]: the trait bound `&__Env: HasMailer` is not satisfied
+  |     activate_user(id).await
+  |     ^^^^^^^^^^^^^^^^^ the trait `HasMailer` is not implemented for `&__Env`
+  = note: a function with `#[effect]` that uses `Mailer`, directly or through another effect, needs `#[requires(Mailer)]`
 ```
 
 ### Spawn on a multithreaded executor
@@ -304,7 +583,7 @@ Code that is generic over the environment cannot see the implementation. To spaw
 service with `#[service(send)]`, which excludes local implementations:
 
 ```rust
-use efekt::{Computation, Effect, service};
+use efekt::{effect, service};
 use tokio::task::JoinHandle;
 
 #[service(send)]
@@ -320,8 +599,10 @@ impl Clock for FixedClock {
     }
 }
 
-fn now<R: HasClock>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
-    Effect::from_env(async |env: &R| Ok(env.clock().now().await))
+#[effect]
+#[requires(Clock)]
+async fn now() -> Result<u64, String> {
+    Ok(env.clock().now().await)
 }
 
 fn spawn_now<R: HasClock + Send + Sync + 'static>(env: R) -> JoinHandle<Result<u64, String>> {
@@ -408,6 +689,28 @@ produces `Result<Output, Error>`. Functions name it as
   trait at that path and implements `Provides<DatabaseKey>` for the environment. `HasDatabase` is
   implemented for everything that implements `Provides<DatabaseKey>`. The derive therefore never
   guesses the name of an accessor, and efekt itself forwards `Provides` through references.
+- **Effectful functions.** `#[effect]` moves the body of a function into the async closure of
+  `Effect::from_env` and adds a type parameter for the environment. `#[requires(Database)]` becomes
+  the bound `HasDatabase`. For `load_user` above, it generates this, shortened:
+
+  ```rust,ignore
+  pub fn load_user<__Env>(
+      id: u64,
+  ) -> Effect<impl Computation<__Env, Output = User, Error = DatabaseError>>
+  where
+      __Env: HasDatabase,
+  {
+      Effect::from_env(async move |environment: &__Env| -> Result<User, DatabaseError> {
+          let env = environment;
+          let id = id;
+          Perform::perform(env.database().find_user(id), environment).await
+      })
+  }
+  ```
+
+- **Awaiting.** `Perform` is a hidden trait with one implementation for effects and one for
+  everything that is a future. No type is both, so the choice is never ambiguous, and an operation
+  with an unmet requirement does not compile. The macro does not guess from names or signatures.
 - **`Send`.** Each combinator is a struct that contains the effects it combines, and the future
   contains the whole program. The compiler therefore infers `Send` from the parts, even behind
   `impl Computation`. No API requires it.
@@ -426,13 +729,17 @@ produces `Result<Output, Error>`. Functions name it as
   also covers references to the environment.
 - **Outputs cannot borrow from the environment.** They can borrow from anything else.
 - **Branches need one type.** Two functions that return effects return different types, even if
-  their signatures match. To choose between them, use `run_with` inside `Effect::from_env`. Running
-  an effect that was received as an argument there also needs `R: Clone`, which references and `Arc`s
-  satisfy.
+  their signatures match. To choose between them, await them in an effectful function.
+- **Requirements are written down.** The macro sees one function at a time, so it cannot collect the
+  services of the effects that a function awaits. The compiler reports the ones that are missing.
+- **An effect that calls itself names its environment.** Each nested effect borrows the environment of
+  the one that runs it, so a recursive function would need endlessly many reference types. With
+  `#[effect(env = "env: R")]` and `R: Copy`, it can call itself with `run_with(*env)` in a `Box`.
 - **An effect reserves space for its execution.** It is about as large as its future, and it is only
   `Send` if its future is.
-- **Very deep programs need a higher recursion limit.** 40 nested combinators compile by default. 80
-  need `#![recursion_limit = "256"]`.
+- **Very deep programs need a higher recursion limit.** By default, simple effectful functions can
+  await each other about 13 levels deep, and about 50 combinators can follow each other. Plain async
+  functions reach about 40 levels. `#![recursion_limit = "256"]` doubles this.
 - **`pin-project-lite` is a dependency.** Polling nested state machines requires pin projections,
   which stable Rust cannot express in safe code. The macro generates them, and efekt itself forbids
   `unsafe`. Combinators built only from closures and `async` blocks avoid the dependency, but their
@@ -453,14 +760,35 @@ Combinators reuse the space of the effects that have finished, and do not copy c
 1.101. They depend on the program, so they do not show that efekt is always as small as handwritten
 code.
 
-The macros add nothing to this. Their accessors compile to the same instructions as handwritten
-ones, and programs that use them have futures of the same size.
+Functions that await each other cost more than plain async functions, because each effect owns or
+borrows its environment separately. This compares three functions that call each other:
+
+| Function                          | `async fn` | `Effect::from_env` | `#[effect]` |
+| --------------------------------- | ---------- | ------------------ | ----------- |
+| `load`, which uses one service    | 56 bytes   | 96 bytes           | 96 bytes    |
+| `update`, which awaits `load`     | 88 bytes   | 168 bytes          | 176 bytes   |
+| `update_all`, which awaits it in a loop | 144 bytes | 272 bytes      | 280 bytes   |
+
+`#[effect]` can take 8 bytes more than the handwritten form, for a second reference to the
+environment. The size grows by the same amount with every level. Large arguments are stored up to
+three times while a function runs. An array of 1024 bytes takes 3112 bytes, compared with 2050 in an
+`async fn`.
+
+In a benchmark of ten nested calls that are ready at once, a call took about 4 nanoseconds longer than
+in plain async functions, with and without the macros. Nothing is allocated and no environment is
+cloned.
+
+Compile time grows about linearly for functions that await each other. 40 of them took 0.4 seconds to
+compile, compared with 0.2 seconds for plain async functions. Effects that are passed to effects are
+an exception: seven that wrap each other took 2 seconds, and each further one takes several times
+longer.
+
+The accessors of services and environments compile to the same instructions as handwritten ones.
 
 ### Planned
 
 None of this exists yet:
 
-- `#[effect]` and `#[requires]`, which would shorten the signatures of effectful functions.
 - Quantitative effect grades, which would limit how often an effect uses a service.
 - Optional verification of those grades with Verus.
 

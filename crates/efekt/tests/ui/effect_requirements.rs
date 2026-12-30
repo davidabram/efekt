@@ -92,6 +92,15 @@ async fn unused() -> Result<(), String> {
     Ok(())
 }
 
+#[effect]
+#[cfg_attr(all(), requires(Counter))]
+#[cfg_attr(any(), requires(Missing))]
+async fn conditional() -> Result<u64, String> {
+    #[cfg(any())]
+    env.missing();
+    Ok(env.counter().next())
+}
+
 fn handwritten<R: HasCounter>() -> Effect<impl Computation<R, Output = u64, Error = String>> {
     Effect::from_env(async |env: &R| Ok(env.counter().next()))
 }
@@ -139,6 +148,7 @@ fn main() {
     assert_eq!(block_on(named(1).run_with(&app)), Ok(9));
     assert_eq!(block_on(typed('a').run_with(&app)), Ok(('a', 15)));
     assert_eq!(block_on(unused().run_with(&app)), Ok(()));
+    assert_eq!(block_on(conditional().run_with(&app)), Ok(8));
     assert_eq!(
         block_on(handwritten().zip(named(1)).provide(app).run()),
         Ok((8, 9)),
