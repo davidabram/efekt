@@ -105,6 +105,7 @@ dependencies = [
 name = "efekt-testing"
 version = "0.1.0"
 dependencies = [
+ "efekt",
  "hegeltest",
 ]
 
