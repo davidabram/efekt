@@ -5,11 +5,27 @@ use std::fmt::Write as _;
 use crate::Program;
 use crate::contract::Contract;
 use crate::program::{
-    Combination, Expression, Handling, Label, OPERATORS, Operation, Pair, Target,
+    CONDITIONS, Combination, Expression, Handling, Hidden, Label, OPERATORS, Operation, Pair,
+    Target, Wrapper,
 };
 
 /// The services and other declarations that every program uses.
 pub const RUNTIME: &str = include_str!("../programs/runtime.rs");
+
+/// Macros that a function defines if it uses them. The compiler reports errors in their definition.
+const MACROS: [(&str, &str); 5] = [
+    ("leave!", "() => { return Ok(7) }"),
+    ("fail!", "() => { Err::<i64, i64>(7)? }"),
+    (
+        "stop!",
+        "() => { break }; ($value:expr) => { break $value }",
+    ),
+    (
+        "read!",
+        "($env:expr) => { $env.store().read().await.unwrap_or(0) }",
+    ),
+    ("identity!", "($value:expr) => { $value }"),
+];
 
 /// What a program is written with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,10 +72,21 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
             "pub async fn f{index}({environment}) -> Result<i64, i64> {{\n    \
              let mut total = 0;"
         );
-        let renderer = Renderer { form };
+        let renderer = Renderer {
+            form,
+            is_argument: false,
+        };
+        let mut statements = String::new();
         for statement in body {
-            renderer.statement(&mut text, statement, 1);
+            renderer.statement(&mut statements, statement, 1);
         }
+        for (name, rules) in MACROS {
+            if statements.contains(name) {
+                let name = name.trim_end_matches('!');
+                let _ = writeln!(text, "    macro_rules! {name} {{ {rules} }}");
+            }
+        }
+        text.push_str(&statements);
         text.push_str("    Ok(total)\n}\n");
         text
     });
@@ -68,6 +95,8 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
 
 struct Renderer {
     form: Form,
+    /// Whether this is the argument of a macro, which `#[effect]` does not change.
+    is_argument: bool,
 }
 
 impl Renderer {
@@ -99,12 +128,13 @@ impl Renderer {
         let write = |expression: &Expression| self.expression(expression, depth);
         match expression {
             Expression::Number(number) => number.to_string(),
+            Expression::Decide => "i64::from(env.oracle().decide())".to_owned(),
             Expression::Operate(operation, handling) => {
                 format!("{}.await{}", call(*operation), suffix(*handling))
             }
             Expression::Discard(operation) => format!("{{ drop({}); 0 }}", call(*operation)),
             Expression::Call(function, handling) => {
-                format!("{}.await{}", self.function(*function), suffix(*handling))
+                self.run(&self.function(*function)) + suffix(*handling)
             }
             Expression::Combine(combination, first, second, handling) => {
                 self.combination(*combination, *first, *second) + suffix(*handling)
@@ -126,12 +156,13 @@ impl Renderer {
                 write(second),
                 write(body),
             ),
-            Expression::Match(value, arms) => {
+            Expression::Match(value, guard, arms) => {
                 let [first, second, third] = &**arms;
                 format!(
-                    "match n({}).rem_euclid(3) {{ 0 => {}, 1 if env.oracle().decide() => {}, _ => {} }}",
+                    "match n({}).rem_euclid(3) {{ 0 => {}, 1 if n({}) > 0 => {}, _ => {} }}",
                     write(value),
                     write(first),
+                    write(guard),
                     write(second),
                     write(third),
                 )
@@ -175,6 +206,41 @@ impl Renderer {
                 format!("return {variant}({})", write(value))
             }
             Expression::Panic => "panic!()".to_owned(),
+            Expression::Hidden(hidden) => match hidden {
+                Hidden::Return => "leave!()",
+                Hidden::Propagate => "fail!()",
+                Hidden::Break(true) => "stop!(0)",
+                Hidden::Break(false) => "stop!()",
+                Hidden::Read => "read!(env)",
+            }
+            .to_owned(),
+            Expression::Wrap(wrapper, value) => {
+                let renderer = Self {
+                    form: self.form,
+                    is_argument: self.is_argument || *wrapper == Wrapper::MacroArgument,
+                };
+                let value = renderer.expression(value, depth);
+                match wrapper {
+                    Wrapper::Parentheses => format!("({value})"),
+                    Wrapper::Negation => format!("-(-n({value}))"),
+                    Wrapper::Cast => format!("(n({value}) as i64)"),
+                    Wrapper::Reference => format!("*&n({value})"),
+                    Wrapper::Field => format!("Number({value}).0"),
+                    Wrapper::Element => format!("[0, {value}][1]"),
+                    Wrapper::Repetition => format!("[{value}; 2][1]"),
+                    Wrapper::Propagation => format!("Ok::<i64, i64>({value})?"),
+                    Wrapper::Condition => format!("(if true {{ {value} }} else {{ 0 }})"),
+                    Wrapper::Binding => format!("match n({value}) {{ y => y }}"),
+                    Wrapper::MacroArgument => format!("identity!({value})"),
+                }
+            }
+            Expression::Conditional(condition, value) => {
+                let (condition, _) = CONDITIONS[*condition];
+                format!(
+                    "{{ let y = 0; #[{condition}] let y: i64 = {}; y }}",
+                    write(value)
+                )
+            }
             Expression::Pair(pair, left, right) => {
                 let (left, right) = (write(left), write(right));
                 match pair {
@@ -218,6 +284,15 @@ impl Renderer {
         }
     }
 
+    /// Awaits an effect.
+    fn run(&self, effect: &str) -> String {
+        if self.form == Form::Ungraded && self.is_argument {
+            format!("{effect}.run_with(env).await")
+        } else {
+            format!("{effect}.await")
+        }
+    }
+
     fn function(&self, function: usize) -> String {
         let environment = if self.form == Form::Plain { "env" } else { "" };
         format!("f{function}({environment})")
@@ -249,7 +324,7 @@ impl Renderer {
             Combination::OrElse => format!("or_else(move |x| {second}.map(move |y| x + y))"),
             Combination::Zip => format!("zip({second}).map(|(x, y)| x * 2 + y)"),
         };
-        format!("{first}.{combined}.await")
+        self.run(&format!("{first}.{combined}"))
     }
 }
 

@@ -33,14 +33,20 @@ const BATCH: usize = 48;
 /// The greatest number of compilers that run at the same time.
 const PROCESSES: usize = 8;
 
-/// The messages with which `efekt` rejects a contract.
-const REASONS: [&str; 6] = [
+/// The messages with which `efekt` rejects a contract. The last ones appear if a macro hides a jump or an
+/// `.await`, because `#[effect]` puts macros into closures.
+const REASONS: [&str; 11] = [
     "effect budget exceeded",
     "effect count mismatch",
     "undeclared effect",
     "cannot establish the order of effects",
     "`#[effects]` cannot",
     "`#[effects]` does not support",
+    "expected `Contained",
+    "inside of a closure",
+    "use of unreachable label",
+    "operator can only be used in a closure",
+    "only allowed inside `async`",
 ];
 
 /// Why nothing is known about a program. This never counts as a rejection.
@@ -61,7 +67,11 @@ impl fmt::Display for Failure {
         match self {
             Self::System(error) => write!(formatter, "the system reports an error: {error}"),
             Self::Timeout => write!(formatter, "the time limit was exceeded"),
-            Self::InvalidProgram(message) => write!(formatter, "invalid program:\n{message}"),
+            Self::InvalidProgram(messages) => {
+                let is_error = |message: &&str| error(message).is_some();
+                let errors: Vec<_> = messages.lines().filter(is_error).collect();
+                write!(formatter, "invalid program:\n{}", errors.join("\n"))
+            }
             Self::Crash(message) => write!(formatter, "crash:\n{message}"),
         }
     }

@@ -91,6 +91,59 @@ pub enum Target {
     Overloaded,
 }
 
+/// An expression that evaluates one operand, which is also its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(missing_docs, reason = "the names say it")]
+pub enum Wrapper {
+    Parentheses,
+    Negation,
+    Cast,
+    Reference,
+    Field,
+    Element,
+    Repetition,
+    Propagation,
+    Condition,
+    Binding,
+    MacroArgument,
+}
+
+/// Every wrapper, the simplest one first.
+pub const WRAPPERS: [Wrapper; 11] = [
+    Wrapper::Parentheses,
+    Wrapper::Negation,
+    Wrapper::Cast,
+    Wrapper::Reference,
+    Wrapper::Field,
+    Wrapper::Element,
+    Wrapper::Repetition,
+    Wrapper::Propagation,
+    Wrapper::Condition,
+    Wrapper::Binding,
+    Wrapper::MacroArgument,
+];
+
+/// Attributes that decide whether a statement exists, and whether it does.
+pub const CONDITIONS: [(&str, bool); 4] = [
+    ("cfg(all())", true),
+    ("cfg(any())", false),
+    ("r#cfg(any())", false),
+    ("cfg_attr(all(), cfg(any()))", false),
+];
+
+/// What a macro does whose call does not show it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    /// Returns 7.
+    Return,
+    /// Returns the error 7 with `?`.
+    Propagate,
+    /// Ends the innermost loop. The flag tells whether the loop has a value.
+    Break(bool),
+    /// Reads, and ignores an error.
+    Read,
+}
+
 /// The compound assignment operators, without the `=`.
 pub const OPERATORS: [&str; 10] = ["+", "-", "*", "/", "%", "^", "&", "|", "<<", ">>"];
 
@@ -108,6 +161,8 @@ pub struct Label {
 pub enum Expression {
     /// A literal.
     Number(u8),
+    /// A decision of the environment.
+    Decide,
     /// Awaits an operation.
     Operate(Operation, Handling),
     /// Creates an operation and drops it.
@@ -122,8 +177,8 @@ pub enum Expression {
     Lazy(bool, Box<Self>, Box<Self>),
     /// `if let Some(..) = .. && ..`
     LetChain(Box<Self>, Box<Self>, Box<Self>),
-    /// `match` with three arms, of which the second one has a guard.
-    Match(Box<Self>, Box<[Self; 3]>),
+    /// `match` with three arms and the guard of the second one.
+    Match(Box<Self>, Box<Self>, Box<[Self; 3]>),
     /// `let Some(..) = .. else { return .. }`
     LetElse(Box<Self>, Box<Self>),
     /// Statements and a value.
@@ -142,6 +197,12 @@ pub enum Expression {
     Return(bool, Box<Self>),
     /// `panic!()`
     Panic,
+    /// A call of a macro.
+    Hidden(Hidden),
+    /// One operand.
+    Wrap(Wrapper, Box<Self>),
+    /// An expression in a statement with an attribute from [`CONDITIONS`].
+    Conditional(usize, Box<Self>),
     /// Two operands.
     Pair(Pair, Box<Self>, Box<Self>),
     /// `a[..] = ..`
@@ -294,7 +355,14 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
     match number(tc, greatest) {
         0 | 1 => return Expression::Number(u8::try_from(number(tc, 3)).unwrap_or_default()),
         2 => return Expression::Discard(choose(tc, &OPERATIONS)),
-        3 => return Expression::Panic,
+        3 => {
+            return if flag(tc) {
+                Expression::Panic
+            } else {
+                hidden(tc, &targets)
+            };
+        }
+        15 => return Expression::Decide,
         4 | 5 => return Expression::Return(!flag(tc), Box::new(operand(tc, context))),
         6..=8 if !targets.is_empty() => {
             let (label, kind) = choose(tc, &targets);
@@ -310,11 +378,11 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
         _ => {}
     }
     let part = || Box::new(operand(tc, context));
-    match number(tc, 15) {
+    match number(tc, 19) {
         0 => Expression::If(part(), part()),
         1 => Expression::Lazy(flag(tc), part(), part()),
         2 => Expression::LetChain(part(), part(), part()),
-        3 => Expression::Match(part(), Box::new([*part(), *part(), *part()])),
+        3 => Expression::Match(part(), part(), Box::new([*part(), *part(), *part()])),
         4 => Expression::LetElse(part(), part()),
         5 | 6 => {
             let label = label(tc);
@@ -356,12 +424,25 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
             Expression::Pair(choose(tc, &pairs), part(), part())
         }
         12 => Expression::Assign(part(), part()),
+        13 | 14 => Expression::Wrap(choose(tc, &WRAPPERS), part()),
+        15 => Expression::Conditional(number(tc, CONDITIONS.len() - 1), part()),
         _ => {
             let targets = [Target::Primitive, Target::Indexed, Target::Overloaded];
             let operator = number(tc, OPERATORS.len() - 1);
             Expression::Compound(operator, choose(tc, &targets), part(), part())
         }
     }
+}
+
+/// A macro hides what it does, so the compiler rejects most of these programs.
+fn hidden(tc: &TestCase, targets: &[(Option<Label>, Kind)]) -> Expression {
+    let innermost = targets.iter().find(|(label, _)| label.is_none());
+    Expression::Hidden(match (number(tc, 3), innermost) {
+        (0, _) => Hidden::Return,
+        (1, _) => Hidden::Propagate,
+        (2, Some((_, kind))) => Hidden::Break(*kind == Kind::Loop),
+        _ => Hidden::Read,
+    })
 }
 
 fn combination(tc: &TestCase, context: &Context) -> Expression {

@@ -110,6 +110,7 @@ pub fn array([left, right]: [i64; 2]) -> i64 { left * 2 + right }
 pub fn range(Range { start, end }: Range<i64>) -> i64 { start * 2 + end }
 pub fn table(value: i64) -> [i64; 2] { [value * 2, value * 2 + 1] }
 
+
 pub struct Number(pub i64);
 
 impl Number {

@@ -6,7 +6,9 @@
 use std::fmt::Write as _;
 
 use crate::Program;
-use crate::program::{Combination, Expression, Handling, LABELS, Operation, Pair, Target};
+use crate::program::{
+    CONDITIONS, Combination, Expression, Handling, Hidden, LABELS, Operation, Pair, Target,
+};
 
 /// How an execution ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,6 +240,7 @@ impl Machine<'_> {
         };
         match expression {
             Expression::Number(number) => Ok((*number).into()),
+            Expression::Decide => Ok(self.decide().into()),
             Expression::Operate(operation, handling) => handle(self.operate(*operation), *handling),
             Expression::Discard(_) => Ok(0),
             Expression::Call(function, handling) => handle(self.call(*function)?, *handling),
@@ -266,12 +269,12 @@ impl Machine<'_> {
                     Ok(0)
                 }
             }
-            Expression::Match(value, arms) => {
+            Expression::Match(value, guard, arms) => {
                 let [first, second, third] = &**arms;
                 let value = self.evaluate(value, total)?.rem_euclid(3);
                 let arm = match value {
                     0 => first,
-                    1 if self.decide() => second,
+                    1 if self.evaluate(guard, total)? > 0 => second,
                     _ => third,
                 };
                 self.evaluate(arm, total)
@@ -317,6 +320,21 @@ impl Machine<'_> {
                 }))
             }
             Expression::Panic => Err(Jump::Panic),
+            Expression::Hidden(hidden) => match hidden {
+                Hidden::Return => Err(Jump::Return(Ok(7))),
+                Hidden::Propagate => Err(Jump::Return(Err(7))),
+                Hidden::Break(_) => Err(Jump::Break(None, 0)),
+                Hidden::Read => handle(self.operate(Operation::Read), Handling::Ignore),
+            },
+            Expression::Wrap(_, value) => self.evaluate(value, total),
+            Expression::Conditional(condition, value) => {
+                let (_, exists) = CONDITIONS[*condition];
+                if exists {
+                    self.evaluate(value, total)
+                } else {
+                    Ok(0)
+                }
+            }
             Expression::Pair(pair, left, right) => {
                 let left = self.evaluate(left, total)?;
                 let right = self.evaluate(right, total)?;
