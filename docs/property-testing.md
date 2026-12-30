@@ -53,6 +53,10 @@ HEGEL_SEED=7 EFEKT_TESTING_PROFILE=extended cargo test -p efekt-testing
 
 Add `-- --nocapture` to see how many programs were accepted, rejected and executed.
 
+With 24 cores, `fast` takes about half a minute and `extended` four minutes. `stress` takes about 40
+minutes if the test binaries run at the same time. It is worth it: of 400,000 programs, a single one
+showed that a jump counted although `#[cfg]` had removed it.
+
 The tests need no network. They write only into the target directory and remove their programs. Hegel's
 database of failures is disabled.
 
