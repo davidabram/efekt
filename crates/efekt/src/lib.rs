@@ -239,7 +239,9 @@ pub use efekt_macros::Environment;
 ///   `Sync`. This applies to default methods, and to effects that hold on to the service across an
 ///   `.await`.
 ///
-/// Neither `Send` nor `'static` is required of the service itself.
+/// Neither `Send` nor `'static` is required of the service itself. The exception is a default
+/// `async fn` that takes `self` by value, or in a pointer such as `Arc<Self>`. Its future owns the
+/// service, so calling it requires `Self: Send`.
 ///
 /// # Supported traits
 ///

@@ -4,8 +4,9 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::parse::Parser;
 use syn::{
-    Error, FnArg, Ident, Item, ItemTrait, LitStr, Pat, PatIdent, PatType, ReturnType, TraitItem,
-    TraitItemFn, parse_quote, parse_quote_spanned,
+    Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent, PatType,
+    PathArguments, PathSegment, Receiver, ReceiverKind, ReturnType, TraitItem, TraitItemFn, Type,
+    parse_quote, parse_quote_spanned,
 };
 
 use crate::names::Names;
@@ -176,10 +177,15 @@ fn promise_send(method: &mut TraitItemFn) {
         -> impl ::core::future::Future<Output = #output> + ::core::marker::Send
     };
     if let Some(body) = &mut method.default {
+        let receiver = method.sig.receiver().filter(|receiver| is_owned(receiver));
+        if let Some(span) = receiver.map(|receiver| receiver.self_token.span) {
+            let bounds = &mut method.sig.generics.make_where_clause().predicates;
+            bounds.push(parse_quote_spanned!(span=> Self: ::core::marker::Send));
+        }
         let parameters = method.sig.inputs.iter_mut().enumerate();
         let moves = parameters.filter_map(|(index, parameter)| match parameter {
             FnArg::Typed(parameter) => Some(move_into_future(index, parameter)),
-            FnArg::Receiver(_) => None,
+            FnArg::Receiver(receiver) => is_owned(receiver).then(|| capture(receiver)),
         });
         let statements = &body.stmts;
         *body = parse_quote!({
@@ -189,6 +195,44 @@ fn promise_send(method: &mut TraitItemFn) {
             }
         });
     }
+}
+
+/// Returns whether dropping the receiver can have an effect, unlike dropping a reference.
+fn is_owned(receiver: &Receiver) -> bool {
+    match &receiver.kind {
+        ReceiverKind::Value => true,
+        ReceiverKind::Typed(_, ty) => !is_borrowed(ty),
+        _ => false,
+    }
+}
+
+/// Returns whether the type of a receiver is a reference or a pinned reference.
+fn is_borrowed(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(_) => true,
+        Type::Group(group) => is_borrowed(&group.elem),
+        Type::Paren(paren) => is_borrowed(&paren.elem),
+        Type::Path(path) => match path.path.segments.last() {
+            Some(PathSegment {
+                ident,
+                arguments: PathArguments::AngleBracketed(pointer),
+            }) if ident == "Pin" => pointer
+                .args
+                .iter()
+                .any(|argument| matches!(argument, GenericArgument::Type(ty) if is_borrowed(ty))),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Moves the whole receiver into the future, even if the body does not use it.
+///
+/// `self` cannot be bound again like a parameter. Borrowing it makes the `async move` block capture
+/// it, whereas `let _ = self` would not.
+fn capture(receiver: &Receiver) -> TokenStream {
+    let receiver = &receiver.self_token;
+    quote!(let _ = &#receiver;)
 }
 
 /// Binds a parameter inside the future, so that it lives as long as it does in an `async fn`.
@@ -372,6 +416,63 @@ mod tests {
                         id += a;
                     }
                 }
+            }
+        };
+
+        assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn a_send_service_captures_an_owned_receiver() {
+        let actual = declaration(
+            quote!(send),
+            quote! {
+                trait Connection {
+                    async fn close(mut self) {}
+                    async fn share(self: Arc<Self>) where Self: Sized {}
+                    async fn ping(&mut self) {}
+                    async fn poll(self: &Self) {}
+                    async fn pinned(self: ::core::pin::Pin<&mut Self>) {}
+                    async fn open(self);
+                }
+            },
+        );
+        let expected = quote! {
+            trait Connection:
+                ::efekt::Service<ConnectionKey, ServiceKey = ConnectionKey> + ::core::marker::Sync
+            {
+                fn close(mut self)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                where
+                    Self: ::core::marker::Send
+                {
+                    async move { let _ = &self; }
+                }
+                fn share(self: Arc<Self>)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                where
+                    Self: Sized,
+                    Self: ::core::marker::Send
+                {
+                    async move { let _ = &self; }
+                }
+                fn ping(&mut self)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                {
+                    async move {}
+                }
+                fn poll(self: &Self)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                {
+                    async move {}
+                }
+                fn pinned(self: ::core::pin::Pin<&mut Self>)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
+                {
+                    async move {}
+                }
+                fn open(self)
+                    -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
             }
         };
 

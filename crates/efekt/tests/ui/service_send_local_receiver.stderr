@@ -1,0 +1,31 @@
+error: future cannot be sent between threads safely
+  --> tests/ui/service_send_local_receiver.rs:10:5
+   |
+10 |     async fn consume_shared(self: Rc<Self>) {}
+   |     ^^^^^ future created by async block is not `Send`
+   |
+   = help: within `{async block@$DIR/tests/ui/service_send_local_receiver.rs:6:1: 6:17}`, the trait `Send` is not implemented for `Rc<Self>`
+note: captured value is not `Send`
+  --> tests/ui/service_send_local_receiver.rs:10:29
+   |
+10 |     async fn consume_shared(self: Rc<Self>) {}
+   |                             ^^^^ has type `Rc<Self>` which is not `Send`
+
+error[E0277]: `std::sync::MutexGuard<'static, ()>` cannot be sent between threads safely
+  --> tests/ui/service_send_local_receiver.rs:18:21
+   |
+18 |     let _ = service.consume();
+   |                     ^^^^^^^ `std::sync::MutexGuard<'static, ()>` cannot be sent between threads safely
+   |
+   = help: within `SyncOnly`, the trait `Send` is not implemented for `std::sync::MutexGuard<'static, ()>`
+note: required because it appears within the type `SyncOnly`
+  --> tests/ui/service_send_local_receiver.rs:13:17
+   |
+13 | struct SyncOnly(MutexGuard<'static, ()>);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^ required by this field
+note: required by a bound in `Consume::consume::{anon_assoc#0}`
+  --> tests/ui/service_send_local_receiver.rs:8:22
+   |
+ 7 | trait Consume: Sized {
+ 8 |     async fn consume(self) {}
+   |                      ^^^^ required by this bound in `Consume::consume::{anon_assoc#0}`
