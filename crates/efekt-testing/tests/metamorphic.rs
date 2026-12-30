@@ -1,7 +1,8 @@
 //! Changes programs in ways that must not change the decision of the compiler.
 
 use efekt_testing::compiler::{Compiler, Decision, Subject};
-use efekt_testing::contract::Bound;
+use efekt_testing::contract::{Bound, Contract};
+use efekt_testing::interpreter::explore;
 use efekt_testing::profile::settings;
 use efekt_testing::program::{Expression, Handling, Label, OPERATIONS, Wrapper};
 use efekt_testing::search;
@@ -17,8 +18,8 @@ enum Change {
     Block,
     /// Exchanges the names of the labels.
     Rename,
-    /// Writes every label the other way, as a raw identifier or not.
-    Raw,
+    /// Writes no label as a raw identifier, although a scope and its `break` can differ in that.
+    Unraw,
     /// Lists services and effects in the other order.
     Reverse,
     /// Exchanges the branches of every `if`.
@@ -40,7 +41,7 @@ const CHANGES: [Change; 16] = [
     Change::Wrap(Wrapper::Binding),
     Change::Block,
     Change::Rename,
-    Change::Raw,
+    Change::Unraw,
     Change::Reverse,
     Change::Exchange,
     Change::Disabled(1),
@@ -77,8 +78,8 @@ impl Change {
             Self::Rename => program.visit(&mut |expression| {
                 relabel(expression, |label| label.name = 1 - label.name);
             }),
-            Self::Raw => program.visit(&mut |expression| {
-                relabel(expression, |label| label.is_raw = !label.is_raw);
+            Self::Unraw => program.visit(&mut |expression| {
+                relabel(expression, |label| label.is_raw = false);
             }),
             Self::Reverse => program.is_reversed = !program.is_reversed,
             Self::Exchange => program.visit(&mut |expression| {
@@ -108,31 +109,63 @@ impl Change {
         }
         subject
     }
+}
 
-    /// Whether the decision about the changed program is right.
-    fn preserves(self, before: &Decision, after: &Decision) -> bool {
-        let is_accepted = *after == Decision::Accepted;
-        match before {
-            Decision::Accepted => is_accepted,
-            _ => self == Self::Weaken || !is_accepted,
-        }
+/// Whether the decision about the changed program is right.
+fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool {
+    let is_accepted = *after == Decision::Accepted;
+    match before {
+        Decision::Accepted => is_accepted,
+        _ => changes.contains(&Change::Weaken) || !is_accepted,
     }
 }
 
-fn examine(compiler: &Compiler, cases: &[(Subject, Change)]) -> Vec<Option<String>> {
-    let changed = cases.iter().map(|(subject, change)| change.apply(subject));
+/// Generates a program and up to four changes.
+///
+/// Most contracts are as narrow as possible, but not too narrow. If the compiler rejected the program
+/// anyway, a change could not make a difference.
+fn draw(tc: &TestCase) -> (Subject, Vec<Change>) {
+    let number =
+        |greatest: usize| tc.draw_silent(gs::integers::<usize>().min_value(0).max_value(greatest));
+    let mut subject = Subject::draw(tc);
+    if number(3) > 0 {
+        let executions = explore(&subject.program, subject.program.functions.len() - 1);
+        subject = Subject::new(subject.program, Contract::narrowest(&executions.all));
+    }
+    let length = 1 + number(3);
+    let changes = (0..length).map(|_| CHANGES[number(CHANGES.len() - 1)]);
+    (subject, changes.collect())
+}
+
+fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<String>> {
+    let changed = cases.iter().map(|(subject, changes)| {
+        let subject = subject.clone();
+        changes
+            .iter()
+            .fold(subject, |subject, change| change.apply(&subject))
+    });
     let subjects = cases.iter().map(|(subject, _)| subject.clone());
     let subjects: Vec<_> = subjects.chain(changed).collect();
     let decisions = compiler.check(&subjects);
     let decisions = decisions.unwrap_or_else(|failure| panic!("{failure}"));
-    let results = cases.iter().enumerate().map(|(index, (subject, change))| {
+    let accepted = decisions
+        .iter()
+        .filter(|decision| **decision == Decision::Accepted);
+    if cases.len() > 1 {
+        println!(
+            "{} pairs, {} accepted programs",
+            cases.len(),
+            accepted.count()
+        );
+    }
+    let results = cases.iter().enumerate().map(|(index, (subject, changes))| {
         let other = index + cases.len();
         let (before, after) = (&decisions[index], &decisions[other]);
         let failure = || {
             let (source, changed) = (subject.source(), subjects[other].source());
-            format!("{source}// {before:?}\n\n// {change:?}\n{changed}// {after:?}")
+            format!("{source}// {before:?}\n\n// {changes:?}\n{changed}// {after:?}")
         };
-        (!change.preserves(before, after)).then(failure)
+        (!is_preserved(changes, before, after)).then(failure)
     });
     results.collect()
 }
@@ -141,15 +174,8 @@ fn examine(compiler: &Compiler, cases: &[(Subject, Change)]) -> Vec<Option<Strin
 fn equivalent_programs_have_the_same_decision() {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let settings = || settings(600, 6_000, 60_000);
-    let draw = |tc: &TestCase| {
-        let change = gs::integers::<usize>()
-            .min_value(0)
-            .max_value(CHANGES.len() - 1);
-        (Subject::draw(tc), CHANGES[tc.draw_silent(change)])
-    };
     let cases = search::collect(settings(), draw);
     let failures = examine(&compiler, &cases);
-    println!("{} pairs, {} compilations", cases.len(), compiler.runs());
     let known: Vec<_> = cases.into_iter().zip(failures).collect();
     let examine = |case: &_| examine(&compiler, std::slice::from_ref(case)).remove(0);
     search::report(settings(), draw, &known, examine);

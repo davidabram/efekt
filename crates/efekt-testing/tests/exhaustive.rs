@@ -5,7 +5,7 @@ use efekt_testing::compiler::{Decision, Subject};
 use efekt_testing::contract::Bound;
 use efekt_testing::interpreter::explore;
 use efekt_testing::program::{
-    Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS, Target,
+    CONDITIONS, Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS, Target, WRAPPERS,
 };
 use efekt_testing::subject::{UNLIMITED, compiler};
 
@@ -129,6 +129,85 @@ fn the_order_of_operands_matters_in_every_expression() {
     let subjects = expressions
         .into_iter()
         .flat_map(|expression| narrow_contracts(vec![block(expression)]));
+    reject(&subjects.collect::<Vec<_>>());
+}
+
+/// Puts two operands at different positions, in every way. The other positions keep their value.
+fn place<const N: usize>(values: [u8; N], operands: &[Expression]) -> Vec<[Expression; N]> {
+    let positions = (0..N).flat_map(|last| (0..last).map(move |first| (first, last)));
+    let parts = positions.flat_map(|(first, last)| {
+        operands.iter().flat_map(move |left| {
+            operands.iter().map(move |right| {
+                let mut parts = values.map(number);
+                parts[first] = left.clone();
+                parts[last] = right.clone();
+                parts
+            })
+        })
+    });
+    parts.collect()
+}
+
+/// Every branch counts, wherever the effects and jumps are.
+#[test]
+fn every_branch_matters() {
+    let operands = [
+        READ,
+        Expression::Break(LABEL, Some(Box::new(number(1)))),
+        Expression::Return(false, Box::new(number(1))),
+        number(1),
+    ];
+    let mut expressions = Vec::new();
+    for value in 0..3 {
+        for [value, guard, first, second, third] in place([value, 1, 0, 0, 0], &operands) {
+            let arms = Box::new([first, second, third]);
+            expressions.push(Expression::Match(Box::new(value), Box::new(guard), arms));
+        }
+    }
+    for parts in place([1, 1, 1], &operands) {
+        let [first, second, third] = parts.map(Box::new);
+        expressions.push(Expression::LetChain(first, second, third));
+    }
+    for parts in place([1, 1], &operands) {
+        let [first, second] = parts.map(Box::new);
+        expressions.extend([
+            Expression::If(first.clone(), second.clone()),
+            Expression::Lazy(true, first.clone(), second.clone()),
+            Expression::Lazy(false, first.clone(), second.clone()),
+            Expression::LetElse(first.clone(), second.clone()),
+            Expression::Block(None, vec![*first], second),
+        ]);
+    }
+    let subjects = expressions.into_iter();
+    let subjects = subjects.flat_map(|expression| narrow_contracts(vec![block(expression)]));
+    reject(&subjects.collect::<Vec<_>>());
+}
+
+/// What follows an expression counts, unless the expression never completes.
+#[test]
+fn an_effect_after_every_expression_matters() {
+    let operands = [number(1), READ, Expression::Discard(Operation::Read)];
+    let mut expressions = Vec::new();
+    for operand in operands {
+        let operand = || Box::new(operand.clone());
+        expressions.extend(WRAPPERS.map(|wrapper| Expression::Wrap(wrapper, operand())));
+        let conditions = 0..CONDITIONS.len();
+        let conditions = conditions.map(|condition| Expression::Conditional(condition, operand()));
+        expressions.extend(conditions);
+        expressions.extend([
+            *operand(),
+            Expression::Block(LABEL, Vec::new(), operand()),
+            Expression::Block(None, Vec::new(), operand()),
+            Expression::Loop(None, vec![*operand()]),
+            Expression::Loop(None, vec![Expression::Break(None, Some(operand()))]),
+            Expression::For(None, 1, vec![*operand()]),
+            Expression::For(None, 1, vec![Expression::Break(None, None)]),
+            Expression::For(None, 1, vec![Expression::Continue(None)]),
+            Expression::While(None, operand(), vec![Expression::Break(None, None)]),
+        ]);
+    }
+    let subjects = expressions.into_iter();
+    let subjects = subjects.flat_map(|expression| narrow_contracts(vec![expression, READ]));
     reject(&subjects.collect::<Vec<_>>());
 }
 
