@@ -14,6 +14,21 @@ pub trait Measure {
     }
 }
 
+/// Tells the time.
+#[rustfmt::skip]
+#[deny(warnings)]
+#[service(send)]
+pub trait Clock {
+    /// Returns the current time.
+    async fn now(&self) -> u64 { 42 }
+
+    /// Returns the time after a delay.
+    async fn after(&self, delay: u64) -> u64 { self.now().await + delay }
+
+    /// Stops the clock and returns the last time.
+    async fn stop(self) -> u64 where Self: Sized { 42 }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -21,9 +36,11 @@ mod tests {
     use efekt::service;
     use pollster::block_on;
 
-    use super::Measure;
+    use super::{Clock, Measure};
 
     impl Measure for () {}
+
+    impl Clock for () {}
 
     thread_local! {
         static DROPPED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -80,5 +97,7 @@ mod tests {
     #[test]
     fn a_service_can_be_declared_and_used() {
         assert_eq!(block_on(Measure::length(&(), String::from(" text "))), 4);
+        assert_eq!(block_on(().after(1)), 43);
+        assert_eq!(block_on(().stop()), 42);
     }
 }

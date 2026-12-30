@@ -1,0 +1,28 @@
+error: unnecessary braces around block return value
+ --> tests/ui/service_send_unused_braces.rs:8:34
+  |
+8 |     async fn now(&self) -> u64 { { 42 } }
+  |                                  ^^  ^^
+  |
+note: the lint level is defined here
+ --> tests/ui/service_send_unused_braces.rs:1:9
+  |
+1 | #![deny(unused_braces)]
+  |         ^^^^^^^^^^^^^
+help: remove these braces
+  |
+8 -     async fn now(&self) -> u64 { { 42 } }
+8 +     async fn now(&self) -> u64 { 42 }
+  |
+
+error: unnecessary braces around `if` condition
+  --> tests/ui/service_send_unused_braces.rs:11:12
+   |
+11 |         if { time > 42 } { 42 } else { time }
+   |            ^^         ^^
+   |
+help: remove these braces
+   |
+11 -         if { time > 42 } { 42 } else { time }
+11 +         if time > 42 { 42 } else { time }
+   |
