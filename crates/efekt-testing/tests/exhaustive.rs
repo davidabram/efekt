@@ -185,9 +185,11 @@ fn every_branch_matters() {
             Expression::Block(None, vec![*first], second),
         ]);
     }
-    let subjects = expressions.into_iter();
-    let subjects = subjects.flat_map(|expression| narrow_contracts(vec![block(expression)]));
-    reject(&subjects.collect::<Vec<_>>());
+    let programs = expressions.into_iter().map(block).flat_map(|expression| {
+        let is_last = vec![expression.clone()];
+        [is_last, vec![expression, READ]]
+    });
+    reject(&programs.flat_map(narrow_contracts).collect::<Vec<_>>());
 }
 
 /// What follows an expression counts, unless the expression never completes.
