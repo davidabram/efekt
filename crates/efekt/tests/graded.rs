@@ -525,10 +525,10 @@ fn labels_are_types_and_not_names() {
 }
 
 #[test]
-fn the_first_of_two_services_with_the_same_accessor_is_provided() {
+fn separate_functions_can_use_services_with_the_same_accessor() {
     #[service(accessor = "store")]
     trait Archive {
-        #[emits(Read)]
+        #[emits(Write)]
         async fn read(&self) -> Result<u32, ()>;
     }
 
@@ -547,22 +547,30 @@ fn the_first_of_two_services_with_the_same_accessor_is_provided() {
     }
 
     #[effect]
-    #[requires(Store, Archive)]
+    #[requires(Store)]
     #[effects(Read = exactly(1))]
-    async fn store_first() -> Result<u32, ()> {
+    async fn from_store() -> Result<u32, ()> {
         env.store().read().await
     }
 
     #[effect]
-    #[requires(Archive, Store)]
-    #[effects(Read = exactly(1))]
-    async fn archive_first() -> Result<u32, ()> {
+    #[requires(Archive)]
+    #[effects(Write = exactly(1))]
+    async fn from_archive() -> Result<u32, ()> {
         env.store().read().await
     }
 
+    #[effect]
+    #[requires(Store, Archive)]
+    #[effects(Read = exactly(1), Write = exactly(1))]
+    async fn from_both() -> Result<(u32, u32), ()> {
+        let stored = from_store().await;
+        let archived = from_archive().await;
+        Ok((stored?, archived?))
+    }
+
     let both = Both::default();
-    assert_eq!(block_on(store_first().run_with(&both)), Ok(1));
-    assert_eq!(block_on(archive_first().run_with(&both)), Ok(7));
+    assert_eq!(block_on(from_both().run_with(&both)), Ok((1, 7)));
 }
 
 #[test]

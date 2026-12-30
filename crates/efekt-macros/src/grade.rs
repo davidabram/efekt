@@ -215,20 +215,20 @@ impl Number {
     }
 }
 
-/// `Times<2, Times<1>>` for 12.
 impl ToTokens for Number {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let span = self.span.resolved_at(Span::call_site());
-        let digits = self.value.to_string();
-        let number = digits
-            .bytes()
-            .fold(None, |tens: Option<TokenStream>, digit| {
-                let digit = proc_macro2::Literal::u8_unsuffixed(digit - b'0');
-                let tens = tens.map(|tens| quote_spanned!(span=> , #tens));
-                Some(quote_spanned!(span=> ::efekt::grade::Times<#digit #tens>))
-            });
-        tokens.extend(number);
+        tokens.extend(number(self.value, self.span.resolved_at(Span::call_site())));
     }
+}
+
+/// Returns a number as a type, such as `Times<2, Times<1>>` for 12.
+pub fn number(value: u64, span: Span) -> TokenStream {
+    let digits = value.to_string();
+    digits.bytes().fold(TokenStream::new(), |tens, digit| {
+        let digit = proc_macro2::Literal::u8_unsuffixed(digit - b'0');
+        let separator = (!tens.is_empty()).then(|| quote_spanned!(span=> ,));
+        quote_spanned!(span=> ::efekt::grade::Times<#digit #separator #tens>)
+    })
 }
 
 impl ToTokens for Bound {

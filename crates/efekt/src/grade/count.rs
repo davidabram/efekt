@@ -106,7 +106,24 @@ impl Compare<WithoutLimit> for WithoutLimit {
     type Output = Equal;
 }
 
-/// This ordering, or that of two digits if it is [`Equal`].
+/// Lists of numbers are compared like words in a dictionary.
+impl<M, T, N, U> Compare<(N, U)> for (M, T)
+where
+    M: Compare<N>,
+    M::Output: OrElse<T, U>,
+{
+    type Output = <M::Output as OrElse<T, U>>::Output;
+}
+
+impl<N, U> Compare<(N, U)> for () {
+    type Output = Less;
+}
+
+impl<M, T> Compare<()> for (M, T) {
+    type Output = Greater;
+}
+
+/// This ordering, or that of `M` and `N` if it is [`Equal`].
 pub trait OrElse<M, N> {
     type Output;
 }

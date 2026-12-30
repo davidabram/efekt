@@ -133,6 +133,7 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+mod accessor;
 mod computation;
 mod effect;
 mod environment;
@@ -225,6 +226,7 @@ pub use efekt_macros::Environment;
 /// What generated code refers to. It is not part of the interface of this crate.
 #[doc(hidden)]
 pub mod __private {
+    pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::effect::{graded, suspended};
     pub use crate::grade::flow::{
         Contained, Slot, after, arrive, can_end, either, leave, repeated, start, unreachable,

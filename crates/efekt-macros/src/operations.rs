@@ -6,6 +6,7 @@
 
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
@@ -14,7 +15,7 @@ use syn::{
     TypeImplTrait, TypeParamBound, parse_quote, parse_quote_spanned,
 };
 
-use crate::grade::Grade;
+use crate::grade::{self, Grade};
 use crate::names::{self, Names};
 use crate::{capture, environment};
 
@@ -48,37 +49,12 @@ impl Operations {
         let cfg: Vec<_> = service
             .attrs
             .iter()
-            .filter(|attribute| attribute.path().is_ident("cfg"))
+            .filter(|attribute| capture::is_named(attribute, "cfg"))
             .collect();
 
         let env = names::variable("env", Span::call_site());
         let rest = names::variable("rest", Span::call_site());
-        let mut items = quote! {
-            #(#cfg)*
-            #[doc(hidden)]
-            #[derive(::core::clone::Clone, ::core::marker::Copy)]
-            #vis struct #environment<__Operations, __Rest> {
-                operations: __Operations,
-                rest: __Rest,
-            }
-
-            #(#cfg)*
-            #[allow(dead_code)]
-            impl<__Operations, __Rest> #environment<__Operations, __Rest> {
-                #vis fn #accessor(&self) -> &__Operations {
-                    &self.operations
-                }
-            }
-
-            #(#cfg)*
-            impl<__Operations, __Rest> ::core::ops::Deref for #environment<__Operations, __Rest> {
-                type Target = __Rest;
-
-                fn deref(&self) -> &__Rest {
-                    &self.rest
-                }
-            }
-        };
+        let mut items = wrapper(service, names, &cfg);
         let (ty, value) = if has_grades {
             let methods = methods
                 .iter()
@@ -91,7 +67,9 @@ impl Operations {
             items.extend(quote! {
                 #(#cfg)*
                 #[doc(hidden)]
-                #vis struct #operations<'__env, __S>(&'__env __S);
+                #vis struct #operations<'__env, __S> {
+                    __efekt_service: &'__env __S,
+                }
 
                 #(#cfg)*
                 impl<__S> ::core::clone::Clone for #operations<'_, __S> {
@@ -111,7 +89,7 @@ impl Operations {
             });
             (
                 quote!(#operations<'__env, <Self as #accessor_trait>::#name>),
-                quote!(#operations(<Self as #accessor_trait>::#accessor(#env))),
+                quote!(#operations { __efekt_service: <Self as #accessor_trait>::#accessor(#env) }),
             )
         } else {
             let ty = quote!(::efekt::ServiceWithoutEmits<#key>);
@@ -124,11 +102,78 @@ impl Operations {
                 #env: &'__env Self,
                 #rest: __Rest,
             ) -> #environment<#ty, __Rest> {
-                #environment { operations: #value, rest: #rest }
+                #environment { __efekt_operations: #value, __efekt_rest: #rest }
             }
         };
         Ok(Self { items, method })
     }
+}
+
+/// Generates the wrapper that provides the operations of a service in an environment.
+///
+/// The accessor is inherent, so that calling it needs no import, and other accessors are found by
+/// dereferencing. This is why the names of accessors have to be compared: Rust stops at the first one.
+fn wrapper(service: &ItemTrait, names: &Names, cfg: &[&Attribute]) -> TokenStream {
+    let Names {
+        key,
+        accessor,
+        environment,
+        ..
+    } = names;
+    let vis = &service.vis;
+    let characters = characters(accessor);
+    quote! {
+        #(#cfg)*
+        #[doc(hidden)]
+        #[derive(::core::clone::Clone, ::core::marker::Copy)]
+        #vis struct #environment<__Operations, __Rest> {
+            __efekt_operations: __Operations,
+            __efekt_rest: __Rest,
+        }
+
+        #(#cfg)*
+        #[allow(dead_code)]
+        impl<__Operations, __Rest> #environment<__Operations, __Rest> {
+            #vis fn #accessor(&self) -> &__Operations
+            where
+                __Rest: ::efekt::__private::Without<#key>,
+            {
+                &self.__efekt_operations
+            }
+        }
+
+        #(#cfg)*
+        impl ::efekt::__private::Named for #key {
+            type Name = #characters;
+        }
+
+        #(#cfg)*
+        impl<__Operations, __Rest, __Key> ::efekt::__private::Without<__Key>
+            for #environment<__Operations, __Rest>
+        where
+            #key: ::efekt::__private::DiffersFrom<__Key>,
+            __Rest: ::efekt::__private::Without<__Key>,
+        {
+        }
+
+        #(#cfg)*
+        impl<__Operations, __Rest> ::core::ops::Deref for #environment<__Operations, __Rest> {
+            type Target = __Rest;
+
+            fn deref(&self) -> &__Rest {
+                &self.__efekt_rest
+            }
+        }
+    }
+}
+
+/// Turns a name into a list of numbers, which the compiler can compare.
+fn characters(name: &Ident) -> TokenStream {
+    let name = name.unraw().to_string();
+    name.chars().rev().fold(quote!(()), |rest, character| {
+        let number = grade::number(u32::from(character).into(), Span::call_site());
+        quote!((#number, #rest))
+    })
 }
 
 /// Generates the method that creates an operation, if a graded function could call it.
@@ -202,7 +247,8 @@ fn operation(
     let name = &service.ident;
     let method = &sig.ident;
     let turbofish = turbofish(&sig.generics);
-    let mut body = quote!(<__S as #name>::#method #turbofish (self.0, #(#arguments),*));
+    let mut body =
+        quote!(<__S as #name>::#method #turbofish (self.__efekt_service, #(#arguments),*));
     if is_operation {
         body = quote!(::efekt::Operation::__new(#body));
     }
@@ -334,14 +380,14 @@ mod tests {
         for expected in [
             "pubfnfind(&self,id:u64)->Operation<impl::core::future::Future<Output=Option<__S::User>\
              >,(grade::Occurs<Read,grade::Exactly<grade::Times<1>>>,())>{\
-             Operation::__new(<__SasDatabase>::find(self.0,id))}",
+             Operation::__new(<__SasDatabase>::find(self.__efekt_service,id))}",
             "pubfnsave<'a>(&'aself,user:&'astr)->Operation<implFuture<Output=()>+Send,\
              (grade::Occurs<Write,grade::Exactly<grade::Times<2>>>,())>{",
             "pubfnunknown(&self)->Operation<impl::core::future::Future<Output=()>,\
              grade::Ungraded>{",
             "pubfncount(&self)->usizewhere__private::Method<__S>:__private::Annotated{\
-             <__SasDatabase>::count(self.0,)}",
-            "pubfnname(&self)->&str{<__SasDatabase>::name(self.0,)}",
+             <__SasDatabase>::count(self.__efekt_service,)}",
+            "pubfnname(&self)->&str{<__SasDatabase>::name(self.__efekt_service,)}",
         ] {
             assert!(code.contains(expected), "{expected}\n{code}");
         }

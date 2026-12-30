@@ -1,0 +1,63 @@
+error[E0277]: ambiguous service accessor: the services with the keys `PrimaryKey` and `SecondaryKey` have accessors with the same name
+  --> tests/ui/graded_ambiguous_accessor.rs:24:9
+   |
+24 |     env.db().load().await
+   |         ^^ both services provide this accessor
+   |
+   = help: the trait `efekt::accessor::Distinguishes<PrimaryKey, SecondaryKey>` is not implemented for `grade::count::Equal`
+   = note: choose another name with `#[service(accessor = "...")]`, or require the services in separate functions
+help: the trait `efekt::__private::Without<__Key>` is conditionally implemented for `__TrackedSecondary<__Operations, __Rest>`
+  --> tests/ui/graded_ambiguous_accessor.rs:14:1
+   |
+14 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied requirement introduced here: `SecondaryKey: efekt::__private::DiffersFrom<PrimaryKey>`
+   = note: there's an inherent method on `__TrackedSecondary<__SecondaryOperations<'_, <__Env as HasSecondary>::Secondary>, ()>` of the same name, which can be auto-dereferenced from `&__TrackedSecondary<__Operations, __Rest>`
+   = note: required for `SecondaryKey` to implement `efekt::__private::DiffersFrom<PrimaryKey>`
+note: required for `__TrackedSecondary<__SecondaryOperations<'_, <__Env as HasSecondary>::Secondary>, ()>` to implement `efekt::__private::Without<PrimaryKey>`
+  --> tests/ui/graded_ambiguous_accessor.rs:14:1
+   |
+14 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `__TrackedPrimary::<__Operations, __Rest>::db`
+  --> tests/ui/graded_ambiguous_accessor.rs:8:1
+   |
+ 8 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `__TrackedPrimary::<__Operations, __Rest>::db`
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to access the inherent method on `__TrackedSecondary<__SecondaryOperations<'_, <__Env as HasSecondary>::Secondary>, ()>`, use the fully-qualified path
+   |
+24 -     env.db().load().await
+24 +     __TrackedSecondary::db(&env).load().await
+   |
+
+error[E0277]: ambiguous service accessor: the services with the keys `SecondaryKey` and `PrimaryKey` have accessors with the same name
+  --> tests/ui/graded_ambiguous_accessor.rs:31:9
+   |
+31 |     env.db().load().await
+   |         ^^ both services provide this accessor
+   |
+   = help: the trait `efekt::accessor::Distinguishes<SecondaryKey, PrimaryKey>` is not implemented for `grade::count::Equal`
+   = note: choose another name with `#[service(accessor = "...")]`, or require the services in separate functions
+help: the trait `efekt::__private::Without<__Key>` is conditionally implemented for `__TrackedPrimary<__Operations, __Rest>`
+  --> tests/ui/graded_ambiguous_accessor.rs:8:1
+   |
+ 8 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied requirement introduced here: `PrimaryKey: efekt::__private::DiffersFrom<SecondaryKey>`
+   = note: there's an inherent method on `__TrackedPrimary<__PrimaryOperations<'_, <__Env as HasPrimary>::Primary>, ()>` of the same name, which can be auto-dereferenced from `&__TrackedPrimary<__Operations, __Rest>`
+   = note: required for `PrimaryKey` to implement `efekt::__private::DiffersFrom<SecondaryKey>`
+note: required for `__TrackedPrimary<__PrimaryOperations<'_, <__Env as HasPrimary>::Primary>, ()>` to implement `efekt::__private::Without<SecondaryKey>`
+  --> tests/ui/graded_ambiguous_accessor.rs:8:1
+   |
+ 8 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `__TrackedSecondary::<__Operations, __Rest>::db`
+  --> tests/ui/graded_ambiguous_accessor.rs:14:1
+   |
+14 | #[service(accessor = "db")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `__TrackedSecondary::<__Operations, __Rest>::db`
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to access the inherent method on `__TrackedPrimary<__PrimaryOperations<'_, <__Env as HasPrimary>::Primary>, ()>`, use the fully-qualified path
+   |
+31 -     env.db().load().await
+31 +     __TrackedPrimary::db(&env).load().await
+   |

@@ -690,6 +690,8 @@ mod tests {
             Item::Trait(accessor),
             Item::Impl(forward),
             Item::Struct(environment),
+            Item::Impl(name),
+            Item::Impl(other_names),
             Item::Impl(operations),
             Item::Impl(rest),
         ] = &items[..]
@@ -705,6 +707,8 @@ mod tests {
             &accessor.attrs,
             &forward.attrs,
             &environment.attrs,
+            &name.attrs,
+            &other_names.attrs,
             &operations.attrs,
             &rest.attrs,
         ] {
