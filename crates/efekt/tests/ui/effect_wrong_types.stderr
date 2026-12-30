@@ -1,0 +1,101 @@
+error[E0308]: mismatched types
+ --> tests/ui/effect_wrong_types.rs:8:8
+  |
+8 |     Ok(id)
+  |     -- ^^ expected `String`, found `u64`
+  |     |
+  |     arguments to this enum variant are incorrect
+  |
+help: the type constructed contains `u64` due to the type of the argument passed
+ --> tests/ui/effect_wrong_types.rs:8:5
+  |
+8 |     Ok(id)
+  |     ^^^--^
+  |        |
+  |        this argument influences the type of `Ok`
+note: tuple variant defined here
+ --> $RUST/core/src/result.rs
+  |
+  |     Ok(#[stable(feature = "rust1", since = "1.0.0")] T),
+  |     ^^
+help: try using a conversion method
+  |
+8 |     Ok(id.to_string())
+  |          ++++++++++++
+
+error[E0308]: mismatched types
+  --> tests/ui/effect_wrong_types.rs:14:20
+   |
+14 |         return Err("zero");
+   |                --- ^^^^^^ expected `LoadError`, found `&str`
+   |                |
+   |                arguments to this enum variant are incorrect
+   |
+help: the type constructed contains `&'static str` due to the type of the argument passed
+  --> tests/ui/effect_wrong_types.rs:14:16
+   |
+14 |         return Err("zero");
+   |                ^^^^------^
+   |                    |
+   |                    this argument influences the type of `Err`
+note: tuple variant defined here
+  --> $RUST/core/src/result.rs
+   |
+   |     Err(#[stable(feature = "rust1", since = "1.0.0")] E),
+   |     ^^^
+
+error[E0277]: `?` couldn't convert the error to `LoadError`
+  --> tests/ui/effect_wrong_types.rs:21:31
+   |
+21 |     let id = id.parse::<u64>()?;
+   |                 --------------^ the trait `From<ParseIntError>` is not implemented for `LoadError`
+   |                 |
+   |                 this can't be annotated with `?` because it has type `Result<_, ParseIntError>`
+   |
+note: `LoadError` needs to implement `From<ParseIntError>`
+  --> tests/ui/effect_wrong_types.rs:4:1
+   |
+ 4 | struct LoadError;
+   | ^^^^^^^^^^^^^^^^
+   = note: the question mark operation (`?`) implicitly performs a conversion on the error value using the `From` trait
+
+error[E0277]: `u64` is not a `Result`
+  --> tests/ui/effect_wrong_types.rs:25:1
+   |
+25 | #[effect]
+   | ^^^^^^^^^ an effectful function returns a `Result<A, E>`
+   |
+   = help: the trait `efekt::__private::Outcome` is not implemented for `u64`
+help: the trait `efekt::__private::Outcome` is implemented for `Result<A, E>`
+  --> src/outcome.rs
+   |
+   | impl<A, E> Outcome for Result<A, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0277]: `u64` is not a `Result`
+  --> tests/ui/effect_wrong_types.rs:26:28
+   |
+26 | async fn not_a_result() -> u64 {
+   |                            ^^^ an effectful function returns a `Result<A, E>`
+   |
+   = help: the trait `efekt::__private::Outcome` is not implemented for `u64`
+help: the trait `efekt::__private::Outcome` is implemented for `Result<A, E>`
+  --> src/outcome.rs
+   |
+   | impl<A, E> Outcome for Result<A, E> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0308]: mismatched types
+  --> tests/ui/effect_wrong_types.rs:27:5
+   |
+27 |     42
+   |     ^^ expected `Result<_, _>`, found integer
+   |
+   = note: expected enum `Result<_, _>`
+              found type `{integer}`
+help: try wrapping the expression in a variant of `Result`
+   |
+27 |     Ok(42)
+   |     +++  +
+27 |     Err(42)
+   |     ++++  +

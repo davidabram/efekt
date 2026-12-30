@@ -3,7 +3,7 @@
 //! The edition decides when the temporaries of the last expression in a block are dropped. The
 //! default methods of a service follow the edition of the crate that declares it.
 
-use efekt::service;
+use efekt::{effect, service};
 
 /// Measures text.
 #[service(send)]
@@ -29,14 +29,29 @@ pub trait Clock {
     async fn stop(self) -> u64 where Self: Sized { 42 }
 }
 
+/// Returns the longer text.
+#[effect]
+pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
+    if first == second {
+        return Err(first.to_owned());
+    }
+    Ok(first.len().max(second.len()))
+}
+
+/// Removes the surrounding whitespace.
+#[effect]
+pub async fn trim(text: &str) -> Result<&str, String> {
+    Ok(text.trim())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
 
-    use efekt::service;
+    use efekt::{effect, service};
     use pollster::block_on;
 
-    use super::{Clock, Measure};
+    use super::{Clock, Measure, longer, trim};
 
     impl Measure for () {}
 
@@ -123,6 +138,45 @@ mod tests {
         let native = observe!(Native, returned_last);
         assert_eq!(native, ["local", "temporary", "argument"]);
         assert_eq!(observe!(Generated, returned_last), native);
+    }
+
+    macro_rules! declare_function {
+        ($(#[$attribute:meta])* $name:ident) => {
+            $(#[$attribute])*
+            async fn $name(argument: Guard) -> Result<usize, usize> {
+                let _local = Guard("local");
+                (argument.len() + Guard("temporary").len() > 1).then_some(17).ok_or(0)
+            }
+        };
+    }
+
+    declare_function!(native);
+    declare_function!(
+        #[effect]
+        effectful
+    );
+
+    #[test]
+    fn an_effectful_function_drops_temporaries_like_an_async_fn() {
+        assert_eq!(block_on(native(Guard("argument"))), Ok(17));
+        let native = DROPPED.with(RefCell::take);
+        assert_eq!(block_on(effectful(Guard("argument")).run()), Ok(17));
+        let effectful = DROPPED.with(RefCell::take);
+
+        assert_eq!(native, ["local", "temporary", "argument"]);
+        assert_eq!(effectful, native);
+    }
+
+    #[test]
+    fn effectful_functions_can_borrow_their_arguments() {
+        let text = String::from(" text ");
+        let trimmed = {
+            let longer = block_on(longer(&text, &String::from("other")).run());
+            assert_eq!(longer, Ok(6));
+            block_on(trim(&text).run())
+        };
+
+        assert_eq!(trimmed, Ok("text"));
     }
 
     #[test]

@@ -87,6 +87,7 @@ extern crate std;
 mod computation;
 mod effect;
 mod environment;
+mod outcome;
 
 pub use computation::Computation;
 pub use effect::Effect;
@@ -165,6 +166,15 @@ pub use environment::{Provides, Service};
 /// The generated code refers to `::efekt`. If `Cargo.toml` gives this crate another name, such as
 /// `fx`, add `extern crate fx as efekt;` to the crate root.
 pub use efekt_macros::Environment;
+
+/// What generated code refers to. It is not part of the interface of this crate.
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::outcome::Outcome;
+}
+
+/// Turns an `async fn` that returns a [`Result`] into a function that returns an [`Effect`].
+pub use efekt_macros::effect;
 
 /// Declares a service, which environments provide and effects require.
 ///

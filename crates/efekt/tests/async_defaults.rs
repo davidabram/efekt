@@ -1,42 +1,16 @@
 //! Compares default methods of `#[service(send)]` with the `async fn` that they are written as.
 
+mod common;
+
 use std::error::Error;
 use std::fmt::{self, Display};
 use std::future::pending;
-use std::pin::{Pin, pin};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::task::{Context, Waker};
+use std::pin::Pin;
+use std::sync::{Arc, MutexGuard};
 
+use common::{Drops, Guard, Log, observe};
 use efekt::service;
 use pollster::block_on;
-
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<&'static str>>>);
-
-impl Log {
-    fn guard(&self, name: &'static str) -> Guard {
-        Guard {
-            name,
-            log: self.clone(),
-        }
-    }
-
-    fn take(&self) -> Vec<&'static str> {
-        std::mem::take(&mut self.0.lock().unwrap())
-    }
-}
-
-/// Records its name when it is dropped.
-struct Guard {
-    name: &'static str,
-    log: Log,
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        self.log.0.lock().unwrap().push(self.name);
-    }
-}
 
 struct Token {
     guard: Guard,
@@ -56,43 +30,6 @@ impl Token {
             guard: log.guard("other"),
             _field: log.guard("other.field"),
         }
-    }
-}
-
-/// What was dropped at each stage in the life of a future.
-#[derive(Debug, PartialEq)]
-struct Drops {
-    constructed: Vec<&'static str>,
-    dropped_unpolled: Vec<&'static str>,
-    completed: Vec<&'static str>,
-    suspended: Vec<&'static str>,
-    dropped_suspended: Vec<&'static str>,
-}
-
-/// Observes the futures of a method whose argument decides whether it suspends forever.
-fn observe<F: Future<Output = ()>>(log: &Log, call: impl Fn(bool) -> F) -> Drops {
-    let future = call(false);
-    let constructed = log.take();
-    drop(future);
-    let dropped_unpolled = log.take();
-
-    block_on(call(false));
-    let completed = log.take();
-
-    let suspended = {
-        let mut future = pin!(call(true));
-        let mut context = Context::from_waker(Waker::noop());
-        assert!(future.as_mut().poll(&mut context).is_pending());
-        log.take()
-    };
-    let dropped_suspended = log.take();
-
-    Drops {
-        constructed,
-        dropped_unpolled,
-        completed,
-        suspended,
-        dropped_suspended,
     }
 }
 

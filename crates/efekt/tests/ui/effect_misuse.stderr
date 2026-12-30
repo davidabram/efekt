@@ -1,0 +1,59 @@
+error: #[effect] expects an `async fn`
+ --> tests/ui/effect_misuse.rs:4:1
+  |
+4 | fn not_async() -> Result<(), ()> {
+  | ^^
+
+error: an effectful function returns a `Result<A, E>`
+ --> tests/ui/effect_misuse.rs:9:10
+  |
+9 | async fn no_return_type() {}
+  |          ^^^^^^^^^^^^^^
+
+error: an effectful function returns a `Result<A, E>`
+  --> tests/ui/effect_misuse.rs:12:21
+   |
+12 | async fn tuple() -> (u64, u64) {
+   |                     ^^^^^^^^^^
+
+error: #[effect] does not support methods with a receiver
+  --> tests/ui/effect_misuse.rs:20:23
+   |
+20 |     async fn receiver(&self) -> Result<(), ()> {
+   |                       ^^^^^
+
+error: #[effect] does not support `extern` functions
+  --> tests/ui/effect_misuse.rs:26:7
+   |
+26 | async extern "C" fn foreign() -> Result<(), ()> {
+   |       ^^^^^^^^^^
+
+error: expected `fn`
+  --> tests/ui/effect_misuse.rs:31:1
+   |
+31 | struct NotAFunction;
+   | ^^^^^^
+
+error: unsupported effect option; expected `env = "..."`
+  --> tests/ui/effect_misuse.rs:33:10
+   |
+33 | #[effect(send)]
+   |          ^^^^
+
+error: `1st` does not name an environment; expected a variable, as in `ctx`, or a variable and a type parameter, as in `ctx: R`
+  --> tests/ui/effect_misuse.rs:38:16
+   |
+38 | #[effect(env = "1st")]
+   |                ^^^^^
+
+error: `R` is not a type parameter of this function
+  --> tests/ui/effect_misuse.rs:43:16
+   |
+43 | #[effect(env = "env: R")]
+   |                ^^^^^^^^
+
+error: `id` is also the name of the environment; choose another one with `#[effect(env = "...")]`
+  --> tests/ui/effect_misuse.rs:49:35
+   |
+49 | async fn conflicting_environment((id, _): (u64, u64)) -> Result<u64, ()> {
+   |                                   ^^

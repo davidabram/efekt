@@ -1,0 +1,415 @@
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, format_ident, quote};
+use syn::parse::{Parse, ParseStream, Parser};
+use syn::visit_mut::{self, VisitMut};
+use syn::{
+    Error, FnArg, GenericArgument, Ident, ItemFn, LitStr, PatIdent, PathArguments, ReturnType,
+    Signature, Token, Type, parse_quote,
+};
+
+use crate::capture;
+
+pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
+    let result = match (Options::parse(options), syn::parse2(item)) {
+        (Ok(options), Ok(function)) => expand_function(options, function),
+        (Err(mut error), Err(other)) => {
+            error.combine(other);
+            Err(error)
+        }
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    };
+    result.unwrap_or_else(Error::into_compile_error)
+}
+
+#[derive(Default)]
+struct Options {
+    environment: Option<Environment>,
+}
+
+/// How a function refers to its environment.
+struct Environment {
+    /// The variable in the body.
+    variable: Ident,
+    /// The type parameter of the function, if it declares one for the environment.
+    parameter: Option<Ident>,
+}
+
+impl Options {
+    fn parse(tokens: TokenStream) -> syn::Result<Self> {
+        let mut options = Self::default();
+        let parser = syn::meta::parser(|option| {
+            if !option.path.is_ident("env") {
+                return Err(option.error("unsupported effect option; expected `env = \"...\"`"));
+            }
+            let value: LitStr = option.value()?.parse()?;
+            let environment = value.parse().map_err(|_| {
+                let message = format!(
+                    "`{}` does not name an environment; expected a variable, as in `ctx`, or a \
+                     variable and a type parameter, as in `ctx: R`",
+                    value.value(),
+                );
+                Error::new(value.span(), message)
+            })?;
+            if options.environment.replace(environment).is_some() {
+                return Err(option.error("`env` is set more than once"));
+            }
+            Ok(())
+        });
+        parser.parse2(tokens)?;
+        Ok(options)
+    }
+}
+
+impl Parse for Environment {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let variable = input.parse()?;
+        let colon: Option<Token![:]> = input.parse()?;
+        let parameter = colon.map(|_| input.parse()).transpose()?;
+        Ok(Self {
+            variable,
+            parameter,
+        })
+    }
+}
+
+fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStream> {
+    let ItemFn {
+        attrs,
+        vis,
+        mut sig,
+        mut block,
+        ..
+    } = function;
+    check_signature(&sig)?;
+    let Outcome {
+        result,
+        output,
+        error,
+    } = Outcome::parse(&sig)?;
+    if let Some(environment) = &options.environment {
+        check_environment(environment, &mut sig)?;
+    }
+    let (variable, parameter) = match options.environment {
+        Some(environment) => (environment.variable, environment.parameter),
+        None => (Ident::new("env", Span::call_site()), None),
+    };
+    let environment = parameter.unwrap_or_else(|| {
+        let parameter = format_ident!("__Env");
+        sig.generics.params.push(parse_quote!(#parameter));
+        parameter
+    });
+
+    sig.asyncness = None;
+    sig.output = parse_quote! {
+        -> ::efekt::Effect<
+            impl ::efekt::Computation<#environment, Output = #output, Error = #error>
+        >
+    };
+    let parameters = sig.inputs.iter_mut().enumerate();
+    let moves = parameters.filter_map(|(index, parameter)| match parameter {
+        FnArg::Typed(parameter) => Some(capture::parameter(index, parameter)),
+        FnArg::Receiver(_) => None,
+    });
+    let moves: TokenStream = moves.collect();
+    let body = capture::isolate(&mut block, &result);
+    let shared = Ident::new("environment", Span::mixed_site());
+
+    Ok(quote! {
+        #(#attrs)*
+        #vis #sig {
+            ::efekt::Effect::from_env(async move |#shared: &#environment| -> #result {
+                #[allow(unused_variables)]
+                let #variable = #shared;
+                #moves
+                #body
+            })
+        }
+    })
+}
+
+fn check_signature(signature: &Signature) -> syn::Result<()> {
+    let unsupported = |tokens: &dyn ToTokens, message| Err(Error::new_spanned(tokens, message));
+    if let Some(constness) = &signature.constness {
+        return unsupported(constness, "#[effect] does not support `const fn`");
+    }
+    if signature.asyncness.is_none() {
+        return unsupported(&signature.fn_token, "#[effect] expects an `async fn`");
+    }
+    if let Some(abi) = &signature.abi {
+        return unsupported(abi, "#[effect] does not support `extern` functions");
+    }
+    if let Some(receiver) = signature.receiver() {
+        return unsupported(
+            receiver,
+            "#[effect] does not support methods with a receiver",
+        );
+    }
+    Ok(())
+}
+
+fn check_environment(environment: &Environment, signature: &mut Signature) -> syn::Result<()> {
+    if let Some(parameter) = &environment.parameter {
+        let mut declared = signature.generics.type_params();
+        if !declared.any(|declared| declared.ident == *parameter) {
+            let message = format!("`{parameter}` is not a type parameter of this function");
+            return Err(Error::new(parameter.span(), message));
+        }
+    }
+    let mut conflict = Conflict {
+        variable: &environment.variable,
+        error: None,
+    };
+    conflict.visit_signature_mut(signature);
+    conflict.error.map_or(Ok(()), Err)
+}
+
+/// Finds a function parameter that would hide the environment.
+struct Conflict<'a> {
+    variable: &'a Ident,
+    error: Option<Error>,
+}
+
+impl VisitMut for Conflict<'_> {
+    fn visit_pat_ident_mut(&mut self, pattern: &mut PatIdent) {
+        if pattern.ident == *self.variable {
+            let message = format!(
+                "`{}` is also the name of the environment; choose another one with \
+                 `#[effect(env = \"...\")]`",
+                self.variable,
+            );
+            self.error = Some(Error::new(pattern.ident.span(), message));
+        }
+        visit_mut::visit_pat_ident_mut(self, pattern);
+    }
+}
+
+/// The type that a function returns, and its parts.
+struct Outcome {
+    result: Type,
+    output: TokenStream,
+    error: TokenStream,
+}
+
+impl Outcome {
+    fn parse(signature: &Signature) -> syn::Result<Self> {
+        let expected = "an effectful function returns a `Result<A, E>`";
+        let ReturnType::Type(_, declared) = &signature.output else {
+            return Err(Error::new_spanned(&signature.ident, expected));
+        };
+        let mut declared = &**declared;
+        while let Type::Group(group) = declared {
+            declared = &group.elem;
+        }
+        let Type::Path(path) = declared else {
+            return Err(Error::new_spanned(declared, expected));
+        };
+
+        if let Some(last) = path.path.segments.last()
+            && last.ident == "Result"
+            && let PathArguments::AngleBracketed(arguments) = &last.arguments
+            && let [GenericArgument::Type(output), GenericArgument::Type(error)] =
+                &*arguments.args.iter().collect::<Vec<_>>()
+        {
+            let mut result = declared.clone();
+            capture::ElideImplTrait.visit_type_mut(&mut result);
+            return Ok(Self {
+                result,
+                output: output.to_token_stream(),
+                error: error.to_token_stream(),
+            });
+        }
+
+        let output = quote!(<#declared as ::efekt::__private::Outcome>::Output);
+        let error = quote!(<#declared as ::efekt::__private::Outcome>::Error);
+        Ok(Self {
+            result: parse_quote!(::core::result::Result<#output, #error>),
+            output,
+            error,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::environment::compact;
+
+    fn message(options: TokenStream, item: TokenStream) -> String {
+        match (Options::parse(options), syn::parse2(item)) {
+            (Ok(options), Ok(function)) => expand_function(options, function).err(),
+            (Err(error), _) | (_, Err(error)) => Some(error),
+        }
+        .expect("the macro should reject this")
+        .to_string()
+    }
+
+    #[test]
+    fn a_function_returns_an_effect_that_owns_its_arguments() {
+        let actual = expand(
+            TokenStream::new(),
+            quote! {
+                #[doc = "Loads a user."]
+                #[inline]
+                pub(crate) async fn load<'a, T, const N: usize>(
+                    mut id: u64,
+                    _: Guard,
+                    #[cfg(test)] (a, b): Pair<'a, N>,
+                ) -> Result<User<T>, LoadError>
+                where
+                    T: Copy,
+                {
+                    find(id).await
+                }
+            },
+        );
+        let expected = quote! {
+            #[doc = "Loads a user."]
+            #[inline]
+            pub(crate) fn load<'a, T, const N: usize, __Env>(
+                id: u64,
+                __parameter1: Guard,
+                #[cfg(test)] __parameter2: Pair<'a, N>,
+            ) -> ::efekt::Effect<
+                impl ::efekt::Computation<__Env, Output = User<T>, Error = LoadError>
+            >
+            where
+                T: Copy,
+            {
+                ::efekt::Effect::from_env(async move |environment: &__Env| -> Result<User<T>, LoadError> {
+                    #[allow(unused_variables)]
+                    let env = environment;
+                    let mut id = id;
+                    let __parameter1 = __parameter1;
+                    let _ = __parameter1;
+                    #[cfg(test)]
+                    let __parameter2 = __parameter2;
+                    #[cfg(test)]
+                    let (a, b) = __parameter2;
+                    let result: Result<User<T>, LoadError> = match () {
+                        () => { find(id).await }
+                    };
+                    #[allow(unreachable_code)]
+                    return result;
+                })
+            }
+        };
+
+        assert_eq!(compact(actual), compact(expected));
+    }
+
+    #[test]
+    fn a_function_can_name_its_environment() {
+        let function = quote!(
+            async fn count<T, R: Copy>() -> Result<u64, ()> {
+                Ok(1)
+            }
+        );
+        let named = compact(expand(quote!(env = "ctx"), function.clone()));
+        let typed = compact(expand(quote!(env = "ctx: R"), function));
+
+        assert!(named.contains("fncount<T,R:Copy,__Env>()"));
+        assert!(named.contains("letctx=environment;"));
+        assert!(typed.contains("fncount<T,R:Copy>()"));
+        assert!(typed.contains("impl::efekt::Computation<R,"));
+        assert!(typed.contains("|environment:&R|"));
+        assert!(typed.contains("letctx=environment;"));
+    }
+
+    #[test]
+    fn the_output_and_the_error_come_from_the_return_type() {
+        let outcome = |output: TokenStream| {
+            let function: ItemFn = parse_quote!(async fn run() -> #output {});
+            let outcome = Outcome::parse(&function.sig).unwrap();
+            [outcome.output, outcome.error].map(compact)
+        };
+
+        for path in [
+            quote!(Result),
+            quote!(core::result::Result),
+            quote!(::std::result::Result),
+        ] {
+            assert_eq!(outcome(quote!(#path<(A, B), E>)), ["(A,B)", "E"]);
+        }
+        for alias in [quote!(io::Result<A>), quote!(Outcome<A, E>), quote!(Done)] {
+            let expected = ["Output", "Error"].map(|part| {
+                let part = format_ident!("{part}");
+                compact(quote!(<#alias as ::efekt::__private::Outcome>::#part))
+            });
+            assert_eq!(outcome(alias), expected);
+        }
+    }
+
+    #[test]
+    fn unsupported_functions_are_rejected() {
+        let supported = quote!(
+            async fn run(id: u64) -> Result<(), ()> {
+                Ok(())
+            }
+        );
+
+        for (item, expected) in [
+            (
+                quote!(
+                    fn run() -> Result<(), ()> {}
+                ),
+                "an `async fn`",
+            ),
+            (
+                quote!(
+                    const async fn run() -> Result<(), ()> {}
+                ),
+                "`const fn`",
+            ),
+            (
+                quote!(
+                    async extern "C" fn run() -> Result<(), ()> {}
+                ),
+                "`extern`",
+            ),
+            (
+                quote!(
+                    async fn run(&self) -> Result<(), ()> {}
+                ),
+                "a receiver",
+            ),
+            (
+                quote!(
+                    async fn run() {}
+                ),
+                "returns a `Result<A, E>`",
+            ),
+            (
+                quote!(
+                    async fn run() -> (u8, u8) {}
+                ),
+                "returns a `Result<A, E>`",
+            ),
+            (
+                quote!(
+                    struct Run;
+                ),
+                "expected `fn`",
+            ),
+        ] {
+            let actual = message(TokenStream::new(), item);
+            assert!(actual.contains(expected), "{actual}");
+        }
+        for (options, expected) in [
+            (quote!(send), "unsupported effect option"),
+            (quote!(env), "expected `=`"),
+            (quote!(env = ctx), "expected string literal"),
+            (quote!(env = "1"), "`1` does not name an environment"),
+            (quote!(env = "self"), "`self` does not name an environment"),
+            (quote!(env = "a b"), "`a b` does not name an environment"),
+            (quote!(env = "a", env = "b"), "more than once"),
+            (quote!(env = "ctx: R"), "`R` is not a type parameter"),
+            (
+                quote!(env = "id"),
+                "`id` is also the name of the environment",
+            ),
+        ] {
+            let actual = message(options, supported.clone());
+            assert!(actual.contains(expected), "{actual}");
+        }
+    }
+}
