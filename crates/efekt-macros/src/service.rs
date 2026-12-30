@@ -5,8 +5,8 @@ use quote::{format_ident, quote};
 use syn::parse::Parser;
 use syn::{
     Attribute, Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent,
-    PatType, PathArguments, PathSegment, Receiver, ReceiverKind, ReturnType, TraitItem,
-    TraitItemFn, Type, parse_quote, parse_quote_spanned,
+    PatType, PathArguments, Receiver, ReceiverKind, ReturnType, TraitItem, TraitItemFn, Type,
+    TypePath, parse_quote, parse_quote_spanned,
 };
 
 use crate::names::Names;
@@ -177,7 +177,10 @@ fn promise_send(method: &mut TraitItemFn) {
         -> impl ::core::future::Future<Output = #output> + ::core::marker::Send
     };
     if let Some(body) = &mut method.default {
-        let receiver = method.sig.receiver().filter(|receiver| is_owned(receiver));
+        let receiver = method
+            .sig
+            .receiver()
+            .filter(|receiver| owns_service(receiver));
         if let Some(span) = receiver.map(|receiver| receiver.self_token.span) {
             let bounds = &mut method.sig.generics.make_where_clause().predicates;
             bounds.push(parse_quote_spanned!(span=> Self: ::core::marker::Send));
@@ -206,23 +209,49 @@ fn is_owned(receiver: &Receiver) -> bool {
     }
 }
 
+/// Returns whether a future that owns the receiver is `Send` only if the service is.
+///
+/// Behind a shared reference, as in `Arc<&Self>`, it is enough that the service is `Sync`.
+fn owns_service(receiver: &Receiver) -> bool {
+    is_owned(receiver)
+        && !matches!(&receiver.kind, ReceiverKind::Typed(_, ty) if has_shared_reference(ty))
+}
+
 /// Returns whether the type of a receiver is a reference or a pinned reference.
 fn is_borrowed(ty: &Type) -> bool {
+    let is_pin = |path: &TypePath| {
+        let last = path.path.segments.last();
+        last.is_some_and(|segment| segment.ident == "Pin")
+    };
     match ty {
         Type::Reference(_) => true,
-        Type::Group(group) => is_borrowed(&group.elem),
-        Type::Paren(paren) => is_borrowed(&paren.elem),
-        Type::Path(path) => match path.path.segments.last() {
-            Some(PathSegment {
-                ident,
-                arguments: PathArguments::AngleBracketed(pointer),
-            }) if ident == "Pin" => pointer
-                .args
-                .iter()
-                .any(|argument| matches!(argument, GenericArgument::Type(ty) if is_borrowed(ty))),
-            _ => false,
+        Type::Path(path) if !is_pin(path) => false,
+        _ => target(ty).is_some_and(is_borrowed),
+    }
+}
+
+/// Returns whether the type of a receiver reaches the service through a shared reference.
+fn has_shared_reference(ty: &Type) -> bool {
+    matches!(ty, Type::Reference(reference) if reference.mutability.is_none())
+        || target(ty).is_some_and(has_shared_reference)
+}
+
+/// Returns the type that the type of a receiver points to, such as `Self` for `Arc<Self>`.
+fn target(ty: &Type) -> Option<&Type> {
+    match ty {
+        Type::Reference(reference) => Some(&reference.elem),
+        Type::Group(group) => Some(&group.elem),
+        Type::Paren(paren) => Some(&paren.elem),
+        Type::Path(path) => match &path.path.segments.last()?.arguments {
+            PathArguments::AngleBracketed(arguments) => {
+                arguments.args.iter().find_map(|argument| match argument {
+                    GenericArgument::Type(ty) => Some(ty),
+                    _ => None,
+                })
+            }
+            _ => None,
         },
-        _ => false,
+        _ => None,
     }
 }
 
@@ -490,6 +519,44 @@ mod tests {
         };
 
         assert_eq!(actual, compact(expected));
+    }
+
+    #[test]
+    fn a_receiver_requires_a_send_service_only_if_it_owns_it() {
+        let receiver = |tokens| match syn::parse2(tokens).unwrap() {
+            FnArg::Receiver(receiver) => (is_owned(&receiver), owns_service(&receiver)),
+            FnArg::Typed(_) => panic!("expected a receiver"),
+        };
+
+        for owned in [
+            quote!(self),
+            quote!(mut self),
+            quote!(self: Self),
+            quote!(self: Arc<Self>),
+            quote!(self: ::std::sync::Arc<Self>),
+            quote!(self: Pin<Arc<Self>>),
+            quote!(self: Arc<&mut Self>),
+        ] {
+            assert_eq!(receiver(owned.clone()), (true, true), "{owned}");
+        }
+        for shared in [
+            quote!(self: Arc<&Self>),
+            quote!(self: Arc<Pin<&Self>>),
+            quote!(self: Pin<Arc<&'a Self>>),
+        ] {
+            assert_eq!(receiver(shared.clone()), (true, false), "{shared}");
+        }
+        for borrowed in [
+            quote!(&self),
+            quote!(&mut self),
+            quote!(self: &Self),
+            quote!(self: (&Self)),
+            quote!(self: &Arc<Self>),
+            quote!(self: Pin<&mut Self>),
+            quote!(self: ::core::pin::Pin<&Self>),
+        ] {
+            assert_eq!(receiver(borrowed.clone()), (false, false), "{borrowed}");
+        }
     }
 
     #[test]

@@ -377,6 +377,14 @@ trait Borrow {
     }
 
     async fn pinned_mutably(self: Pin<&mut Self>) {}
+
+    #[expect(clippy::redundant_allocation)]
+    async fn counted(self: Arc<&Self>) -> u8 {
+        self.value()
+    }
+
+    #[expect(clippy::redundant_allocation)]
+    async fn counted_unused(self: Arc<&Self>) {}
 }
 
 struct SyncOnly(Option<MutexGuard<'static, ()>>);
@@ -393,6 +401,14 @@ fn a_method_that_borrows_its_receiver_does_not_require_a_send_service() {
 
     assert_eq!(block_on(service.borrowed()), 1);
     assert_eq!(block_on(Pin::new(&service).pinned()), 1);
+    assert_eq!(block_on(Arc::new(&service).counted()), 1);
+
+    let shared = Arc::new(&service);
+    let future = Arc::clone(&shared).counted_unused();
+    assert_eq!(Arc::strong_count(&shared), 2);
+    drop(future);
+    assert_eq!(Arc::strong_count(&shared), 1);
+
     block_on(Pin::new(&mut service).pinned_mutably());
 }
 
