@@ -1,0 +1,23 @@
+error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
+  --> tests/ui/graded_compound_assignment_order.rs:21:46
+   |
+21 |         a[if skip { break 'end } else { 0 }] += env.database().read().await?;
+   |                                              ^^
+
+error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
+  --> tests/ui/graded_compound_assignment_order.rs:33:46
+   |
+33 |         a[if skip { break 'end } else { 0 }] += env.database().read().await?;
+   |                                              ^^
+
+error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
+  --> tests/ui/graded_compound_assignment_order.rs:45:50
+   |
+45 |         a[env.database().read().await? as usize] += if skip { break 'end } else { 1 };
+   |                                                  ^^
+
+error: cannot establish the order of effects in this compound assignment, because the types decide which operand is evaluated first; evaluate the operands in separate statements
+  --> tests/ui/graded_compound_assignment_order.rs:55:26
+   |
+55 |     a[panic!() as usize] += env.database().read().await?;
+   |                          ^^

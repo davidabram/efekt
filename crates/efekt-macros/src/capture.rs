@@ -5,6 +5,7 @@ use std::mem;
 
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, TokenStreamExt, quote};
+use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Expr, ExprReturn, Ident, Item, Pat, PatIdent, PatType, Type, parse_quote,
@@ -111,15 +112,19 @@ pub fn parameter(index: usize, parameter: &mut PatType) -> TokenStream {
 
 /// Returns whether an attribute can remove a parameter, and has to remove its uses as well.
 pub fn is_condition(attribute: &Attribute) -> bool {
-    ["cfg", "cfg_attr"]
-        .iter()
-        .any(|name| attribute.path().is_ident(name))
+    is_named(attribute, "cfg") || is_named(attribute, "cfg_attr")
+}
+
+/// Returns whether an attribute has a name, which can be a raw identifier.
+pub fn is_named(attribute: &Attribute, name: &str) -> bool {
+    let ident = attribute.path().get_ident();
+    ident.is_some_and(|ident| ident.unraw() == name)
 }
 
 /// Returns whether an attribute sets the level of a lint.
 fn is_lint(attribute: &Attribute) -> bool {
     let levels = ["allow", "deny", "expect", "forbid", "warn"];
-    levels.iter().any(|name| attribute.path().is_ident(name))
+    levels.iter().any(|name| is_named(attribute, name))
 }
 
 /// Replaces `expect` by `allow`, also if the attribute is conditional.

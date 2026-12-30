@@ -119,7 +119,7 @@ fn expand_trait(options: TokenStream, mut service: ItemTrait) -> syn::Result<Tok
     let cfg: Vec<_> = service
         .attrs
         .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg"))
+        .filter(|attribute| capture::is_named(attribute, "cfg"))
         .collect();
     let key_doc = format!("Identifies the [`{name}`] service.");
     let accessor_trait_doc = format!("An environment that provides the [`{name}`] service.");

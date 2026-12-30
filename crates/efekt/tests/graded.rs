@@ -630,3 +630,40 @@ fn a_local_service_can_have_effects() {
     };
     assert_eq!(block_on(count().run_with(&local)), Ok(3));
 }
+
+#[test]
+fn a_fragment_of_a_macro_is_evaluated_as_a_whole() {
+    macro_rules! define {
+        ($condition:expr) => {
+            #[effect]
+            #[requires(Store)]
+            #[effects(Read = exactly(1))]
+            async fn compare() -> Result<bool, ()> {
+                Ok($condition == (env.store().read().await? == 0))
+            }
+        };
+    }
+
+    define!(1 == 1 || 1 == 2);
+
+    let app = App::default();
+    assert_eq!(block_on(compare().run_with(&app)), Ok(false));
+    assert_eq!(app.store.reads.get(), 1);
+}
+
+#[test]
+fn a_compound_assignment_can_have_effects_in_one_of_its_operands() {
+    #[effect]
+    #[requires(Store)]
+    #[cfg_attr(all(), effects(Read = between(1, 2)))]
+    #[cfg_attr(any(), effects())]
+    async fn assign() -> Result<[u32; 2], ()> {
+        let mut numbers = [1, 2];
+        numbers[0] += env.store().read().await?;
+        numbers[env.store().read().await? as usize] <<= 3;
+        Ok(numbers)
+    }
+
+    assert_eq!(observe!(assign()), (1..=2, 0..=0));
+    assert_eq!(block_on(assign().run_with(&App::default())), Ok([2, 16]));
+}

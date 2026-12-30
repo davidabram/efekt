@@ -7,15 +7,20 @@
 //!
 //! Everything that this module cannot follow is an error. Nothing counts as free of effects because
 //! it is not understood.
+//!
+//! [`Tracer`] is the only place that knows which expressions change the control flow, and in which
+//! order the parts of an expression are evaluated. [`Expressions`] finds all expressions without that
+//! knowledge, so that an expression that the tracer overlooks is an error as well.
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Arm, Attribute, BinOp, Block, Error, Expr, ExprBinary, ExprBreak, ExprMatch, Ident, Item,
-    Lifetime, Local, LocalInit, Macro, Pat, PatGuard, Stmt, StmtMacro, parse_quote,
-    parse_quote_spanned,
+    AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprBinary,
+    ExprBreak, ExprConst, ExprGroup, ExprMatch, ExprParen, Ident, Item, Lifetime, Local, LocalInit,
+    Macro, Pat, PatGuard, Stmt, StmtMacro, Type, parse_quote, parse_quote_spanned,
 };
 
 use crate::grade::Grade;
@@ -32,12 +37,13 @@ pub struct Flow {
 impl Flow {
     /// Lets a body record its operations, and describes when it performs them.
     pub fn trace(body: &mut Block, contract: &Grade) -> syn::Result<Self> {
-        let expected = Jumps::count(body);
+        Parenthesize.visit_block_mut(body);
+        let expected = Expressions::count(body);
         let mut tracer = Tracer::default();
         let end = end_of(body);
         tracer.block(body);
         tracer.can_end(end);
-        if tracer.jumps != expected {
+        if tracer.error.is_none() && tracer.expressions != expected {
             let message = "this function contains an expression whose effects cannot be tracked";
             tracer.report(Error::new(Span::call_site(), message));
         }
@@ -128,39 +134,84 @@ fn end_of(body: &Block) -> Place {
     }
 }
 
-/// The parts of a function that decide how often its effects occur.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Jumps {
-    awaits: usize,
-    exits: usize,
-}
+/// Counts the expressions that a function evaluates.
+///
+/// Closures and `async` blocks are not evaluated where they appear, and constants not at all.
+struct Expressions(usize);
 
-impl Jumps {
-    fn count(body: &mut Block) -> Self {
-        let mut jumps = Self::default();
-        jumps.visit_block_mut(body);
-        jumps
-    }
-
-    fn are_in(expression: &mut Expr) -> bool {
-        let mut jumps = Self::default();
-        jumps.visit_expr_mut(expression);
-        jumps != Self::default()
+impl Expressions {
+    fn count(body: &mut Block) -> usize {
+        let mut expressions = Self(0);
+        expressions.visit_block_mut(body);
+        expressions.0
     }
 }
 
-impl VisitMut for Jumps {
+impl VisitMut for Expressions {
     fn visit_expr_mut(&mut self, expression: &mut Expr) {
+        self.0 += 1;
         match expression {
-            Expr::Async(_) | Expr::Closure(_) => return,
-            Expr::Await(_) => self.awaits += 1,
-            Expr::Return(_) | Expr::Try(_) => self.exits += 1,
-            _ => {}
+            Expr::Async(_) | Expr::Closure(_) => {}
+            Expr::Repeat(repetition) => self.visit_expr_mut(&mut repetition.expr),
+            _ => visit_mut::visit_expr_mut(self, expression),
         }
+    }
+
+    fn visit_angle_bracketed_generic_arguments_mut(
+        &mut self,
+        _: &mut AngleBracketedGenericArguments,
+    ) {
+    }
+
+    fn visit_attribute_mut(&mut self, _: &mut Attribute) {}
+
+    fn visit_expr_const_mut(&mut self, _: &mut ExprConst) {}
+
+    fn visit_item_mut(&mut self, _: &mut Item) {}
+
+    fn visit_pat_mut(&mut self, pattern: &mut Pat) {
+        if !matches!(pattern, Pat::Range(_)) {
+            visit_mut::visit_pat_mut(self, pattern);
+        }
+    }
+
+    fn visit_type_mut(&mut self, _: &mut Type) {}
+}
+
+/// Puts the fragments of macros into parentheses.
+///
+/// If a macro inserts `a || b` for `$left` into `$left == c`, it means `(a || b) == c`, and this is
+/// what [`Tracer`] describes. The compiler however forgets the limits of a fragment when it parses
+/// the result of another macro, and would evaluate `a || (b == c)`.
+struct Parenthesize;
+
+impl VisitMut for Parenthesize {
+    fn visit_expr_mut(&mut self, expression: &mut Expr) {
         visit_mut::visit_expr_mut(self, expression);
+        if let Expr::Group(group) = expression
+            && !has_limits(&group.expr)
+        {
+            let ExprGroup {
+                attrs,
+                group_token,
+                expr,
+            } = group;
+            let span = Span::call_site().located_at(group_token.span);
+            let mut parentheses: ExprParen = parse_quote_spanned!(span=> (#expr));
+            parentheses.attrs = std::mem::take(attrs);
+            *expression = Expr::Paren(parentheses);
+        }
     }
 
     fn visit_item_mut(&mut self, _: &mut Item) {}
+}
+
+/// Whether an expression remains the same wherever it is inserted.
+fn has_limits(expression: &Expr) -> bool {
+    matches!(
+        expression,
+        Expr::Array(_) | Expr::Lit(_) | Expr::Paren(_) | Expr::Path(_) | Expr::Tuple(_)
+    )
 }
 
 /// An operation or a `break`, with the conditions under which it is compiled.
@@ -198,7 +249,12 @@ struct Tracer {
     /// The operations in the current loop, including those of its inner loops.
     repeated: Option<Vec<Slot>>,
     labels: Vec<Label>,
-    jumps: Jumps,
+    /// The number of expressions that have been described.
+    expressions: usize,
+    /// The number of places so far where an effect can occur or the control flow can change.
+    events: usize,
+    /// The number of operations so far.
+    awaits: usize,
     error: Option<Error>,
 }
 
@@ -244,6 +300,7 @@ impl Tracer {
     }
 
     fn slot(&mut self, place: Place) -> Slot {
+        self.events += 1;
         let name = names::variable(&format!("slot{}", self.count), Span::call_site());
         self.count += 1;
         let conditions = self.conditions.clone();
@@ -260,12 +317,14 @@ impl Tracer {
 
     /// Requires that the function can end in the current state.
     fn can_end(&mut self, place: Place) {
+        self.events += 1;
         let check = place.call("can_end", &[&state(Span::call_site())]);
         self.emit(&quote!(#check;));
     }
 
     /// Marks the code that follows as not executed.
     fn diverge(&mut self) {
+        self.events += 1;
         let state = state(Span::call_site());
         self.emit(&quote!(let #state = ::efekt::__private::unreachable();));
     }
@@ -378,6 +437,7 @@ impl Tracer {
     }
 
     fn expression(&mut self, expression: &mut Expr) {
+        self.expressions += 1;
         let attributes = attributes(expression).to_vec();
         self.with_conditions(&attributes, |tracer| tracer.evaluate(expression));
     }
@@ -393,7 +453,7 @@ impl Tracer {
                 let span = Place::of(base).first.resolved_at(Span::call_site());
                 *operation.base =
                     parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #name));
-                self.jumps.awaits += 1;
+                self.awaits += 1;
                 match &mut self.repeated {
                     Some(repeated) => repeated.push(slot),
                     None => self.perform("after", &slot),
@@ -451,13 +511,11 @@ impl Tracer {
             Expr::Match(selection) => self.selection(selection),
             Expr::Return(exit) => {
                 self.expressions(exit.expr.as_deref_mut());
-                self.jumps.exits += 1;
                 self.can_end(Place::at(exit.return_token.span));
                 self.diverge();
             }
             Expr::Try(exit) => {
                 self.expression(&mut exit.expr);
-                self.jumps.exits += 1;
                 self.can_end(Place::at(exit.question_token.span));
             }
             Expr::Unsafe(block) => self.block(&mut block.block),
@@ -518,7 +576,6 @@ impl Tracer {
             _ => {
                 let message = "`#[effects]` does not support this kind of expression";
                 self.unsupported(expression, message);
-                self.jumps_of(expression);
             }
         }
     }
@@ -533,34 +590,45 @@ impl Tracer {
                 self.expression(left);
                 self.optional(|tracer| tracer.expression(right));
             }
-            BinOp::AddAssign(_)
-            | BinOp::SubAssign(_)
-            | BinOp::MulAssign(_)
-            | BinOp::DivAssign(_)
-            | BinOp::RemAssign(_)
-            | BinOp::BitXorAssign(_)
-            | BinOp::BitAndAssign(_)
-            | BinOp::BitOrAssign(_)
-            | BinOp::ShlAssign(_)
-            | BinOp::ShrAssign(_)
-                if Jumps::are_in(left) && Jumps::are_in(right) =>
-            {
-                let message = "`#[effects]` cannot tell which side of this assignment is evaluated \
-                               first; bind one of them to a variable before";
-                self.unsupported(op, message);
-                self.jumps_of(left);
-                self.jumps_of(right);
-            }
-            _ => {
+            BinOp::Add(_)
+            | BinOp::Sub(_)
+            | BinOp::Mul(_)
+            | BinOp::Div(_)
+            | BinOp::Rem(_)
+            | BinOp::BitXor(_)
+            | BinOp::BitAnd(_)
+            | BinOp::BitOr(_)
+            | BinOp::Shl(_)
+            | BinOp::Shr(_)
+            | BinOp::Eq(_)
+            | BinOp::Lt(_)
+            | BinOp::Le(_)
+            | BinOp::Ne(_)
+            | BinOp::Ge(_)
+            | BinOp::Gt(_) => {
                 self.expression(left);
                 self.expression(right);
             }
+            _ => self.compound_assignment(left, op, right),
         }
     }
 
-    /// Counts the jumps of an expression that has been reported.
-    fn jumps_of(&mut self, expression: &mut Expr) {
-        self.jumps.visit_expr_mut(expression);
+    /// Describes an assignment such as `a += b`.
+    ///
+    /// The compiler evaluates `b` first if the operator is a primitive one, and `a` if it is not.
+    /// Only the types tell which one it is. The order does not matter if nothing happens in one of
+    /// the operands.
+    fn compound_assignment(&mut self, left: &mut Expr, operator: &BinOp, right: &mut Expr) {
+        let before = self.events;
+        self.expression(left);
+        let between = self.events;
+        self.expression(right);
+        if before != between && between != self.events {
+            let message = "cannot establish the order of effects in this compound assignment, \
+                           because the types decide which operand is evaluated first; evaluate the \
+                           operands in separate statements";
+            self.unsupported(operator, message);
+        }
     }
 
     fn selection(&mut self, selection: &mut ExprMatch) {
@@ -596,10 +664,10 @@ impl Tracer {
         guards.visit_pat_mut(pattern);
         for guard in guards.0 {
             let checks = self.scope(|tracer| {
-                let awaits = tracer.jumps.awaits;
+                let awaits = tracer.awaits;
                 let original = guard.clone();
                 tracer.expression(guard);
-                if tracer.jumps.awaits != awaits {
+                if tracer.awaits != awaits {
                     let message = "`#[effects]` does not support `.await` in a guard; use an `if` \
                                    within the arm instead";
                     tracer.unsupported(&original, message);
@@ -633,14 +701,25 @@ impl Tracer {
     }
 
     /// Describes a `break`, which matters only if it leaves a block that is not a loop.
+    ///
+    /// Several blocks around the `break` can have a label with this name. The innermost one is the
+    /// target, unless one of the names comes from a macro. Names do not tell where they come from, so
+    /// each of these blocks counts as a target.
     fn leave(&mut self, jump: &mut ExprBreak) {
         self.expressions(jump.expr.as_deref_mut());
         if let Some(name) = &jump.label {
             let slot = self.slot(Place::at(name.span()));
-            let mut labels = self.labels.iter_mut().rev();
-            let target = labels.find(|label| label.name.ident == name.ident);
-            if let Some(breaks) = target.and_then(|label| label.breaks.as_mut()) {
-                breaks.push(slot.clone());
+            let mut is_known = false;
+            for label in &mut self.labels {
+                if label.name.ident.unraw() == name.ident.unraw() {
+                    is_known = true;
+                    if let Some(breaks) = &mut label.breaks {
+                        breaks.push(slot.clone());
+                    }
+                }
+            }
+            if !is_known {
+                self.unsupported(name, "`#[effects]` cannot find the label of this `break`");
             }
             let slot = &slot.name;
             let state = state(Span::call_site());
@@ -858,6 +937,128 @@ mod tests {
     }
 
     #[test]
+    fn the_order_of_a_compound_assignment_matters_if_something_happens_in_both_operands() {
+        let expected = "cannot establish the order of effects in this compound assignment, because \
+                        the types decide which operand is evaluated first; evaluate the operands \
+                        in separate statements";
+        let events: [Expr; 7] = [
+            parse_quote!(load().await),
+            parse_quote!(load()?),
+            parse_quote!(return load()),
+            parse_quote!({ break 'block }),
+            parse_quote!(if skip { continue } else { 0 }),
+            parse_quote!(panic!()),
+            parse_quote!(match id {
+                _ if load()? => 1,
+                _ => 2,
+            }),
+        ];
+        let operators: [BinOp; 10] = [
+            parse_quote!(+=),
+            parse_quote!(-=),
+            parse_quote!(*=),
+            parse_quote!(/=),
+            parse_quote!(%=),
+            parse_quote!(^=),
+            parse_quote!(&=),
+            parse_quote!(|=),
+            parse_quote!(<<=),
+            parse_quote!(>>=),
+        ];
+        for operator in operators {
+            for left in &events {
+                for right in &events {
+                    let assignment = quote!(a[#left] #operator #right;);
+                    let body = parse_quote!({ 'block: { #assignment } });
+                    assert_eq!(message(body), expected, "{assignment}");
+                }
+                let _ = calls(parse_quote!({ 'block: { a[#left] #operator f(1); } }));
+                let _ = calls(parse_quote!({ 'block: { a[f(1)] #operator #left; } }));
+            }
+        }
+    }
+
+    #[test]
+    fn a_break_can_leave_every_block_whose_label_has_the_name() {
+        let arrivals = |body| calls(body).iter().filter(|call| **call == "arrive").count();
+        assert_eq!(
+            arrivals(parse_quote!({
+                'a: {
+                    'b: {
+                        break 'a;
+                    }
+                }
+            })),
+            1
+        );
+        assert_eq!(
+            arrivals(parse_quote!({
+                'a: {
+                    'a: {
+                        break 'a;
+                    }
+                }
+            })),
+            2
+        );
+        assert_eq!(
+            arrivals(parse_quote!({
+                'r#a: {
+                    break 'a;
+                }
+            })),
+            1
+        );
+        assert_eq!(
+            arrivals(parse_quote!({
+                'a: {
+                    'a: loop {
+                        break 'r#a;
+                    }
+                }
+            })),
+            1
+        );
+        assert_eq!(
+            message(parse_quote!({
+                'a: {
+                    break 'b;
+                }
+            })),
+            "`#[effects]` cannot find the label of this `break`",
+        );
+    }
+
+    #[test]
+    fn a_fragment_of_a_macro_keeps_its_limits() {
+        let fragment = |expression: TokenStream| {
+            TokenTree::Group(proc_macro2::Group::new(
+                proc_macro2::Delimiter::None,
+                expression,
+            ))
+        };
+        let or = fragment(quote!(a || b));
+        let nested = fragment(quote!(#or));
+        let name = fragment(quote!(a));
+        let branch = fragment(quote!(if a {
+            b
+        }));
+        let body = parse_quote!({ #or == c; #nested == c; #name == c; #branch });
+        assert_eq!(rewritten(body), "{(a||b)==c;(a||b)==c;a==c;(ifa{b})}");
+    }
+
+    #[test]
+    fn an_expression_that_is_overlooked_is_an_error() {
+        let mut body: Block = parse_quote!({
+            let [x, 0..=9, ref y] = f::<{ g() }>([h(); { i() }], || j(), async { k() }) else {
+                return S { l: m(), ..n() };
+            };
+        });
+        assert_eq!(Expressions::count(&mut body), 14);
+        assert!(trace(body).is_ok());
+    }
+
+    #[test]
     fn what_cannot_be_followed_is_an_error() {
         let expected = "`#[effects]` does not support `.await` in a guard; use an `if` within the \
                         arm instead";
@@ -868,13 +1069,6 @@ mod tests {
             }
         });
         assert_eq!(message(guard), expected);
-
-        let expected = "`#[effects]` cannot tell which side of this assignment is evaluated first; \
-                        bind one of them to a variable before";
-        assert_eq!(
-            message(parse_quote!({ *place().await += load().await })),
-            expected
-        );
 
         let expected = "`#[effects]` does not support this kind of expression";
         let mut verbatim: Block = parse_quote!({});
