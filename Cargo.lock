@@ -3,6 +3,38 @@
 version = 4
 
 [[package]]
+name = "application"
+version = "0.1.0"
+dependencies = [
+ "domain",
+ "efekt",
+ "services",
+]
+
+[[package]]
+name = "consumer"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "efekt",
+ "effect-labels",
+ "pollster",
+ "services",
+ "tokio",
+ "trybuild",
+]
+
+[[package]]
+name = "domain"
+version = "0.1.0"
+dependencies = [
+ "efekt",
+ "effect-labels",
+ "services",
+]
+
+[[package]]
 name = "edition-2021"
 version = "0.1.0"
 dependencies = [
@@ -29,6 +61,10 @@ dependencies = [
  "quote",
  "syn",
 ]
+
+[[package]]
+name = "effect-labels"
+version = "0.1.0"
 
 [[package]]
 name = "equivalent"
@@ -164,6 +200,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "services"
+version = "0.1.0"
+dependencies = [
+ "efekt",
+ "effect-labels",
 ]
 
 [[package]]

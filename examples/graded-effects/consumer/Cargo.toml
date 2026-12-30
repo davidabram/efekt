@@ -1,0 +1,23 @@
+[package]
+name = "consumer"
+description = "A program that knows the services only through other crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+application = { path = "../application" }
+efekt = { workspace = true, features = ["alloc"] }
+pollster.workspace = true
+
+[dev-dependencies]
+domain = { path = "../domain" }
+effect-labels = { path = "../effect-labels" }
+services = { path = "../services" }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+trybuild.workspace = true
+
+[lints]
+workspace = true

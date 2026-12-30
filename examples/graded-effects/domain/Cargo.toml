@@ -1,0 +1,16 @@
+[package]
+name = "domain"
+description = "Effectful functions with contracts, in a crate that renames efekt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+effect-labels = { path = "../effect-labels" }
+fx = { package = "efekt", path = "../../../crates/efekt" }
+services = { path = "../services" }
+
+[lints]
+workspace = true

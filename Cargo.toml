@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*"]
+members = [
+    "crates/*",
+    "examples/edition-2021",
+    "examples/graded-effects/*",
+    "examples/renamed-dependency",
+    "examples/user-activation",
+]
 exclude = ["verification"]
 
 [workspace.package]

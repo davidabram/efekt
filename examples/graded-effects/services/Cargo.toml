@@ -1,0 +1,15 @@
+[package]
+name = "services"
+description = "Services that declare their effects"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+effect-labels = { path = "../effect-labels" }
+efekt.workspace = true
+
+[lints]
+workspace = true

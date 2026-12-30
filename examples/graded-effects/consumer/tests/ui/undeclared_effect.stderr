@@ -1,0 +1,26 @@
+error[E0277]: undeclared effect: `Network` is not part of the contract of this function
+  --> tests/ui/undeclared_effect.rs:11:36
+   |
+11 |     application::activate_user(id).await?;
+   |                                    ^^^^^ performs `Network`
+   |
+   = help: the trait `grade::flow::Record<Network, Times<0>, Times<1>, _>` is not implemented for `()`
+   = note: a contract forbids every effect that it does not list; add `Network` to `#[effects(...)]`
+help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | / impl<L, B, Min, Max, Least, Greatest, T> Record<L, Least, Greatest, Here>
+   | |     for (Tally<L, B, Min, Max>, T)
+   | | where
+   | |     L: ?Sized,
+   | |     Min: Add<Least>,
+   | |     Max: Add<Greatest>,
+   | |_______________________^ `(grade::flow::Tally<L, B, Min, Max>, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::Here>`
+...
+   | / impl<L, H, Least, Greatest, T, I> Record<L, Least, Greatest, There<I>> for (H, T)
+   | | where
+   | |     L: ?Sized,
+   | |     T: Record<L, Least, Greatest, I>,
+   | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
+   = note: required for `(grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ())` to implement `grade::flow::Record<Network, Times<0>, Times<1>, grade::flow::There<_>>`
+   = note: required for `(Occurs<Network, AtMost<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<1>, Times<2>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<1>>, (grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ()))), grade::flow::Once, (grade::flow::There<grade::flow::There<grade::flow::There<_>>>, ())>`

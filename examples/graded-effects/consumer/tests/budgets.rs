@@ -1,0 +1,123 @@
+//! Compares the contracts of other crates with what their functions do on a multithreaded executor.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use application::Env;
+use application::services::{Database, Mailer, ServiceError, User};
+use tokio::runtime::Runtime;
+
+#[derive(Default)]
+struct Counts {
+    reads: AtomicUsize,
+    writes: AtomicUsize,
+    emails: AtomicUsize,
+}
+
+impl Counts {
+    fn take(&self) -> [usize; 3] {
+        [&self.reads, &self.writes, &self.emails].map(|count| count.swap(0, Ordering::Relaxed))
+    }
+}
+
+/// Fails for a while, and suspends before each answer.
+#[derive(Clone, Default)]
+struct Unreliable {
+    counts: Arc<Counts>,
+    failures: usize,
+}
+
+impl Unreliable {
+    async fn answer<T>(&self, count: &AtomicUsize, value: T) -> Result<T, ServiceError> {
+        let previous = count.fetch_add(1, Ordering::Relaxed);
+        tokio::task::yield_now().await;
+        if previous < self.failures {
+            Err(ServiceError::Unavailable)
+        } else {
+            Ok(value)
+        }
+    }
+}
+
+impl Database for Unreliable {
+    async fn find_user(&self, id: u64) -> Result<User, ServiceError> {
+        let active = id == 0;
+        self.answer(&self.counts.reads, User { id, active }).await
+    }
+
+    async fn save_user(&self, _: &User) -> Result<(), ServiceError> {
+        self.answer(&self.counts.writes, ()).await
+    }
+
+    async fn count_changes(&self, _: u64) -> Result<usize, ServiceError> {
+        Ok(0)
+    }
+
+    async fn clean_up(&self) -> Result<(), ServiceError> {
+        Ok(())
+    }
+}
+
+impl Mailer for Unreliable {
+    async fn send_welcome(&self, _: &User) -> Result<(), ServiceError> {
+        self.answer(&self.counts.emails, ()).await
+    }
+}
+
+#[test]
+fn a_spawned_workflow_stays_within_its_budget() {
+    let cases = [
+        (
+            0,
+            1,
+            Ok(User {
+                id: 1,
+                active: true,
+            }),
+            [1, 1, 1],
+        ),
+        (
+            0,
+            0,
+            Ok(User {
+                id: 0,
+                active: true,
+            }),
+            [1, 0, 0],
+        ),
+        (1, 1, Err(ServiceError::Unavailable), [2, 1, 0]),
+        (2, 1, Err(ServiceError::Unavailable), [2, 0, 0]),
+    ];
+    let runtime = Runtime::new().unwrap();
+    for (failures, id, expected, counts) in cases {
+        let service = Unreliable {
+            failures,
+            ..Unreliable::default()
+        };
+        let env = Arc::new(Env {
+            database: service.clone(),
+            mailer: service.clone(),
+        });
+        let task = runtime.spawn(application::activate_user(id).run_with(Arc::clone(&env)));
+        assert_eq!(runtime.block_on(task).unwrap(), expected);
+        assert_eq!(service.counts.take(), counts);
+    }
+}
+
+#[test]
+fn combinators_stay_within_their_budget() {
+    let runtime = Runtime::new().unwrap();
+    for (failures, counts) in [(0, [1, 1, 0]), (1, [1, 0, 0])] {
+        let service = Unreliable {
+            failures,
+            ..Unreliable::default()
+        };
+        let env = Env {
+            database: service.clone(),
+            mailer: (),
+        };
+        let task = runtime.spawn(application::copy_user(1, 2).provide(env).run());
+        assert_eq!(runtime.block_on(task).unwrap().is_ok(), failures == 0);
+        assert_eq!(service.counts.take(), counts);
+    }
+}

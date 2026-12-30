@@ -3,6 +3,8 @@
 //! The edition decides when the temporaries of the last expression in a block are dropped. The
 //! default methods of a service follow the edition of the crate that declares it.
 
+use std::future::Future;
+
 use efekt::{effect, service};
 
 /// Measures text.
@@ -50,6 +52,44 @@ pub async fn measure(text: &str) -> Result<usize, String> {
     }
 }
 
+/// Searches for text.
+pub struct Search;
+
+/// Finds words in a text.
+#[service(send)]
+pub trait Index {
+    /// Returns the position of a word.
+    #[emits(Search)]
+    async fn find(&self, text: &str, word: &str) -> Option<usize> {
+        text.find(word)
+    }
+
+    /// Returns the words of a text. The future borrows both arguments.
+    #[emits(Search = 2)]
+    fn words<'a>(&'a self, text: &'a str) -> impl Future<Output = Vec<&'a str>> + Send + 'a;
+}
+
+/// Finds two words. If the first one is missing, it does not search for the second one.
+#[effect]
+#[requires(Index)]
+#[effects(Search = between(1, 2))]
+pub async fn find_both(text: &str, first: &str, second: &str) -> Result<[usize; 2], String> {
+    let first = env.index().find(text, first).await.ok_or(first)?;
+    let Some(second) = env.index().find(text, second).await else {
+        return Err(second.to_owned());
+    };
+    Ok([first, second])
+}
+
+/// Counts the words of a text.
+#[effect]
+#[requires(Index)]
+#[effects(Search = exactly(2))]
+pub async fn count_words(text: &str) -> Result<usize, String> {
+    let words = env.index().words(text);
+    Ok(words.await.len())
+}
+
 /// Returns the longer text.
 #[effect]
 pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
@@ -72,11 +112,17 @@ mod tests {
     use efekt::{Environment, effect, service};
     use pollster::block_on;
 
-    use super::{Clock, Measure, longer, measure_all, trim};
+    use super::{Clock, Index, Measure, count_words, find_both, longer, measure_all, trim};
 
     impl Measure for () {}
 
     impl Clock for () {}
+
+    impl Index for () {
+        async fn words<'a>(&'a self, text: &'a str) -> Vec<&'a str> {
+            text.split(' ').collect()
+        }
+    }
 
     thread_local! {
         static DROPPED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
@@ -225,5 +271,20 @@ mod tests {
         assert_eq!(block_on(Measure::length(&(), String::from(" text "))), 4);
         assert_eq!(block_on(().after(1)), 43);
         assert_eq!(block_on(().stop()), 42);
+    }
+
+    #[test]
+    fn contracts_work_in_the_2021_edition() {
+        #[derive(Environment)]
+        struct App {
+            #[provides(Index)]
+            index: (),
+        }
+
+        let app = App { index: () };
+        let program = |second| find_both("one two", "one", second).run_with(&app);
+        assert_eq!(block_on(program("two")), Ok([0, 4]));
+        assert_eq!(block_on(program("three")), Err("three".to_owned()));
+        assert_eq!(block_on(count_words("one two").run_with(&app)), Ok(2));
     }
 }

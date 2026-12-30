@@ -1,0 +1,16 @@
+[package]
+name = "application"
+description = "Workflows that build on the contracts of another crate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+domain = { path = "../domain" }
+efekt = { workspace = true, features = ["alloc"] }
+services = { path = "../services" }
+
+[lints]
+workspace = true

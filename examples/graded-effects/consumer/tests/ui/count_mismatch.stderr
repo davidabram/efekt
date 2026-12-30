@@ -1,0 +1,48 @@
+error[E0277]: effect count mismatch: `effect_labels::Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+  --> tests/ui/count_mismatch.rs:11:43
+   |
+11 |     domain::load_pair(first, second).await?;
+   |                                           ^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<effect_labels::Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, Exactly<Times<2>>, Times<1>, Times<2>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `effect_labels::Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+  --> tests/ui/count_mismatch.rs:12:5
+   |
+12 |     Ok(())
+   |     ^^----
+   |     | |
+   |     | required by a bound introduced by this call
+   |     the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<effect_labels::Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, Exactly<Times<2>>, Times<1>, Times<2>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
