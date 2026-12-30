@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "edition-2021"
+version = "0.1.0"
+dependencies = [
+ "efekt",
+ "pollster",
+]
+
+[[package]]
 name = "efekt"
 version = "0.1.0"
 dependencies = [

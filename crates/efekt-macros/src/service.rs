@@ -165,6 +165,9 @@ fn methods(service: &mut ItemTrait) -> impl Iterator<Item = &mut TraitItemFn> {
 }
 
 /// Rewrites an `async fn` as a function that returns a `Send` future.
+///
+/// The body remains a block of its own, because the edition of a block decides when the temporaries
+/// of its last expression are dropped, and the block around it has the edition of this crate.
 fn promise_send(method: &mut TraitItemFn) {
     let Some(asyncness) = method.sig.asyncness.take() else {
         return;
@@ -190,11 +193,10 @@ fn promise_send(method: &mut TraitItemFn) {
             FnArg::Typed(parameter) => Some(move_into_future(index, parameter)),
             FnArg::Receiver(receiver) => is_owned(receiver).then(|| capture(receiver)),
         });
-        let statements = &body.stmts;
         *body = parse_quote!({
             async move {
                 #(#moves)*
-                #(#statements)*
+                #body
             }
         });
     }
@@ -504,7 +506,7 @@ mod tests {
                         let _guard = __parameter2;
                         let __parameter3 = __parameter3;
                         let (a, b) = __parameter3;
-                        id += a;
+                        { id += a; }
                     }
                 }
             }
@@ -537,7 +539,7 @@ mod tests {
                 where
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; }
+                    async move { let _ = &self; {} }
                 }
                 fn share(self: Arc<Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
@@ -545,22 +547,22 @@ mod tests {
                     Self: Sized,
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; }
+                    async move { let _ = &self; {} }
                 }
                 fn ping(&mut self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move {}
+                    async move { {} }
                 }
                 fn poll(self: &Self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move {}
+                    async move { {} }
                 }
                 fn pinned(self: ::core::pin::Pin<&mut Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move {}
+                    async move { {} }
                 }
                 fn open(self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
@@ -649,6 +651,7 @@ mod tests {
                         #[expect(unused)]
                         #[cfg_attr(expect, expect(unused))]
                         let _ = __parameter2;
+                        {}
                     }
                 }
             }

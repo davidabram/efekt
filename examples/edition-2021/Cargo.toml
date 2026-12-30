@@ -1,0 +1,17 @@
+[package]
+name = "edition-2021"
+description = "A consumer that uses the 2021 edition"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+efekt.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true
+
+[lints]
+workspace = true
