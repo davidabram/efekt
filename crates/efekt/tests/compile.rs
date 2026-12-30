@@ -71,7 +71,12 @@ fn contracts_are_checked_at_compile_time() {
 #[test]
 fn functions_that_can_violate_their_contract_do_not_compile() {
     let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/graded_ambiguous_accessor.rs");
     cases.compile_fail("tests/ui/graded_compound_assignment_order.rs");
+    cases.compile_fail("tests/ui/graded_conditional_compilation.rs");
+    cases.compile_fail("tests/ui/graded_invalid_number.rs");
+    cases.compile_fail("tests/ui/graded_labels.rs");
+    cases.compile_fail("tests/ui/graded_macro_fragments.rs");
 }
 
 #[test]
