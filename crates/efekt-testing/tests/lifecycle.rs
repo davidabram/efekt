@@ -18,6 +18,8 @@ struct Performs;
 enum Plan {
     /// Performs a step that waits a number of times, and then succeeds or fails.
     Step(u8, Result<u8, u8>),
+    /// Performs a step within a synchronous closure.
+    Closure(Result<u8, u8>),
     /// Succeeds or fails at once.
     Done(Result<u8, u8>),
     /// Runs a part within an effectful function.
@@ -102,6 +104,18 @@ fn prepare(plan: Plan, world: Rc<World>) -> Execution {
         Plan::Step(waits, result) => {
             Box::pin(async move { step(waits, result).run_with(&*world).await })
         }
+        Plan::Closure(result) => {
+            let recorder = world.clone();
+            let record = move || {
+                recorder
+                    .recorder
+                    .events
+                    .borrow_mut()
+                    .extend([Event::Start, Event::End]);
+                result
+            };
+            Box::pin(Effect::from_fn(record).run_with(world))
+        }
         Plan::Done(Ok(value)) => Box::pin(Effect::succeed(value).run_with(world)),
         Plan::Done(Err(error)) => Box::pin(Effect::fail(error).run_with(world)),
         Plan::Function(plan) => Box::pin(async move { part(plan).run_with(world).await }),
@@ -138,7 +152,8 @@ impl Plan {
         };
         let part = || Box::new(Self::draw(tc, depth - 1));
         match number(if depth == 0 { 3 } else { 11 }) {
-            0..=2 => Self::Step(number(2), result()),
+            0 | 1 => Self::Step(number(2), result()),
+            2 => Self::Closure(result()),
             3 => Self::Done(result()),
             4 => Self::Function(part()),
             5 => Self::Map(part()),
@@ -162,6 +177,11 @@ impl Plan {
             Self::Step(waits, result) => {
                 add(polls, Event::Start);
                 polls.extend((0..*waits).map(|_| Vec::new()));
+                add(polls, Event::End);
+                *result
+            }
+            Self::Closure(result) => {
+                add(polls, Event::Start);
                 add(polls, Event::End);
                 *result
             }
