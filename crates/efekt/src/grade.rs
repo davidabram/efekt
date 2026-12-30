@@ -23,8 +23,10 @@
 //! # Numbers
 //!
 //! A number is a list of decimal digits that begins with the last one. `Times<7>` is 7, and
-//! `Times<2, Times<1>>` is 12. A sum is never truncated. If numbers have more than eleven digits, the
-//! compiler can reach its default recursion limit when it adds them, which is an error.
+//! `Times<2, Times<1>>` is 12. There are no leading zeros, so `Times<0, Times<0>>` is not a number.
+//!
+//! A sum is never truncated. If numbers have more than eleven digits, the compiler can reach its
+//! default recursion limit when it adds them, which is an error.
 //!
 //! # Checks
 //!
@@ -47,6 +49,8 @@ use core::marker::PhantomData;
 pub(crate) mod count;
 pub(crate) mod flow;
 
+use count::Number;
+
 /// A number, as the last of its decimal digits and the number of its tens.
 pub struct Times<const DIGIT: u8, Tens = ()>(PhantomData<Tens>);
 
@@ -59,16 +63,16 @@ pub enum WithoutLimit {}
 #[diagnostic::on_unimplemented(message = "`{Self}` is not a bound on the occurrences of an effect")]
 pub trait Bound {
     /// The least number of occurrences.
-    type Min;
+    type Min: Number;
 
     /// The greatest number of occurrences.
-    type Max;
+    type Max: Number;
 }
 
 /// `N` occurrences whenever the effect ends normally, with or without an error.
 pub struct Exactly<N>(PhantomData<N>);
 
-impl<N> Bound for Exactly<N> {
+impl<N: Number> Bound for Exactly<N> {
     type Min = N;
     type Max = N;
 }
@@ -76,7 +80,7 @@ impl<N> Bound for Exactly<N> {
 /// No more than `N` occurrences at any time.
 pub struct AtMost<N>(PhantomData<N>);
 
-impl<N> Bound for AtMost<N> {
+impl<N: Number> Bound for AtMost<N> {
     type Min = Times<0>;
     type Max = N;
 }
@@ -84,7 +88,7 @@ impl<N> Bound for AtMost<N> {
 /// `N` or more occurrences whenever the effect ends normally, with or without an error.
 pub struct AtLeast<N>(PhantomData<N>);
 
-impl<N> Bound for AtLeast<N> {
+impl<N: Number> Bound for AtLeast<N> {
     type Min = N;
     type Max = WithoutLimit;
 }
@@ -92,7 +96,7 @@ impl<N> Bound for AtLeast<N> {
 /// No more than `N` occurrences at any time, and `M` or more whenever the effect ends normally.
 pub struct Between<M, N>(PhantomData<(M, N)>);
 
-impl<M, N> Bound for Between<M, N> {
+impl<M: Number, N: Number> Bound for Between<M, N> {
     type Min = M;
     type Max = N;
 }

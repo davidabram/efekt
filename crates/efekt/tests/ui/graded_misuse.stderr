@@ -94,6 +94,12 @@ error: `Read` is listed more than once
 109 |     #[emits(Read, Read)]
     |                   ^^^^
 
+error: `cfg_attr` cannot add `#[emits]`; use `#[cfg]` on two declarations instead
+   --> tests/ui/graded_misuse.rs:115:5
+    |
+115 |     #[cfg_attr(all(), cfg_attr(not(test), emits(Read)))]
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 error[E0277]: `u64` is not a future
   --> tests/ui/graded_misuse.rs:92:23
    |

@@ -2,6 +2,33 @@
 
 use super::{Times, WithoutLimit};
 
+/// A number without leading zeros, or no limit.
+///
+/// The arithmetic in this module relies on that. It would take `Times<0, Times<0>>` for less than 9,
+/// but not for 0.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a number of occurrences",
+    note = "`Times` takes a digit from 0 to 9, and then the number of tens unless it is 0"
+)]
+pub trait Number {}
+
+impl Number for WithoutLimit {}
+
+impl Number for Times<0> {}
+
+impl<const DIGIT: u8, T> Number for Times<0, Times<DIGIT, T>> where Times<DIGIT, T>: Tens {}
+
+/// A number of tens, which are left out if there are none.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a number of tens",
+    note = "`Times` takes a digit from 0 to 9, and then the number of tens unless it is 0"
+)]
+pub trait Tens {}
+
+impl Tens for () {}
+
+impl<const DIGIT: u8, T> Tens for Times<0, Times<DIGIT, T>> where Times<DIGIT, T>: Tens {}
+
 /// The number after this one.
 pub trait Increment {
     type Output;
@@ -201,6 +228,10 @@ pub type Max<M, N> = <Ordering<M, N> as Select<M, N>>::Max;
 macro_rules! digits {
     ($($previous:literal => $digit:literal),* $(,)?) => {
         $(
+            impl<T: Tens> Number for Times<$digit, T> {}
+
+            impl<T: Tens> Tens for Times<$digit, T> {}
+
             impl<T> Increment for Times<$previous, T> {
                 type Output = Times<$digit, T>;
             }

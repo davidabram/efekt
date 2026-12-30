@@ -9,9 +9,9 @@ use syn::{
     parse_quote_spanned,
 };
 
-use crate::capture;
 use crate::names::Names;
 use crate::operations::Operations;
+use crate::{capture, grade};
 
 pub fn expand(options: TokenStream, mut item: TokenStream) -> TokenStream {
     let expansion = match syn::parse2(item.clone()) {
@@ -39,7 +39,7 @@ fn without_emissions(mut service: ItemTrait) -> ItemTrait {
     for method in methods(&mut service) {
         method
             .attrs
-            .retain(|attribute| !attribute.path().is_ident("emits"));
+            .retain(|attribute| !grade::contains(&attribute.meta, "emits"));
     }
     service
 }

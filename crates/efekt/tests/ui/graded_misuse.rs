@@ -111,6 +111,12 @@ trait Duplicate {
 }
 
 #[service]
+trait Conditional {
+    #[cfg_attr(all(), cfg_attr(not(test), emits(Read)))]
+    async fn find(&self) -> u64;
+}
+
+#[service]
 trait Repeated {
     #[emits(Read)]
     #[emits(Write)]

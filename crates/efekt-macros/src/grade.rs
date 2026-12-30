@@ -54,6 +54,14 @@ impl Grade {
 
     /// Removes every `#[emits(...)]` from the attributes of a service method.
     pub fn take_emissions(attributes: &mut Vec<Attribute>) -> syn::Result<Option<Self>> {
+        let is_conditional = |attribute: &&Attribute| {
+            !attribute.path().is_ident("emits") && contains(&attribute.meta, "emits")
+        };
+        if let Some(attribute) = attributes.iter().find(is_conditional) {
+            let message =
+                "`cfg_attr` cannot add `#[emits]`; use `#[cfg]` on two declarations instead";
+            return Err(Error::new_spanned(attribute, message));
+        }
         Self::take(
             attributes,
             "emits",
@@ -139,6 +147,18 @@ impl Grade {
         )?)?;
         Ok(grade)
     }
+}
+
+/// Returns whether an attribute has this name, or is a `cfg_attr` that contains such an attribute.
+pub fn contains(attribute: &Meta, name: &str) -> bool {
+    let Meta::List(list) = attribute else {
+        return attribute.path().is_ident(name);
+    };
+    if !list.path.is_ident("cfg_attr") {
+        return list.path.is_ident(name);
+    }
+    let attributes = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+    attributes.is_ok_and(|attributes| attributes.iter().skip(1).any(|meta| contains(meta, name)))
 }
 
 impl Parse for Bound {

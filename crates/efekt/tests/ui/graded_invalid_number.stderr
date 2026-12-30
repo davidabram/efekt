@@ -1,0 +1,30 @@
+error[E0277]: `Times<0>` is not a number of tens
+  --> tests/ui/graded_invalid_number.rs:28:16
+   |
+28 |         read().check_grade::<_, Nothing, _>().await?
+   |                ^^^^^^^^^^^ the trait `grade::count::Tens` is not implemented for `Times<0>`
+   |
+   = note: `Times` takes a digit from 0 to 9, and then the number of tens unless it is 0
+   = help: the following other types implement trait `grade::count::Tens`:
+             Times<0, Times<DIGIT, T>>
+             Times<1, T>
+             Times<2, T>
+             Times<3, T>
+             Times<4, T>
+             Times<5, T>
+             Times<6, T>
+             Times<7, T>
+           and $N others
+   = note: required for `Times<0, Times<0>>` to implement `grade::count::Number`
+   = note: required for `AtMost<Times<0, Times<0>>>` to implement `efekt::grade::Bound`
+   = note: required for `(Occurs<Read, AtMost<Times<0, Times<0>>>>, ())` to implement `grade::flow::Contract`
+   = note: required for `Effect<impl Computation<_, Output = u32, Error = ()> + Planned<Plan = impl Sized, Grade = (Occurs<Read, AtMost<Times<9>>>, ())>>` to implement `grade::flow::Satisfies<(Occurs<Read, AtMost<Times<0, Times<0>>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `Effect::<C>::check_grade`
+  --> src/effect.rs
+   |
+   | impl<C: Planned> Effect<C> {
+...
+   |     pub fn check_grade<R, G, I>(
+...
+   |         Self: Satisfies<G, I>,
+   |               ^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::check_grade`
