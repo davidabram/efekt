@@ -345,6 +345,9 @@ pub mod __private {
 ///
 /// `#[cfg_attr(feature = "audit", requires(Audit))]` states a conditional requirement.
 ///
+/// Names that begin with `__efekt` are reserved for the generated code. It uses no other names that
+/// a constant, a static or a unit struct could collide with, except for the environment.
+///
 /// # `Send`
 ///
 /// The macro neither requires nor promises [`Send`]. The compiler infers it as [`Effect`] describes.

@@ -4,12 +4,14 @@
 use std::mem;
 
 use proc_macro2::{Group, Span, TokenStream, TokenTree};
-use quote::{ToTokens, TokenStreamExt, format_ident, quote};
+use quote::{ToTokens, TokenStreamExt, quote};
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Attribute, Block, Expr, ExprReturn, Ident, Item, Pat, PatIdent, PatType, Type, parse_quote,
     parse_quote_spanned,
 };
+
+use crate::names;
 
 /// Embeds the body of an `async fn` in the block that rebinds its parameters.
 ///
@@ -24,7 +26,7 @@ pub fn isolate(body: &mut Block, output: &Type) -> TokenStream {
     let mut output = output.clone();
     ElideImplTrait.visit_type_mut(&mut output);
     StateReturnType(&output).visit_block_mut(body);
-    let result = Ident::new("result", Span::mixed_site());
+    let result = names::variable("result", Span::call_site());
     quote! {
         let #result: #output = match () {
             () => #body
@@ -91,7 +93,7 @@ pub fn parameter(index: usize, parameter: &mut PatType) -> TokenStream {
             ..
         }) if !ident.to_string().starts_with('_') => (ident.clone(), None),
         _ => {
-            let name = format_ident!("__parameter{index}", span = Span::mixed_site());
+            let name = names::variable(&format!("parameter{index}"), Span::call_site());
             let capture = quote!(#(#conditions)* let #name = #name;);
             (name, Some(capture))
         }

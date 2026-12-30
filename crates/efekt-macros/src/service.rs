@@ -446,7 +446,7 @@ mod tests {
                     + ::core::marker::Send
                 {
                     async move {
-                        let result: Option<Box<dyn Id>> = match () {
+                        let __efekt_result: Option<Box<dyn Id>> = match () {
                             () => {
                                 if self.empty() {
                                     return ::core::convert::identity::<Option<Box<dyn Id>>>(None);
@@ -458,7 +458,7 @@ mod tests {
                             }
                         };
                         #[allow(unreachable_code)]
-                        return result;
+                        return __efekt_result;
                     }
                 }
             }
@@ -483,18 +483,18 @@ mod tests {
             trait Database:
                 ::efekt::Service<DatabaseKey, ServiceKey = DatabaseKey> + ::core::marker::Sync
             {
-                fn find(&self, id: u64, __parameter2: Guard, __parameter3: Range)
+                fn find(&self, id: u64, __efekt_parameter2: Guard, __efekt_parameter3: Range)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
                     async move {
                         let mut id = id;
-                        let __parameter2 = __parameter2;
-                        let _guard = __parameter2;
-                        let __parameter3 = __parameter3;
-                        let (a, b) = __parameter3;
-                        let result: () = match () { () => { id += a; } };
+                        let __efekt_parameter2 = __efekt_parameter2;
+                        let _guard = __efekt_parameter2;
+                        let __efekt_parameter3 = __efekt_parameter3;
+                        let (a, b) = __efekt_parameter3;
+                        let __efekt_result: () = match () { () => { id += a; } };
                         #[allow(unreachable_code)]
-                        return result;
+                        return __efekt_result;
                     }
                 }
             }
@@ -527,7 +527,7 @@ mod tests {
                 where
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
+                    async move { let _ = &self; let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result; }
                 }
                 fn share(self: Arc<Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
@@ -535,22 +535,22 @@ mod tests {
                     Self: Sized,
                     Self: ::core::marker::Send
                 {
-                    async move { let _ = &self; let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
+                    async move { let _ = &self; let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result; }
                 }
                 fn ping(&mut self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
+                    async move { let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result; }
                 }
                 fn poll(self: &Self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
+                    async move { let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result; }
                 }
                 fn pinned(self: ::core::pin::Pin<&mut Self>)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 {
-                    async move { let result: () = match () { () => {} }; #[allow(unreachable_code)] return result; }
+                    async move { let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result; }
                 }
                 fn open(self)
                     -> impl ::core::future::Future<Output = ()> + ::core::marker::Send;
@@ -621,7 +621,7 @@ mod tests {
                     #[cfg(a)] self,
                     #[cfg(b)] #[allow(unused)] #[cfg_attr(c, cfg(d))] #[other] key: u64,
                     #[cfg(e)] #[allow(unused)] #[cfg_attr(expect, allow(unused))]
-                    __parameter2: String
+                    __efekt_parameter2: String
                 ) -> impl ::core::future::Future<Output = ()> + ::core::marker::Send
                 where
                     Self: ::core::marker::Send
@@ -635,12 +635,12 @@ mod tests {
                         let key = key;
                         #[cfg(e)]
                         #[cfg_attr(expect, allow(unused))]
-                        let __parameter2 = __parameter2;
+                        let __efekt_parameter2 = __efekt_parameter2;
                         #[cfg(e)]
                         #[expect(unused)]
                         #[cfg_attr(expect, expect(unused))]
-                        let _ = __parameter2;
-                        let result: () = match () { () => {} }; #[allow(unreachable_code)] return result;
+                        let _ = __efekt_parameter2;
+                        let __efekt_result: () = match () { () => {} }; #[allow(unreachable_code)] return __efekt_result;
                     }
                 }
             }

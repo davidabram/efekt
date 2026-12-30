@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Error, Field, Fields, Ident, Path, Token, parse_quote};
+
+use crate::names;
 
 pub fn expand(item: TokenStream) -> TokenStream {
     syn::parse2(item)
@@ -97,6 +99,7 @@ fn provide(item: &DeriveInput, field: &Field, service: &Path) -> TokenStream {
         .push(parse_quote!(#ty: #service));
     let (impl_generics, type_generics, where_clause) = generics.split_for_impl();
     let key = Ident::new("ServiceKey", service.span());
+    let env = names::variable("env", Span::call_site());
     quote! {
         const _: () = {
             #[allow(type_alias_bounds)]
@@ -110,8 +113,8 @@ fn provide(item: &DeriveInput, field: &Field, service: &Path) -> TokenStream {
             {
                 type Provided = #ty;
 
-                fn provided(env: &Self) -> &#ty {
-                    &env.#ident
+                fn provided(#env: &Self) -> &#ty {
+                    &#env.#ident
                 }
             }
         };
@@ -155,8 +158,8 @@ mod tests {
                 {
                     type Provided = D;
 
-                    fn provided(env: &Self) -> &D {
-                        &env.database
+                    fn provided(__efekt_env: &Self) -> &D {
+                        &__efekt_env.database
                     }
                 }
             };

@@ -1,7 +1,16 @@
 use heck::ToSnakeCase;
-use proc_macro2::Ident;
+use proc_macro2::{Ident, Span};
 use quote::format_ident;
 use syn::ext::IdentExt;
+
+/// Names a variable of the generated code, which is reported at `span`.
+///
+/// Hygiene keeps the variable apart from the variables of the user, but not from constants, statics
+/// and unit structs. A macro finds those where it is invoked, and a pattern that has the name of a
+/// constant compares with it instead of binding a variable. The prefix is what avoids that.
+pub fn variable(name: &str, span: Span) -> Ident {
+    format_ident!("__efekt_{name}", span = Span::mixed_site().located_at(span))
+}
 
 /// The identifiers that `#[service]` generates for a trait.
 pub struct Names {

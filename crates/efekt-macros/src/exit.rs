@@ -4,10 +4,10 @@ use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Block, Expr, ExprReturn, ExprTry, Ident, Item, Lifetime, Macro, Type, parse_quote};
+use syn::{Block, Expr, ExprReturn, ExprTry, Item, Lifetime, Macro, Type, parse_quote};
 
 use crate::capture::ElideImplTrait;
-use crate::invocation;
+use crate::{invocation, names};
 
 /// Standard macros that contain no `return` unless their arguments do.
 const INERT: [&str; 13] = [
@@ -42,7 +42,9 @@ impl Exits {
     /// contain a `return`.
     ///
     /// `?` remains an operator, so that it converts the same types and reports the same errors as
-    /// everywhere else. It moves into a closure that receives the value.
+    /// everywhere else. It moves into a closure that receives the value in a variable. The variable
+    /// has the span of the operator, without hygiene, because the compiler would otherwise explain
+    /// the errors in terms of the generated code. No code of the user is in its scope.
     pub fn find(body: &Block, result: &Type, error: &TokenStream) -> Option<Self> {
         let mut error = Type::Verbatim(error.clone());
         if let Ok(parsed) = syn::parse2(error.to_token_stream()) {
@@ -115,17 +117,20 @@ impl ReplaceExits<'_> {
             expr,
             question_token,
         } = operation;
-        let operand = Ident::new("__operand", question_token.span());
+        let mut operand = names::variable("operand", Span::call_site());
+        operand.set_span(question_token.span());
+        let [value, failure] =
+            ["value", "failure"].map(|name| names::variable(name, Span::call_site()));
         parse_quote! {
             #(#attrs)*
             match #expr {
                 #operand => match (move || -> ::core::result::Result<_, #error> {
                     ::core::result::Result::Ok(#operand #question_token)
                 })() {
-                    ::core::result::Result::Ok(value) => value,
+                    ::core::result::Result::Ok(#value) => #value,
                     #[allow(unreachable_code)]
-                    ::core::result::Result::Err(error) => {
-                        break #label ::core::result::Result::Err(error)
+                    ::core::result::Result::Err(#failure) => {
+                        break #label ::core::result::Result::Err(#failure)
                     }
                 }
             }
