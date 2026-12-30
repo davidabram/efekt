@@ -38,7 +38,7 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
-| Every pair of operands | all 2,514 | the same | the same |
+| Every small program of a certain form | all 4,700 | the same | the same |
 
 `fast` is the default, so it is part of `cargo test --workspace` and `nix flake check`. Every run tries
 the same cases. Choose others with a seed:
@@ -93,7 +93,8 @@ compiled without any error.
   arithmetic. A flow is accepted exactly if its ranges fit, so this also finds needless rejections.
 - **`exhaustive`** tries every expression with two operands, including all compound assignments with
   primitive and overloaded operators. Each operand has an effect, or leaves the block or the function.
-  It also contains the smallest programs that an earlier version accepted by mistake.
+  It does the same with every branch and combinator, and with what follows an expression. It also
+  contains the smallest programs that an earlier version accepted by mistake.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same.
 - **`services`** requires services whose accessors can have the same name.
@@ -118,7 +119,8 @@ git worktree add ../efekt-before COMMIT
 EFEKT_TESTING_SOURCE=$PWD/../efekt-before cargo test -p efekt-testing --test exhaustive
 ```
 
-This works for every test except `lifecycle`, which uses the library directly.
+This works for every test except `lifecycle`, which uses the library directly. The build of the other
+version stays in `target/tmp`.
 
 ## Test another construct
 

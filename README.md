@@ -1340,6 +1340,16 @@ cargo hack check --feature-powerset
 `nix flake check` runs the Nix linters, the formatting, Clippy and test checks, and the Verus smoke
 test. It downloads the Verus toolchain the first time. `nix fmt` formats the Nix files.
 
+`cargo test` also generates thousands of effectful programs and compares what the compiler says about
+their contracts with what they do. After a change of the effect checker, try more of them:
+
+```sh
+EFEKT_TESTING_PROFILE=extended cargo test -p efekt-testing
+```
+
+[`docs/property-testing.md`](docs/property-testing.md) explains these tests, and
+[`docs/effect-checker.md`](docs/effect-checker.md) the checker.
+
 ## Verification
 
 `verification/smoke-test` is a separate Cargo workspace with its own lockfile, so neither Verus nor

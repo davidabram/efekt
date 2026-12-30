@@ -9,7 +9,8 @@ describes what it does for its users.
 > declared contract.
 
 Rejecting a correct contract is acceptable. Accepting a wrong one is a bug, whatever the code looks
-like. Tests support this statement, but nothing proves it.
+like. [Property-based tests](property-testing.md) look for such programs, but nothing proves that there
+are none.
 
 There are four kinds of knowledge about an effect. They must not be confused:
 
@@ -82,6 +83,7 @@ between 0 and unlimited, unless it has no effects. So the state is right whereve
 2. If the order depends on types, use the number of events to reject what is ambiguous.
 3. Add a program that runs, one with a contract that is too narrow, and one that is left in the
    middle.
+4. Add the expression to the [generated programs](property-testing.md#test-another-construct).
 
 ## Rules for the types
 
