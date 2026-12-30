@@ -40,6 +40,8 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
 | Every small program of a certain form | all 4,700 | the same | the same |
 
+With 24 cores, `fast` takes about 15 seconds, `extended` 2 minutes and `stress` 20 minutes.
+
 `fast` is the default, so it is part of `cargo test --workspace` and `nix flake check`. Every run tries
 the same cases. Choose others with a seed:
 
@@ -134,4 +136,14 @@ version stays in `target/tmp`.
 Do not skip the last step. A test of the order of operands once passed with a checker that was wrong,
 because its programs were within a loop. The checker does not count iterations, so it rejected all of
 them for that reason alone.
+
+## Mutation tests
+
+Copy the repository, change one rule of the checker in the copy, and point `EFEKT_TESTING_SOURCE` to
+it. At least one test has to fail. A mutation that does not compile, a crash and a timeout do not count
+as detected. Never commit a mutation.
+
+When these tests were written, `fast` detected 36 of 37 mutations in the order of evaluation, branches,
+loops, labels, macros, `#[cfg]`, arithmetic, combinators and accessors. The remaining one ignores a
+`break` whose label is unknown. This cannot happen in a program that compiles, so nothing can detect it.
 
