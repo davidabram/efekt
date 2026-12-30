@@ -67,6 +67,13 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_unknown_effect.rs");
 }
 
+/// Every function in these programs can violate its contract when it runs.
+#[test]
+fn functions_that_can_violate_their_contract_do_not_compile() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/graded_compound_assignment_order.rs");
+}
+
 #[test]
 fn environments_are_checked_at_compile_time() {
     let cases = trybuild::TestCases::new();
