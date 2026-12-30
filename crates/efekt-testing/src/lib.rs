@@ -5,6 +5,7 @@
 //!
 //! `docs/property-testing.md` in the repository explains how to run and extend the tests.
 
+pub mod algebra;
 pub mod compiler;
 pub mod contract;
 pub mod interpreter;

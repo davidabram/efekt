@@ -5,8 +5,8 @@
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -105,13 +105,6 @@ impl Subject {
     }
 }
 
-/// The lines of a function in a crate with several programs.
-struct Location {
-    lines: RangeInclusive<usize>,
-    program: usize,
-    is_last: bool,
-}
-
 /// A compiler with a compiled `efekt`.
 pub struct Compiler {
     directory: PathBuf,
@@ -127,10 +120,9 @@ impl Compiler {
     /// Fails if `efekt` does not compile.
     pub fn new(directory: &str) -> Result<Self, Failure> {
         let directory = Path::new(directory);
-        let source = env::var(SOURCE).ok();
-        let target = if source.is_some() { "other" } else { "efekt" };
-        let source =
-            source.unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../..").to_owned());
+        let mut hasher = DefaultHasher::new();
+        source().hash(&mut hasher);
+        let target = format!("efekt-{:016x}", hasher.finish());
         let output = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args([
                 "build",
@@ -141,7 +133,7 @@ impl Compiler {
             ])
             .args(["--message-format=json", "--target-dir"])
             .arg(directory.join(target))
-            .current_dir(source)
+            .current_dir(source())
             .output()?;
         if !output.status.success() {
             let messages = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -176,7 +168,7 @@ impl Compiler {
     ///
     /// Fails if the compiler does not finish.
     pub fn check(&self, subjects: &[Subject]) -> Result<Vec<Decision>, Failure> {
-        in_batches(subjects, |batch| self.check_batch(batch))
+        in_batches(BATCH, subjects, |batch| self.check_batch(batch))
     }
 
     /// Runs programs in several forms, and returns what each execution of each form does.
@@ -189,42 +181,69 @@ impl Compiler {
         subjects: &[Subject],
         forms: &[Form],
     ) -> Result<Vec<Vec<Vec<String>>>, Failure> {
-        in_batches(subjects, |batch| self.run_batch(batch, forms))
+        in_batches(BATCH, subjects, |batch| self.run_batch(batch, forms))
     }
 
-    /// An error can hide others, so this compiles the programs without errors again, until there is
-    /// no error at all.
-    fn check_batch(&self, subjects: &[Subject]) -> Result<Vec<Decision>, Failure> {
-        let mut decisions = vec![Decision::Accepted; subjects.len()];
+    /// Finds the errors in items that follow the same declarations.
+    ///
+    /// Each error comes with its line within the item. An error can hide others, so this compiles the
+    /// items without errors again, until there is no error at all.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the compiler does not finish, or if there is an error outside of the items.
+    pub fn errors(
+        &self,
+        declarations: &str,
+        items: &[String],
+    ) -> Result<Vec<Vec<(usize, String)>>, Failure> {
+        let mut errors = vec![Vec::new(); items.len()];
         loop {
-            let remaining: Vec<_> = (0..subjects.len())
-                .filter(|index| decisions[*index] == Decision::Accepted)
-                .collect();
-            if remaining.is_empty() {
-                return Ok(decisions);
-            }
-            let (source, locations) = combine(subjects, &remaining);
-            let messages = self.compile(&source, &["--crate-type=lib", "--emit=metadata"])?;
-            let mut errors = messages.lines().filter_map(error).peekable();
-            if errors.peek().is_none() {
-                return Ok(decisions);
-            }
-            for (line, message) in errors {
-                let is_there = |location: &&Location| location.lines.contains(&line);
-                let Some(location) = locations.iter().find(is_there) else {
-                    return Err(Failure::InvalidProgram(messages));
-                };
-                let is_expected = REASONS.iter().any(|reason| message.contains(reason));
-                let decision = &mut decisions[location.program];
-                match decision {
-                    Decision::Invalid(_) => {}
-                    _ if !is_expected => *decision = Decision::Invalid(message.to_owned()),
-                    Decision::Rejected(_) => {}
-                    _ if location.is_last => *decision = Decision::Rejected(message.to_owned()),
-                    _ => *decision = Decision::Undecided(message.to_owned()),
+            let mut source = declarations.to_owned();
+            let mut line = source.lines().count();
+            let mut starts = Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                if errors[index].is_empty() {
+                    starts.push((line, index));
+                    source.push_str(item);
+                    line += item.lines().count();
                 }
             }
+            if starts.is_empty() {
+                return Ok(errors);
+            }
+            let messages = self.compile(&source, &["--crate-type=lib", "--emit=metadata"])?;
+            let mut found = messages.lines().filter_map(error).peekable();
+            if found.peek().is_none() {
+                return Ok(errors);
+            }
+            for (line, message) in found {
+                let position = starts.partition_point(|(start, _)| *start < line);
+                let Some(position) = position.checked_sub(1) else {
+                    return Err(Failure::InvalidProgram(messages));
+                };
+                let (start, index) = starts[position];
+                errors[index].push((line - start, message.to_owned()));
+            }
         }
+    }
+
+    fn check_batch(&self, subjects: &[Subject]) -> Result<Vec<Decision>, Failure> {
+        let (sources, lines): (Vec<_>, Vec<_>) = subjects.iter().enumerate().map(module).unzip();
+        let errors = self.errors(RUNTIME, &sources)?;
+        let decisions = errors.into_iter().zip(lines).map(|(errors, last)| {
+            let invalid = errors
+                .iter()
+                .find(|(_, message)| !REASONS.iter().any(|reason| message.contains(reason)));
+            let rejected = errors.iter().find(|(line, _)| *line >= last);
+            match (invalid, rejected, errors.first()) {
+                (Some((_, message)), ..) => Decision::Invalid(message.clone()),
+                (_, Some((_, message)), _) => Decision::Rejected(message.clone()),
+                (.., Some((_, message))) => Decision::Undecided(message.clone()),
+                _ => Decision::Accepted,
+            }
+        });
+        Ok(decisions.collect())
     }
 
     fn run_batch(
@@ -376,12 +395,17 @@ impl Drop for Directory {
     }
 }
 
-/// Applies a function to parts of a list, several of them at the same time.
-fn in_batches<T: Sync, R: Send>(
+/// Applies a function to parts of a list with this size, several of them at the same time.
+///
+/// # Errors
+///
+/// Fails if the function fails.
+pub fn in_batches<T: Sync, R: Send>(
+    size: usize,
     items: &[T],
     apply: impl Fn(&[T]) -> Result<Vec<R>, Failure> + Sync,
 ) -> Result<Vec<R>, Failure> {
-    let batches: Vec<_> = items.chunks(BATCH).collect();
+    let batches: Vec<_> = items.chunks(size).collect();
     let available = thread::available_parallelism().map_or(1, usize::from);
     let next = AtomicUsize::new(0);
     let work = || {
@@ -405,30 +429,22 @@ fn in_batches<T: Sync, R: Send>(
     Ok(results?.into_iter().flatten().collect())
 }
 
-/// Writes some of the programs into one crate.
-fn combine(subjects: &[Subject], indices: &[usize]) -> (String, Vec<Location>) {
-    let mut source = RUNTIME.to_owned();
-    let mut line = source.lines().count();
-    let mut locations = Vec::new();
-    for index in indices {
-        let subject = &subjects[*index];
-        let _ = writeln!(source, "pub mod p{index} {{ use super::*;");
-        line += 1;
-        let functions = render::functions(&subject.program, Form::Graded, &subject.contracts);
-        for (function, text) in functions.iter().enumerate() {
-            source.push_str(text);
-            let first = line + 1;
-            line += text.lines().count();
-            locations.push(Location {
-                lines: first..=line,
-                program: *index,
-                is_last: function + 1 == functions.len(),
-            });
-        }
-        source.push_str("}\n");
-        line += 1;
-    }
-    (source, locations)
+/// Writes a program into a module, and returns the line in which its last function starts.
+fn module((index, subject): (usize, &Subject)) -> (String, usize) {
+    let mut functions = render::functions(&subject.program, Form::Graded, &subject.contracts);
+    let last = functions.pop().unwrap_or_default();
+    let mut source = format!("pub mod p{index} {{ use super::*;\n{}", functions.concat());
+    let line = source.lines().count() + 1;
+    source.push_str(&last);
+    source.push_str("}\n");
+    (source, line)
+}
+
+/// The checkout of `efekt` that is tested.
+#[must_use]
+pub fn source() -> PathBuf {
+    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    env::var_os(SOURCE).map_or_else(|| default.into(), PathBuf::from)
 }
 
 /// Finds the files in a message of Cargo about a compiled crate.
