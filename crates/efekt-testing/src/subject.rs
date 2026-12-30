@@ -6,7 +6,7 @@ use crate::Program;
 use crate::compiler::{Compiler, Decision, Subject};
 use crate::contract::{Bound, Contract};
 use crate::interpreter::{Execution, explore};
-use crate::program::{self, LABELS};
+use crate::program::{self, Dialect, LABELS};
 
 /// A contract that allows everything.
 pub const UNLIMITED: Contract = Contract([Bound::Unlimited; LABELS]);
@@ -40,8 +40,8 @@ impl Subject {
 
     /// Generates a program, and a contract that is usually violated.
     #[must_use]
-    pub fn draw(tc: &TestCase) -> Self {
-        let program = program::draw(tc, 3, 2);
+    pub fn draw(tc: &TestCase, dialect: Dialect) -> Self {
+        let program = program::draw(tc, dialect, 3, 2);
         let executions = explore(&program, program.functions.len() - 1);
         let contract = Contract::draw(tc, &program, &executions.all);
         Self::new(program, contract)

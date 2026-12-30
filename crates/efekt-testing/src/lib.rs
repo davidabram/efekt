@@ -9,6 +9,7 @@ pub mod algebra;
 pub mod compiler;
 pub mod contract;
 pub mod interpreter;
+pub mod precision;
 pub mod profile;
 pub mod program;
 pub mod render;

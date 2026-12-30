@@ -38,6 +38,7 @@ fn narrow_contracts(statements: Vec<Expression>) -> Vec<Subject> {
 fn narrow_contracts_of_last(functions: Vec<Vec<Expression>>) -> Vec<Subject> {
     let program = Program {
         functions,
+        parameters: Vec::new(),
         is_reversed: false,
     };
     let counts = explore(&program, program.functions.len() - 1).all;

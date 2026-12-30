@@ -6,8 +6,10 @@
 use std::fmt::Write as _;
 
 use crate::Program;
+use crate::contract::Contract;
 use crate::program::{
-    CONDITIONS, Combination, Expression, Handling, Hidden, LABELS, Operation, Pair, Target,
+    CONDITIONS, Combination, Condition, Expression, Handling, Hidden, LABELS, Operation, Pair,
+    Range, Spelling, Target, Wrapper,
 };
 
 /// How an execution ends.
@@ -79,7 +81,7 @@ pub fn explore(program: &Program, function: usize) -> Executions {
     let mut script = Vec::new();
     let mut all = Vec::new();
     loop {
-        let (execution, used) = execute(program, function, &script);
+        let (execution, used) = Machine::new(program, &script).run(function);
         script.truncate(used.min(DECISIONS));
         script.resize(used.min(DECISIONS), false);
         all.push(execution);
@@ -97,25 +99,33 @@ pub fn explore(program: &Program, function: usize) -> Executions {
     Executions { all, is_exhaustive }
 }
 
-/// Runs a function, and returns how many decisions it needed.
-fn execute(program: &Program, function: usize, script: &[bool]) -> (Execution, usize) {
-    let mut machine = Machine {
-        program,
-        script,
-        position: 0,
-        trace: Vec::new(),
+/// What someone who reads a program does not know, so that it could also behave differently.
+///
+/// This explains why the compiler rejects a contract that no execution violates.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ignorance {
+    /// Another function does anything that its contract allows.
+    pub calls: bool,
+    /// Every condition can have either result, whatever the values are.
+    pub conditions: bool,
+    /// Every `for` has any number of iterations.
+    pub loops: bool,
+}
+
+/// Runs the last function of a program as someone imagines it who does not know everything.
+#[must_use]
+pub fn imagine(
+    program: &Program,
+    contracts: &[Contract],
+    ignorance: Ignorance,
+    script: &[bool],
+) -> Execution {
+    let machine = Machine {
+        ignorance,
+        contracts,
+        ..Machine::new(program, script)
     };
-    let outcome = match machine.call(function) {
-        Ok(Ok(value)) => Outcome::Success(value),
-        Ok(Err(error)) => Outcome::Failure(error),
-        Err(Panicked) => Outcome::Panic,
-    };
-    let execution = Execution {
-        outcome,
-        trace: machine.trace,
-        is_cut_off: machine.position > DECISIONS,
-    };
-    (execution, machine.position)
+    machine.run(program.functions.len() - 1).0
 }
 
 struct Panicked;
@@ -134,6 +144,9 @@ impl From<Panicked> for Jump {
     }
 }
 
+/// How many effects without a limit are imagined.
+const UNLIMITED: usize = 100;
+
 /// The elements of an array that an assignment changes.
 const VARIABLES: [i64; 2] = [5, 9];
 
@@ -142,13 +155,54 @@ struct Machine<'a> {
     script: &'a [bool],
     position: usize,
     trace: Vec<usize>,
+    /// The variables of the loops around the current expression.
+    variables: Vec<i64>,
+    ignorance: Ignorance,
+    /// The contracts of the functions, if [`Ignorance::calls`] is set.
+    contracts: &'a [Contract],
 }
 
-impl Machine<'_> {
+impl<'a> Machine<'a> {
+    fn new(program: &'a Program, script: &'a [bool]) -> Self {
+        Self {
+            program,
+            script,
+            position: 0,
+            trace: Vec::new(),
+            variables: Vec::new(),
+            ignorance: Ignorance::default(),
+            contracts: &[],
+        }
+    }
+
+    /// Runs a function, and returns how many decisions it needed.
+    fn run(mut self, function: usize) -> (Execution, usize) {
+        let outcome = match self.start(function) {
+            Ok(Ok(value)) => Outcome::Success(value),
+            Ok(Err(error)) => Outcome::Failure(error),
+            Err(Panicked) => Outcome::Panic,
+        };
+        let execution = Execution {
+            outcome,
+            trace: self.trace,
+            is_cut_off: self.position > DECISIONS,
+        };
+        (execution, self.position)
+    }
+
     fn decide(&mut self) -> bool {
         let decision = self.script.get(self.position).copied();
         self.position += 1;
         decision.unwrap_or(false)
+    }
+
+    /// The result of a condition, unless it could be any.
+    fn test(&mut self, result: bool) -> bool {
+        if self.ignorance.conditions {
+            self.decide()
+        } else {
+            result
+        }
     }
 
     /// The number of effects so far, which operations return.
@@ -175,8 +229,28 @@ impl Machine<'_> {
     }
 
     fn call(&mut self, function: usize) -> Result<Result<i64, i64>, Panicked> {
+        if !self.ignorance.calls {
+            return self.start(function);
+        }
+        for (label, bound) in self.contracts[function].0.into_iter().enumerate() {
+            let (least, greatest) = bound.range();
+            let count = if self.decide() {
+                greatest.min(least + UNLIMITED)
+            } else {
+                least
+            };
+            self.trace.extend(std::iter::repeat_n(label, count));
+        }
+        let value = i64::from(self.decide()) + i64::from(self.decide());
+        Ok(if self.decide() { Err(value) } else { Ok(value) })
+    }
+
+    fn start(&mut self, function: usize) -> Result<Result<i64, i64>, Panicked> {
         let mut total = 0;
-        match self.statements(&self.program.functions[function], &mut total) {
+        let variables = std::mem::take(&mut self.variables);
+        let result = self.statements(&self.program.functions[function], &mut total);
+        self.variables = variables;
+        match result {
             Ok(()) => Ok(Ok(total)),
             Err(Jump::Return(result)) => Ok(result),
             Err(Jump::Panic) => Err(Panicked),
@@ -243,7 +317,9 @@ impl Machine<'_> {
             Expression::Decide => Ok(self.decide().into()),
             Expression::Operate(operation, handling) => handle(self.operate(*operation), *handling),
             Expression::Discard(_) => Ok(0),
-            Expression::Call(function, handling) => handle(self.call(*function)?, *handling),
+            Expression::Call(function, handling) | Expression::Pass(function, handling) => {
+                handle(self.call(*function)?, *handling)
+            }
             Expression::Combine(combination, first, second, handling) => {
                 handle(self.combine(*combination, *first, *second)?, *handling)
             }
@@ -252,18 +328,18 @@ impl Machine<'_> {
                 self.evaluate(branch, total)
             }
             Expression::Lazy(is_and, left, right) => {
-                let left = self.evaluate(left, total)? > 0;
+                let left = self.is_positive(left, total)?;
                 let is_decided = left != *is_and;
                 let value = if is_decided {
                     left
                 } else {
-                    self.evaluate(right, total)? > 0
+                    self.is_positive(right, total)?
                 };
                 Ok(value.into())
             }
             Expression::LetChain(first, second, body) => {
                 let first = self.evaluate(first, total)?;
-                if first > 0 && self.evaluate(second, total)? > 0 {
+                if self.test(first > 0) && self.is_positive(second, total)? {
                     Ok(first + self.evaluate(body, total)?)
                 } else {
                     Ok(0)
@@ -272,16 +348,18 @@ impl Machine<'_> {
             Expression::Match(value, guard, arms) => {
                 let [first, second, third] = &**arms;
                 let value = self.evaluate(value, total)?.rem_euclid(3);
-                let arm = match value {
-                    0 => first,
-                    1 if self.evaluate(guard, total)? > 0 => second,
-                    _ => third,
+                let arm = if self.test(value == 0) {
+                    first
+                } else if self.test(value == 1) && self.is_positive(guard, total)? {
+                    second
+                } else {
+                    third
                 };
                 self.evaluate(arm, total)
             }
             Expression::LetElse(value, alternative) => {
                 let value = self.evaluate(value, total)?;
-                if value > 0 {
+                if self.test(value > 0) {
                     return Ok(value);
                 }
                 let alternative = self.evaluate(alternative, total)?;
@@ -300,8 +378,16 @@ impl Machine<'_> {
                     (result, _) => result,
                 }
             }
-            Expression::Loop(..) | Expression::While(..) | Expression::For(..) => {
-                self.repeat(expression, total)
+            Expression::Loop(..)
+            | Expression::While(..)
+            | Expression::For(..)
+            | Expression::Range(..)
+            | Expression::Repeat(..)
+            | Expression::Until(..) => self.repeat(expression, total),
+            Expression::Variable => Ok(self.variables.last().copied().unwrap_or_default()),
+            Expression::Branch(condition, then, otherwise) => {
+                let is_met = self.is_met(condition, total)?;
+                self.evaluate(if is_met { then } else { otherwise }, total)
             }
             Expression::Break(label, value) => {
                 let value = match value {
@@ -326,7 +412,16 @@ impl Machine<'_> {
                 Hidden::Break(_) => Err(Jump::Break(None, 0)),
                 Hidden::Read => handle(self.operate(Operation::Read), Handling::Ignore),
             },
-            Expression::Wrap(_, value) => self.evaluate(value, total),
+            Expression::Wrap(wrapper, value) => {
+                if *wrapper == Wrapper::Condition && !self.test(true) {
+                    return Ok(0);
+                }
+                let value = self.evaluate(value, total)?;
+                if *wrapper == Wrapper::Propagation && !self.test(true) {
+                    return Err(Jump::Return(Err(value)));
+                }
+                Ok(value)
+            }
             Expression::Conditional(condition, value) => {
                 let (_, exists) = CONDITIONS[*condition];
                 if exists {
@@ -367,8 +462,95 @@ impl Machine<'_> {
         }
     }
 
+    fn is_positive(&mut self, expression: &Expression, total: &mut i64) -> Result<bool, Jump> {
+        let value = self.evaluate(expression, total)?;
+        Ok(self.test(value > 0))
+    }
+
+    fn is_met(&mut self, condition: &Condition, total: &mut i64) -> Result<bool, Jump> {
+        match condition {
+            Condition::Decide => Ok(self.decide()),
+            Condition::Known(value) => Ok(self.test(*value)),
+            Condition::Positive(value) | Condition::Let(value) => self.is_positive(value, total),
+            Condition::Not(condition) => Ok(!self.is_met(condition, total)?),
+            Condition::And(left, right) => {
+                Ok(self.is_met(left, total)? && self.is_met(right, total)?)
+            }
+            Condition::Or(left, right) => {
+                Ok(self.is_met(left, total)? || self.is_met(right, total)?)
+            }
+        }
+    }
+
+    /// The values of a range, or how someone imagines them who does not know their number.
+    fn values(&mut self, range: Range) -> Vec<i64> {
+        let end = match range.spelling {
+            Spelling::Dependent => self.variables.last().copied().unwrap_or_default(),
+            _ => range.end.into(),
+        };
+        let end = end + i64::from(range.is_inclusive);
+        if self.ignorance.loops {
+            let mut values = Vec::new();
+            while self.decide() {
+                values.push(values.len().try_into().unwrap_or_default());
+            }
+            return values;
+        }
+        let values = i64::from(range.start)..end;
+        match range.spelling {
+            Spelling::Reversed => values.rev().collect(),
+            _ => values.collect(),
+        }
+    }
+
     fn repeat(&mut self, expression: &Expression, total: &mut i64) -> Result<i64, Jump> {
         match expression {
+            Expression::Range(label, range, statements) => {
+                let name = label.map(|label| label.name);
+                for value in self.values(*range) {
+                    self.variables.push(value);
+                    let result = self.iterate(name, statements, total);
+                    self.variables.pop();
+                    if result?.is_some() {
+                        break;
+                    }
+                }
+                Ok(0)
+            }
+            Expression::Repeat(label, condition, statements) => {
+                let name = label.map(|label| label.name);
+                loop {
+                    match self.is_met(condition, total) {
+                        Ok(true) if self.decide() => {}
+                        Ok(_) => break,
+                        Err(Jump::Break(Some(target), _)) if Some(target) == name => break,
+                        Err(Jump::Continue(Some(target))) if Some(target) == name => continue,
+                        Err(jump) => return Err(jump),
+                    }
+                    if self.iterate(name, statements, total)?.is_some() {
+                        break;
+                    }
+                }
+                Ok(0)
+            }
+            Expression::Until(label, is_repeated, statements, value) => {
+                let name = label.map(|label| label.name);
+                loop {
+                    let result = match self.statements(statements, total) {
+                        Ok(()) if *is_repeated && self.decide() => continue,
+                        Ok(()) => self.evaluate(value, total),
+                        Err(jump) => Err(jump),
+                    };
+                    match result {
+                        Ok(value) => return Ok(value),
+                        Err(Jump::Break(target, value)) if target.is_none() || target == name => {
+                            return Ok(value);
+                        }
+                        Err(Jump::Continue(target)) if target.is_none() || target == name => {}
+                        Err(jump) => return Err(jump),
+                    }
+                }
+            }
             Expression::Loop(label, statements) => {
                 let name = label.map(|label| label.name);
                 while self.decide() {
@@ -381,8 +563,8 @@ impl Machine<'_> {
             Expression::While(label, condition, statements) => {
                 let name = label.map(|label| label.name);
                 while self.decide() {
-                    match self.evaluate(condition, total) {
-                        Ok(value) if value > 0 => {}
+                    match self.is_positive(condition, total) {
+                        Ok(true) => {}
                         Ok(_) => break,
                         Err(Jump::Break(Some(target), _)) if Some(target) == name => break,
                         Err(Jump::Continue(Some(target))) if Some(target) == name => continue,
@@ -395,8 +577,14 @@ impl Machine<'_> {
                 Ok(0)
             }
             Expression::For(label, count, statements) => {
+                let range = Range {
+                    start: 0,
+                    end: i8::try_from(*count).unwrap_or(i8::MAX),
+                    is_inclusive: false,
+                    spelling: Spelling::Literal,
+                };
                 let name = label.map(|label| label.name);
-                for _ in 0..*count {
+                for _ in self.values(range) {
                     if self.iterate(name, statements, total)?.is_some() {
                         break;
                     }

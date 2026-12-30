@@ -312,10 +312,14 @@ impl Compiler {
                     "pub mod {module}{index} {{ use super::*;\n{}}}",
                     functions.concat(),
                 );
-                let call = match form {
-                    Form::Plain => format!("{module}{index}::f{last}(world)"),
-                    _ => format!("{module}{index}::f{last}().run_with(world)"),
+                let environment = (*form == Form::Plain).then_some("world");
+                let call = render::call(&subject.program, last, environment);
+                let run = if *form == Form::Plain {
+                    ""
+                } else {
+                    ".run_with(world)"
                 };
+                let call = format!("{module}{index}::{call}{run}");
                 let _ = writeln!(
                     calls,
                     "explore(\"{module}{index}\", {EXECUTIONS}, {DECISIONS}, \

@@ -2,9 +2,11 @@
 
 use efekt_testing::compiler::{BATCH, Compiler, Failure, REASONS, Subject, in_batches};
 use efekt_testing::profile::settings;
+use efekt_testing::program::Dialect;
 use efekt_testing::render::RUNTIME;
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
+use hegel::TestCase;
 
 /// The other crate has a name that differs from its own.
 const DECLARATIONS: &str = "\
@@ -85,7 +87,8 @@ fn a_contract_means_the_same_in_another_crate() {
         let decisions = in_batches(BATCH, subjects, |subjects| check(&compiler, subjects));
         decisions.unwrap_or_else(|failure| panic!("{failure}"))
     };
-    let subjects = search::collect(settings(), Subject::draw);
+    let draw = |tc: &TestCase| Subject::draw(tc, Dialect::Extended);
+    let subjects = search::collect(settings(), draw);
     let decisions = examine(&subjects);
     let count = |is_accepted| {
         let decisions = decisions.iter().flatten();
@@ -97,7 +100,7 @@ fn a_contract_means_the_same_in_another_crate() {
     let failures = subjects.iter().zip(&decisions);
     let failures = failures.map(|(subject, decisions)| mistake(subject, decisions));
     let known: Vec<_> = subjects.iter().cloned().zip(failures).collect();
-    search::report(settings(), Subject::draw, &known, |subject| {
+    search::report(settings(), draw, &known, |subject| {
         mistake(subject, &examine(std::slice::from_ref(subject))[0])
     });
 }

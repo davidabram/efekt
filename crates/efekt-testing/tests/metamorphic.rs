@@ -4,7 +4,7 @@ use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::contract::{Bound, Contract};
 use efekt_testing::interpreter::explore;
 use efekt_testing::profile::settings;
-use efekt_testing::program::{Expression, Handling, Label, OPERATIONS, Wrapper};
+use efekt_testing::program::{Dialect, Expression, Handling, Label, OPERATIONS, Wrapper};
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
 use hegel::{TestCase, generators as gs};
@@ -56,6 +56,9 @@ fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
         | Expression::Loop(Some(label), _)
         | Expression::While(Some(label), ..)
         | Expression::For(Some(label), ..)
+        | Expression::Range(Some(label), ..)
+        | Expression::Repeat(Some(label), ..)
+        | Expression::Until(Some(label), ..)
         | Expression::Break(Some(label), _)
         | Expression::Continue(Some(label)) => change(label),
         _ => {}
@@ -133,7 +136,7 @@ fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool
 fn draw(tc: &TestCase) -> (Subject, Vec<Change>) {
     let number =
         |greatest: usize| tc.draw_silent(gs::integers::<usize>().min_value(0).max_value(greatest));
-    let mut subject = Subject::draw(tc);
+    let mut subject = Subject::draw(tc, Dialect::Extended);
     if number(3) > 0 {
         let executions = explore(&subject.program, subject.program.functions.len() - 1);
         subject = Subject::new(subject.program, Contract::narrowest(&executions.all));

@@ -6,7 +6,7 @@ use std::ops::*;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
-use efekt::{Environment, effect, service};
+use efekt::{Computation, Effect, Environment, effect, grade, service};
 
 pub struct Read;
 pub struct Write;
@@ -110,6 +110,20 @@ pub fn array([left, right]: [i64; 2]) -> i64 { left * 2 + right }
 pub fn range(Range { start, end }: Range<i64>) -> i64 { start * 2 + end }
 pub fn table(value: i64) -> [i64; 2] { [value * 2, value * 2 + 1] }
 
+
+pub const END: i64 = 1;
+
+pub mod limits {
+    pub const P0: i64 = 0;
+    pub const P1: i64 = P0 + 1;
+    pub const P2: i64 = P1 + 1;
+    pub const P3: i64 = P2 + 1;
+    pub const P4: i64 = P3 + 1;
+    pub const P5: i64 = P4 + 1;
+    pub const P6: i64 = P5 + 1;
+    pub const P7: i64 = P6 + 1;
+    pub const P8: i64 = P7 + 1;
+}
 
 pub struct Number(pub i64);
 
