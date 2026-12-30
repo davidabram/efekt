@@ -5,8 +5,8 @@ use efekt_testing::compiler::{Decision, Subject};
 use efekt_testing::contract::{Bound, Contract};
 use efekt_testing::interpreter::explore;
 use efekt_testing::program::{
-    COMBINATIONS, CONDITIONS, Expression, Handling, Hidden, Label, OPERATORS, Operation, PAIRS,
-    Range, SPELLINGS, Spelling, Target, WRAPPERS,
+    COMBINATIONS, CONDITIONS, Condition, Expression, Handling, Hidden, Label, OPERATORS, Operation,
+    PAIRS, Range, SPELLINGS, Spelling, Target, WRAPPERS,
 };
 use efekt_testing::subject::{UNLIMITED, compiler};
 use efekt_testing::unroll::unroll;
@@ -91,13 +91,13 @@ fn reject(subjects: &[Subject]) {
     );
 }
 
-/// Either operand can have an effect, or end the block, the function or everything.
+/// Every expression that has two operands. They do nothing, read, or leave the block or the function.
 ///
-/// None of the programs is a loop with an unknown number of iterations. The compiler would reject
-/// every contract of such a loop, whether it knows the order or not.
-#[test]
-fn the_order_of_operands_matters_in_every_expression() {
+/// None of them is a loop with an unknown number of iterations. The compiler would reject every contract
+/// of such a loop, whatever it knows about the operands.
+fn expressions_with_two_operands() -> Vec<Expression> {
     let operands = [
+        number(1),
         READ,
         Expression::Operate(Operation::Read, Handling::Propagate),
         Expression::Break(LABEL, Some(Box::new(number(1)))),
@@ -131,12 +131,52 @@ fn the_order_of_operands_matters_in_every_expression() {
                 Expression::Match(left(), one(), Box::new([*right(), *right(), *right()])),
                 Expression::While(None, left(), vec![*right()]),
             ]);
+            let conditions = [
+                Condition::Positive(*left()),
+                Condition::Let(*left()),
+                Condition::Not(Box::new(Condition::Positive(*left()))),
+            ];
+            expressions.extend(conditions.into_iter().flat_map(|condition| {
+                let condition = || Box::new(condition.clone());
+                [
+                    Expression::Branch(condition(), right(), one()),
+                    Expression::Branch(condition(), one(), right()),
+                ]
+            }));
         }
     }
-    let subjects = expressions
-        .into_iter()
-        .flat_map(|expression| narrow_contracts(vec![block(expression)]));
+    expressions
+}
+
+/// Either operand can have an effect, or end the block, the function or everything.
+#[test]
+fn the_order_of_operands_matters_in_every_expression() {
+    let programs = expressions_with_two_operands().into_iter();
+    let subjects = programs.flat_map(|expression| narrow_contracts(vec![block(expression)]));
     reject(&subjects.collect::<Vec<_>>());
+}
+
+/// Neither an effect nor a jump in it counts if the compiler removes the statement.
+#[test]
+fn an_expression_matters_only_if_it_is_not_removed() {
+    let [kept, removed] = [0, 1];
+    let programs = expressions_with_two_operands().into_iter();
+    let programs = programs.flat_map(|expression| {
+        let in_statement = |condition, expression: &Expression| {
+            block(Expression::Conditional(
+                condition,
+                Box::new(expression.clone()),
+            ))
+        };
+        let repeat = |expression| Expression::For(None, 2, vec![expression]);
+        let in_loops = repeat(in_statement(removed, &repeat(expression.clone())));
+        [
+            vec![in_statement(kept, &expression), READ],
+            vec![in_statement(removed, &expression), READ],
+            vec![in_loops, READ],
+        ]
+    });
+    reject(&programs.flat_map(narrow_contracts).collect::<Vec<_>>());
 }
 
 /// Puts two operands at different positions, in every way. The other positions keep their value.

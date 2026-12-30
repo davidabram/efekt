@@ -38,7 +38,7 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
-| Every small program of a certain form | all 14,900 | the same | the same |
+| Every small program of a certain form | all 28,200 | the same | the same |
 
 The contracts of random programs are tried in two languages, so there are twice as many: once with the
 expressions of the first version of the generator, and once with all of them. The first one never
@@ -127,11 +127,13 @@ say nothing about the share in real programs.
   arithmetic. A flow is accepted exactly if its ranges fit, so this also finds needless rejections.
 - **`exhaustive`** tries every expression with two operands, including all compound assignments with
   primitive and overloaded operators. Each operand has an effect, or leaves the block or the function.
-  It does the same with every branch and combinator, and with what follows an expression. It also
-  contains the smallest programs that an earlier version accepted by mistake.
+  It does the same with every branch and combinator, with statements that `#[cfg]` removes, and with what
+  follows an expression. It also contains the smallest programs that an earlier version accepted by
+  mistake.
 
   For loops, it also requires that the narrowest contract is *accepted*: for every way to write a range
-  with small limits, for every pair of statements in a body, and for every jump in two nested loops.
+  with small limits, for every pair of statements in a body, for every jump in two nested loops, and for
+  every `loop` and `while` whose body always leaves it.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

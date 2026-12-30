@@ -291,6 +291,13 @@ impl Tracer {
         std::mem::replace(&mut self.steps, outer)
     }
 
+    /// Adds the steps of a part to the current one, where more conditions can apply to them.
+    fn append(&mut self, steps: Steps) {
+        for Step { conditions, kind } in steps {
+            self.with_conditions(&conditions, |tracer| tracer.push(kind));
+        }
+    }
+
     /// Returns the steps of a part that a jump can lead to, and the number of its scope.
     fn scope(
         &mut self,
@@ -590,9 +597,8 @@ impl Tracer {
         let left = self.part(|tracer| tracer.expression(left));
         let right = self.part(|tracer| tracer.expression(right));
         if !steps::depend_on_order(&left, &right) {
-            for Step { conditions, kind } in right.into_iter().chain(left) {
-                self.with_conditions(&conditions, |tracer| tracer.push(kind));
-            }
+            self.append(right);
+            self.append(left);
             return;
         }
         if steps::orders(&left).max(steps::orders(&right)) >= ORDERS {
@@ -659,7 +665,7 @@ impl Tracer {
     fn branch(&mut self, condition: Condition, then: Steps, otherwise: Steps) {
         match condition {
             Condition::Evaluate(steps) if then.is_empty() && otherwise.is_empty() => {
-                self.steps.extend(steps);
+                self.append(steps);
             }
             condition => self.push(Kind::If(condition, then, otherwise)),
         }
