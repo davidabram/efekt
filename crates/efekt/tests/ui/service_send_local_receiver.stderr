@@ -2,7 +2,7 @@ error: future cannot be sent between threads safely
   --> tests/ui/service_send_local_receiver.rs:10:5
    |
 10 |     async fn consume_shared(self: Rc<Self>) {}
-   |     ^^^^^ future created by async block is not `Send`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
    |
    = help: within `{async block@$DIR/tests/ui/service_send_local_receiver.rs:6:1: 6:17}`, the trait `Send` is not implemented for `Rc<Self>`
 note: captured value is not `Send`

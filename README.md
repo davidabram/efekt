@@ -334,6 +334,45 @@ about the futures that its services return. `#[service(send)]` adds that promise
 `async fn`. It also makes `Sync` a supertrait, because a future that borrows the service is `Send`
 only if the service is `Sync`. Synchronous methods do not change, and nothing has to be `'static`.
 
+Default methods can need more than `Sync`. Whoever holds a mutable reference can move the service
+out of it, so a future that uses `&mut self` is `Send` only if the service itself is. Declare that on
+the method:
+
+```rust
+use efekt::service;
+
+#[service(send)]
+trait Counter {
+    fn value(&self) -> u64;
+
+    fn set(&mut self, value: u64);
+
+    async fn is_zero(&self) -> bool {
+        self.value() == 0
+    }
+
+    async fn reset(&mut self)
+    where
+        Self: Send,
+    {
+        self.set(0);
+    }
+}
+```
+
+A service that is `Sync` but not `Send` can still implement `Counter` and use `is_zero`. With
+`trait Counter: Send` it could not.
+
+| Receiver of a default `async fn` | `Self: Send` |
+| --- | --- |
+| `&self`, `Pin<&Self>` | Not needed. `Sync` is enough. |
+| `self`, `Arc<Self>` | Added by the macro, because the future always owns the receiver. |
+| `&mut self`, `Pin<&mut Self>` | Declare it if the body uses the receiver, even only to read. |
+
+The macro does not add the last one for you. Only the compiler knows what the body captures, and a
+bound on every such method would exclude services that work without it. If you forget the bound, the
+compiler shows where to add it.
+
 ### Run local effects
 
 Effects can use `Rc`, `RefCell` and other values that are not `Send`. They run on any executor that

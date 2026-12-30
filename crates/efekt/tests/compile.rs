@@ -30,6 +30,7 @@ fn services_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/service_send_local_implementation.rs");
     cases.compile_fail("tests/ui/service_send_denied_lint.rs");
     cases.compile_fail("tests/ui/service_send_local_receiver.rs");
+    cases.compile_fail("tests/ui/service_send_mutable_receiver.rs");
     cases.compile_fail("tests/ui/service_wrong_signature.rs");
 }
 

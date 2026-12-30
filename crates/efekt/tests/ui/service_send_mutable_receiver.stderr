@@ -1,0 +1,67 @@
+error: future cannot be sent between threads safely
+  --> tests/ui/service_send_mutable_receiver.rs:10:5
+   |
+10 |     async fn reset(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+note: captured value is not `Send` because `&mut` references cannot be sent unless their referent is `Send`
+  --> tests/ui/service_send_mutable_receiver.rs:11:9
+   |
+11 |         self.clear();
+   |         ^^^^ has type `&mut Self` which is not `Send`, because `Self` is not `Send`
+help: consider further restricting `Self`
+   |
+10 |     async fn reset(&mut self) where Self: Send {
+   |                               ++++++++++++++++
+
+error: future cannot be sent between threads safely
+  --> tests/ui/service_send_mutable_receiver.rs:14:5
+   |
+14 |     async fn reset_typed(self: &mut Self) -> Result<(), String> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+note: captured value is not `Send` because `&mut` references cannot be sent unless their referent is `Send`
+  --> tests/ui/service_send_mutable_receiver.rs:15:9
+   |
+15 |         self.clear();
+   |         ^^^^ has type `&mut Self` which is not `Send`, because `Self` is not `Send`
+help: consider further restricting `Self`
+   |
+14 |     async fn reset_typed(self: &mut Self) -> Result<(), String> where Self: Send {
+   |                                                                 ++++++++++++++++
+
+error: future cannot be sent between threads safely
+  --> tests/ui/service_send_mutable_receiver.rs:19:5
+   |
+19 |     async fn reset_pinned(mut self: Pin<&mut Self>)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ future created by async block is not `Send`
+   |
+note: captured value is not `Send`
+  --> tests/ui/service_send_mutable_receiver.rs:23:9
+   |
+23 |         self.clear();
+   |         ^^^^ has type `Pin<&mut Self>` which is not `Send`
+help: consider further restricting `Self`
+   |
+21 |         Self: Unpin, Self: Send
+   |                      ++++++++++
+
+error[E0277]: `std::sync::MutexGuard<'static, ()>` cannot be sent between threads safely
+  --> tests/ui/service_send_mutable_receiver.rs:46:21
+   |
+46 |     let _ = service.reset();
+   |                     ^^^^^ `std::sync::MutexGuard<'static, ()>` cannot be sent between threads safely
+   |
+   = help: within `SyncOnly`, the trait `Send` is not implemented for `std::sync::MutexGuard<'static, ()>`
+note: required because it appears within the type `SyncOnly`
+  --> tests/ui/service_send_mutable_receiver.rs:39:17
+   |
+39 | struct SyncOnly(MutexGuard<'static, ()>);
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^ required by this field
+note: required by a bound in `Declared::reset::{anon_assoc#0}`
+  --> tests/ui/service_send_mutable_receiver.rs:33:15
+   |
+28 | trait Declared {
+...
+33 |         Self: Send,
+   |               ^^^^ required by this bound in `Declared::reset::{anon_assoc#0}`

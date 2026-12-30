@@ -239,9 +239,40 @@ pub use efekt_macros::Environment;
 ///   `Sync`. This applies to default methods, and to effects that hold on to the service across an
 ///   `.await`.
 ///
-/// Neither `Send` nor `'static` is required of the service itself. The exception is a default
-/// `async fn` that takes `self` by value, or in a pointer such as `Arc<Self>`. Its future owns the
-/// service, so calling it requires `Self: Send`.
+/// Nothing has to be `'static`, and the service itself does not have to be `Send`. Two kinds of
+/// default `async fn` are exceptions:
+///
+/// - One that takes `self` by value, or in a pointer such as `Arc<Self>`. Its future owns the
+///   service, so the macro adds `Self: Send` to the method.
+/// - One that uses `&mut self` or `Pin<&mut Self>`, even only to read. Whoever holds a mutable
+///   reference can move the service out of it, so the future is `Send` only if the service is. Add
+///   `Self: Send` to the method yourself. The macro cannot see whether the body captures the
+///   receiver, and a method that does not use it needs no bound.
+///
+/// ```
+/// use efekt::service;
+///
+/// #[service(send)]
+/// trait Counter {
+///     fn value(&self) -> u64;
+///
+///     fn set(&mut self, value: u64);
+///
+///     async fn is_zero(&self) -> bool {
+///         self.value() == 0
+///     }
+///
+///     async fn reset(&mut self)
+///     where
+///         Self: Send,
+///     {
+///         self.set(0);
+///     }
+/// }
+/// ```
+///
+/// Prefer a bound on the method to `trait Counter: Send`. A service that is `Sync` but not `Send` can
+/// then implement the trait and use its other methods.
 ///
 /// # Supported traits
 ///

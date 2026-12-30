@@ -5,8 +5,8 @@ use quote::{ToTokens, TokenStreamExt, format_ident, quote};
 use syn::parse::Parser;
 use syn::{
     Attribute, Error, FnArg, GenericArgument, Ident, Item, ItemTrait, LitStr, Pat, PatIdent,
-    PatType, PathArguments, Receiver, ReceiverKind, ReturnType, TraitItem, TraitItemFn, Type,
-    TypePath, parse_quote, parse_quote_spanned,
+    PatType, PathArguments, Receiver, ReceiverKind, ReturnType, Signature, TraitItem, TraitItemFn,
+    Type, TypePath, parse_quote, parse_quote_spanned,
 };
 
 use crate::names::Names;
@@ -177,8 +177,9 @@ fn promise_send(method: &mut TraitItemFn) {
         ReturnType::Default => parse_quote!(()),
         ReturnType::Type(_, output) => output.clone(),
     };
+    let send = Ident::new("Send", signature_end(&method.sig));
     method.sig.output = parse_quote_spanned! {asyncness.span=>
-        -> impl ::core::future::Future<Output = #output> + ::core::marker::Send
+        -> impl ::core::future::Future<Output = #output> + ::core::marker::#send
     };
     if let Some(body) = &mut method.default {
         let receiver = method
@@ -203,6 +204,15 @@ fn promise_send(method: &mut TraitItemFn) {
     }
 }
 
+/// Returns the span of the last token before the `where` clause.
+///
+/// The compiler suggests to add a missing `where` clause after the return type, so the return type
+/// that the macro generates has to end here.
+fn signature_end(signature: &Signature) -> Span {
+    let output = signature.output.to_token_stream().into_iter().last();
+    output.map_or_else(|| signature.paren_token.span.close(), |token| token.span())
+}
+
 /// Returns whether dropping the receiver can have an effect, unlike dropping a reference.
 fn is_owned(receiver: &Receiver) -> bool {
     match &receiver.kind {
@@ -215,6 +225,10 @@ fn is_owned(receiver: &Receiver) -> bool {
 /// Returns whether a future that owns the receiver is `Send` only if the service is.
 ///
 /// Behind a shared reference, as in `Arc<&Self>`, it is enough that the service is `Sync`.
+///
+/// A future that uses a mutable reference to the service has the same requirement. It is not
+/// included, because the future captures a reference only if the body uses it. Adding a bound to the
+/// other methods would exclude services that work without it, so the declaration has to state it.
 fn owns_service(receiver: &Receiver) -> bool {
     is_owned(receiver)
         && !matches!(&receiver.kind, ReceiverKind::Typed(_, ty) if has_shared_reference(ty))
@@ -602,6 +616,7 @@ mod tests {
             quote!(&self),
             quote!(&mut self),
             quote!(self: &Self),
+            quote!(self: &mut Self),
             quote!(self: (&Self)),
             quote!(self: &Arc<Self>),
             quote!(self: Pin<&mut Self>),
