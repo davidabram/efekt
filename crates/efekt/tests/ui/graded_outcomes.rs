@@ -1,6 +1,6 @@
 //! States contracts that differ from what a function does for one of the outcomes.
 
-use efekt::grade::{Exactly, Occurs, OnOutcome, Optional, Then, Times};
+use efekt::grade::{AndThen, Exactly, Occurs, OnOutcome, Optional, Then, ThenOptional, Times};
 use efekt::{Computation, Effect, effect, grade, service};
 
 pub struct Read;
@@ -186,6 +186,124 @@ fn a_part<R: HasStore>() -> Effect<
 #[effects(on_ok(Read = exactly(4)), on_err(Read = exactly(4)))]
 async fn relies_on_an_optional_part() -> Result<u32, u8> {
     a_part().await
+}
+
+/// The outcome tells whether the first part happened, but nothing about the optional one.
+fn an_optional_rest<R: HasStore>() -> Effect<
+    impl Computation<
+        R,
+        Output = u32,
+        Error = u8,
+        Grade = (
+            Occurs<Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>,
+            Optional<grade!(Read = exactly(4))>,
+        ),
+    >,
+> {
+    load_batch().assume_grade()
+}
+
+/// Even if the operation succeeds, that might be without this part.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = at_most(4), Write = exactly(1)))]
+async fn relies_on_an_optional_part_of_a_success() -> Result<u32, u8> {
+    an_optional_rest().await
+}
+
+/// Even if the operation fails, that might be without this part.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = at_most(4)), on_err(Read = exactly(4), Write = exactly(1)))]
+async fn relies_on_an_optional_part_of_an_error() -> Result<u32, u8> {
+    an_optional_rest().await
+}
+
+/// Both operations can be left out, and not only the second one.
+fn an_optional_sequence<R: HasStore>() -> Effect<
+    impl Computation<
+        R,
+        Output = u32,
+        Error = u8,
+        Grade = Optional<AndThen<grade!(Read = exactly(1)), grade!(Read = exactly(1))>>,
+    >,
+> {
+    load_batch().assume_grade()
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = between(1, 2))]
+async fn relies_on_an_optional_sequence() -> Result<u32, u8> {
+    an_optional_sequence().await
+}
+
+/// The second operation can be left out.
+fn an_optional_end<R: HasStore>() -> Effect<
+    impl Computation<
+        R,
+        Output = u32,
+        Error = u8,
+        Grade = ThenOptional<grade!(Read = exactly(1)), grade!(Read = exactly(1))>,
+    >,
+> {
+    load_batch().assume_grade()
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(2))]
+async fn relies_on_an_optional_end() -> Result<u32, u8> {
+    an_optional_end().await
+}
+
+/// The sequence can succeed although its first part fails.
+fn another_sequence<R: HasStore>() -> Effect<
+    impl Computation<
+        R,
+        Output = u32,
+        Error = u8,
+        Grade = (
+            Occurs<Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>,
+            Then<grade!(on_ok(Read = exactly(1)), on_err(Read = exactly(4))), grade!()>,
+        ),
+    >,
+> {
+    load_batch().assume_grade()
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = between(1, 4), Write = exactly(1)))]
+async fn relies_on_the_success_of_a_part() -> Result<u32, u8> {
+    another_sequence().await
+}
+
+/// Reads again after an error.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(2)))]
+async fn load_carefully() -> Result<u32, u8> {
+    match env.store().read().await {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let _ = env.store().read().await;
+            Err(error)
+        }
+    }
+}
+
+/// A contract without groups is about a success, too.
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(2))]
+async fn forgets_the_success() -> Result<u32, u8> {
+    load_carefully().await
+}
+
+fn forgets_the_success_of_a_grade<R: HasStore>()
+-> Effect<impl Computation<R, Output = u32, Error = u8, Grade = grade!(Read = exactly(2))>> {
+    load_carefully().check_grade()
 }
 
 /// The loop always ends with an operation, unless there is nothing to iterate over.

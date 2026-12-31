@@ -78,6 +78,50 @@ async fn inspected_in_a_loop() -> Result<u32, ()> {
     result
 }
 
+/// Lends a result that is not the outcome of the operation.
+#[service]
+trait Cache {
+    #[emits(Read)]
+    async fn slot(&self) -> &'static mut Result<u32, ()>;
+
+    #[emits(Read)]
+    async fn entry(&self) -> &'static Result<u32, ()>;
+}
+
+/// Such a variable seems to be the result of the operation, but it can change.
+#[effect]
+#[requires(Cache)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+async fn matched_in_a_slot() -> Result<u32, ()> {
+    let slot = env.cache().slot().await;
+    match slot {
+        Ok(value) => Ok(*value),
+        Err(()) => Err(()),
+    }
+}
+
+/// A trait for references could replace `is_ok`.
+#[effect]
+#[requires(Cache)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+async fn inspected_in_an_entry() -> Result<u32, ()> {
+    let entry = env.cache().entry().await;
+    if entry.is_ok() { Ok(1) } else { Err(()) }
+}
+
+/// With a `*`, the variable is a reference for certain, so this function compiles.
+#[effect]
+#[requires(Cache)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(2)))]
+async fn with_a_dereference() -> Result<u32, ()> {
+    let slot = env.cache().slot().await;
+    let entry = env.cache().entry().await;
+    match *slot {
+        Ok(value) if (*entry).is_ok() => Ok(value),
+        _ => Err(()),
+    }
+}
+
 /// A `break` can leave the block before, so that the effects in it count for every outcome.
 #[effect]
 #[requires(Store)]

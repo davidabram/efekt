@@ -13,6 +13,13 @@ pub trait Store {
     async fn read(&self) -> Result<u32, ()>;
 }
 
+/// Lends a result that is not the outcome of the operation.
+#[service]
+pub trait Cache {
+    #[emits(Read)]
+    async fn slot(&self) -> &'static mut Result<u32, ()>;
+}
+
 /// Reads twice if it succeeds, and once if it fails.
 #[effect]
 #[requires(Store)]
@@ -24,7 +31,7 @@ pub async fn load() -> Result<u32, ()> {
 
 /// A variable that is assigned again, in every way that keeps its name.
 mod changed {
-    use super::{HasStore, Read, Store, effect, load};
+    use super::{Cache, HasCache, HasStore, Read, Store, effect, load};
 
     fn invert(result: &mut Result<u32, ()>) {
         *result = if result.is_ok() { Err(()) } else { Ok(1) };
@@ -55,6 +62,24 @@ mod changed {
         let result = &mut load().await;
         invert(result);
         *result
+    }
+
+    #[effect]
+    #[requires(Store, Cache)]
+    #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+    pub async fn lent() -> Result<u32, ()> {
+        let result = env.cache().slot().await;
+        match result {
+            Ok(_) => {
+                let _ = env.store().read().await;
+            }
+            Err(()) => {}
+        }
+        invert(result);
+        match result {
+            Ok(_) => Ok(1),
+            Err(()) => Err(()),
+        }
     }
 
     #[effect]
@@ -261,6 +286,15 @@ mod macros {
     }
 
     naming_function!(named, result);
+}
+
+/// What proves that two names refer to the same variable, if nothing else tells them apart.
+mod companions {
+    use efekt::__private::{Companion, is_companion};
+
+    fn of_another_variable() {
+        is_companion::<1, _>(&Companion::<0>);
+    }
 }
 
 /// Methods of a trait that come before the ones of `Result`.

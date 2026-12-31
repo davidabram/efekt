@@ -167,35 +167,92 @@ note: required by a bound in `efekt::__private::can_fail`
    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
+error[E0277]: cannot follow the outcome of `&mut Result<u32, ()>`
+  --> tests/ui/limitation_stored_outcomes.rs:92:1
+   |
+92 | #[effect]
+   | ^^^^^^^^^ this is neither a `Result` nor a shared reference to one
+   |
+   = help: the trait `efekt::stored::Stored` is not implemented for `&mut Result<u32, ()>`
+   = note: the contract of this function depends on the outcome, so the outcome of a variable must not change while the function uses it
+help: the trait `efekt::stored::Stored` is implemented for `Result<T, E>`
+  --> src/stored.rs
+   |
+   | impl<T, E> Stored for Result<T, E> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `efekt::stored::Stored` is implemented for `&Result<u32, ()>`, but not for `&mut Result<u32, ()>`
+note: required by a bound in `efekt::__private::is_stored`
+  --> src/stored.rs
+   |
+   | pub fn is_stored<T: Stored>(_: &Typed<T>) {}
+   |                     ^^^^^^ required by this bound in `is_stored`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+   --> tests/ui/limitation_stored_outcomes.rs:104:1
+    |
+104 | #[effect]
+    | ^^^^^^^^^
+    | |
+    | expected `&Typed<Result<_, _>>`, found `&Typed<&Result<u32, ()>>`
+    | arguments to this function are incorrect
+    |
+    = note: expected reference `&Typed<Result<_, _>>`
+               found reference `&Typed<&Result<u32, ()>>`
+note: function defined here
+   --> src/stored.rs
+    |
+    | pub fn is_result<T, E>(_: &Typed<Result<T, E>>) {}
+    |        ^^^^^^^^^
+    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+   --> tests/ui/limitation_stored_outcomes.rs:104:1
+    |
+104 | #[effect]
+    | ^^^^^^^^^
+    | |
+    | expected `&Inherent`, found `&bool`
+    | arguments to this function are incorrect
+    |
+    = note: expected reference `&efekt::stored::Inherent`
+               found reference `&bool`
+note: function defined here
+   --> src/stored.rs
+    |
+    | pub fn is_inherent(_: &Inherent) {}
+    |        ^^^^^^^^^^^
+    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<4>>`, but may occur `Times<5>`
-  --> tests/ui/limitation_stored_outcomes.rs:95:5
-   |
-95 |     result
-   |     ^^^^^^ the function can return `Err` here
-   |
-   = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<1>, Times<4>>, Times<5>>` is not implemented for `grade::count::Greater`
-   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
-   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-   = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+   --> tests/ui/limitation_stored_outcomes.rs:139:5
+    |
+139 |     result
+    |     ^^^^^^ the function can return `Err` here
+    |
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<1>, Times<4>>, Times<5>>` is not implemented for `grade::count::Greater`
+    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
 help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
-  --> src/grade/outcome.rs
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<4>, Times<5>>, Between<Times<1>, Times<4>>>, Times<1>, Times<5>>, ())` to implement `grade::outcome::CanFail`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<4>, Times<5>>, Between<Times<1>, Times<4>>>, Times<1>, Times<5>>, ())` to implement `grade::outcome::CanFail`
 note: required by a bound in `efekt::__private::can_fail`
-  --> src/grade/outcome.rs
-   |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
-   |                    ^^^^^^^ required by this bound in `can_fail`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<8>>`, but occurs between `Times<5>` and `Times<8>`
-   --> tests/ui/limitation_stored_outcomes.rs:107:5
+   --> tests/ui/limitation_stored_outcomes.rs:151:5
     |
-107 |     second
+151 |     second
     |     ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<8>>, Times<5>, Times<8>>` is not implemented for `grade::count::Greater`
@@ -217,9 +274,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/limitation_stored_outcomes.rs:126:17
+   --> tests/ui/limitation_stored_outcomes.rs:170:17
     |
-126 |         let _ = env.store().read().await;
+170 |         let _ = env.store().read().await;
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
     |
     = help: the trait `grade::flow::AllowedBy<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -242,9 +299,9 @@ note: required by a bound in `efekt::__private::within_budget`
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<2>`
-   --> tests/ui/limitation_stored_outcomes.rs:128:5
+   --> tests/ui/limitation_stored_outcomes.rs:172:5
     |
-128 |     result
+172 |     result
     |     ^^^^^^ the function can end here
     |
     = help: the trait `grade::flow::Fulfills<Read, Exactly<Times<1>>, Times<0>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -265,14 +322,14 @@ note: required by a bound in `efekt::__private::can_end`
     |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
-   --> tests/ui/limitation_stored_outcomes.rs:151:13
+   --> tests/ui/limitation_stored_outcomes.rs:195:13
     |
-143 | macro_rules! function {
+187 | macro_rules! function {
 ...
-151 |             result
+195 |             result
     |             ^^^^^^ the function can return `Ok` here
 ...
-156 | function!(ambiguous, result);
+200 | function!(ambiguous, result);
     | ---------------------------- in this macro invocation
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`

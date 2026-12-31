@@ -1,50 +1,50 @@
 error[E0659]: `matches` is ambiguous
-   --> tests/ui/graded_stored_names.rs:346:12
+   --> tests/ui/graded_stored_names.rs:380:12
     |
-346 |         if matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+380 |         if matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^^^^^ ambiguous name
     |
     = note: ambiguous because of a conflict between a `macro_rules` name and a non-`macro_rules` name from another module
 note: `matches` could refer to the macro defined here
-   --> tests/ui/graded_stored_names.rs:335:5
+   --> tests/ui/graded_stored_names.rs:369:5
     |
-335 | /     macro_rules! matches {
-336 | |         ($value:expr, $pattern:pat) => {
-337 | |             !::core::matches!($value, $pattern)
-338 | |         };
-339 | |     }
+369 | /     macro_rules! matches {
+370 | |         ($value:expr, $pattern:pat) => {
+371 | |             !::core::matches!($value, $pattern)
+372 | |         };
+373 | |     }
     | |_____^
 note: `matches` could also refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:341:5
+   --> tests/ui/graded_stored_names.rs:375:5
     |
-341 |     #[effect]
+375 |     #[effect]
     |     ^^^^^^^^^
     = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0659]: `__efekt_matches` is ambiguous
-   --> tests/ui/graded_stored_names.rs:358:12
+   --> tests/ui/graded_stored_names.rs:392:12
     |
-358 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+392 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^ ambiguous name
     |
     = note: ambiguous because of a conflict between a name from a glob import and an outer scope during import or macro resolution
 note: `__efekt_matches` could refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:353:5
+   --> tests/ui/graded_stored_names.rs:387:5
     |
-353 |     #[effect]
+387 |     #[effect]
     |     ^^^^^^^^^
     = help: consider adding an explicit import of `__efekt_matches` to disambiguate
 note: `__efekt_matches` could also refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:358:12
+   --> tests/ui/graded_stored_names.rs:392:12
     |
-358 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+392 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^^^^^^^^^^
     = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:39:9
+  --> tests/ui/graded_stored_names.rs:46:9
    |
-39 |         result
+46 |         result
    |         ^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -66,9 +66,9 @@ note: required by a bound in `efekt::__private::can_succeed`
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:39:9
+  --> tests/ui/graded_stored_names.rs:46:9
    |
-39 |         result
+46 |         result
    |         ^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -91,9 +91,9 @@ note: required by a bound in `efekt::__private::can_fail`
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:48:9
+  --> tests/ui/graded_stored_names.rs:55:9
    |
-48 |         result
+55 |         result
    |         ^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -115,9 +115,9 @@ note: required by a bound in `efekt::__private::can_succeed`
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:48:9
+  --> tests/ui/graded_stored_names.rs:55:9
    |
-48 |         result
+55 |         result
    |         ^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -140,9 +140,9 @@ note: required by a bound in `efekt::__private::can_fail`
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:57:9
+  --> tests/ui/graded_stored_names.rs:64:9
    |
-57 |         *result
+64 |         *result
    |         ^^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -164,9 +164,9 @@ note: required by a bound in `efekt::__private::can_succeed`
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:57:9
+  --> tests/ui/graded_stored_names.rs:64:9
    |
-57 |         *result
+64 |         *result
    |         ^^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -188,10 +188,31 @@ note: required by a bound in `efekt::__private::can_fail`
    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
-error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:68:17
+error[E0277]: cannot follow the outcome of `&mut Result<u32, ()>`
+  --> tests/ui/graded_stored_names.rs:67:5
    |
-68 |                 other
+67 |     #[effect]
+   |     ^^^^^^^^^ this is neither a `Result` nor a shared reference to one
+   |
+   = help: the trait `efekt::stored::Stored` is not implemented for `&mut Result<u32, ()>`
+   = note: the contract of this function depends on the outcome, so the outcome of a variable must not change while the function uses it
+help: the trait `efekt::stored::Stored` is implemented for `Result<T, E>`
+  --> src/stored.rs
+   |
+   | impl<T, E> Stored for Result<T, E> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: `efekt::stored::Stored` is implemented for `&Result<u32, ()>`, but not for `&mut Result<u32, ()>`
+note: required by a bound in `efekt::__private::is_stored`
+  --> src/stored.rs
+   |
+   | pub fn is_stored<T: Stored>(_: &Typed<T>) {}
+   |                     ^^^^^^ required by this bound in `is_stored`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+  --> tests/ui/graded_stored_names.rs:93:17
+   |
+93 |                 other
    |                 ^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -213,9 +234,9 @@ note: required by a bound in `efekt::__private::can_succeed`
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:68:17
+  --> tests/ui/graded_stored_names.rs:93:17
    |
-68 |                 other
+93 |                 other
    |                 ^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -238,107 +259,9 @@ note: required by a bound in `efekt::__private::can_fail`
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:80:9
-   |
-80 |         result
-   |         ^^^^^^ the function can return `Ok` here
-   |
-   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
-   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
-   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
-  --> src/grade/outcome.rs
-   |
-   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-   |
-   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
-note: required by a bound in `efekt::__private::can_succeed`
-  --> src/grade/outcome.rs
-   |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
-   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
-
-error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:80:9
-   |
-80 |         result
-   |         ^^^^^^ the function can return `Err` here
-   |
-   = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
-   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
-   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-   = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
-help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
-  --> src/grade/outcome.rs
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
-note: required by a bound in `efekt::__private::can_fail`
-  --> src/grade/outcome.rs
-   |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
-   |                    ^^^^^^^ required by this bound in `can_fail`
-
-error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-  --> tests/ui/graded_stored_names.rs:90:9
-   |
-90 |         result
-   |         ^^^^^^ the function can return `Ok` here
-   |
-   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
-   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
-   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
-  --> src/grade/outcome.rs
-   |
-   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-   |
-   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
-note: required by a bound in `efekt::__private::can_succeed`
-  --> src/grade/outcome.rs
-   |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
-   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
-
-error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-  --> tests/ui/graded_stored_names.rs:90:9
-   |
-90 |         result
-   |         ^^^^^^ the function can return `Err` here
-   |
-   = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
-   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
-   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-   = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
-help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
-  --> src/grade/outcome.rs
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-   |
-   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
-note: required by a bound in `efekt::__private::can_fail`
-  --> src/grade/outcome.rs
-   |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
-   |                    ^^^^^^^ required by this bound in `can_fail`
-
-error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:108:9
+   --> tests/ui/graded_stored_names.rs:105:9
     |
-108 |         result
+105 |         result
     |         ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -360,9 +283,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:108:9
+   --> tests/ui/graded_stored_names.rs:105:9
     |
-108 |         result
+105 |         result
     |         ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -385,9 +308,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:117:9
+   --> tests/ui/graded_stored_names.rs:115:9
     |
-117 |         result
+115 |         result
     |         ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -409,9 +332,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:117:9
+   --> tests/ui/graded_stored_names.rs:115:9
     |
-117 |         result
+115 |         result
     |         ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -434,9 +357,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:126:9
+   --> tests/ui/graded_stored_names.rs:133:9
     |
-126 |         result
+133 |         result
     |         ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -458,9 +381,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:126:9
+   --> tests/ui/graded_stored_names.rs:133:9
     |
-126 |         result
+133 |         result
     |         ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -483,9 +406,107 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:135:23
+   --> tests/ui/graded_stored_names.rs:142:9
     |
-135 |             result => result,
+142 |         result
+    |         ^^^^^^ the function can return `Ok` here
+    |
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
+    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+   --> tests/ui/graded_stored_names.rs:142:9
+    |
+142 |         result
+    |         ^^^^^^ the function can return `Err` here
+    |
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+   --> tests/ui/graded_stored_names.rs:151:9
+    |
+151 |         result
+    |         ^^^^^^ the function can return `Ok` here
+    |
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
+    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+   --> tests/ui/graded_stored_names.rs:151:9
+    |
+151 |         result
+    |         ^^^^^^ the function can return `Err` here
+    |
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+   --> tests/ui/graded_stored_names.rs:160:23
+    |
+160 |             result => result,
     |                       ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -507,9 +528,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:135:23
+   --> tests/ui/graded_stored_names.rs:160:23
     |
-135 |             result => result,
+160 |             result => result,
     |                       ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -532,9 +553,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:144:56
+   --> tests/ui/graded_stored_names.rs:169:56
     |
-144 |         if let Some(result) = Some(inverted(result)) { result } else { result }
+169 |         if let Some(result) = Some(inverted(result)) { result } else { result }
     |                                                        ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -556,9 +577,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:144:56
+   --> tests/ui/graded_stored_names.rs:169:56
     |
-144 |         if let Some(result) = Some(inverted(result)) { result } else { result }
+169 |         if let Some(result) = Some(inverted(result)) { result } else { result }
     |                                                        ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -581,9 +602,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:153:20
+   --> tests/ui/graded_stored_names.rs:178:20
     |
-153 |             return result;
+178 |             return result;
     |                    ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -605,9 +626,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:153:20
+   --> tests/ui/graded_stored_names.rs:178:20
     |
-153 |             return result;
+178 |             return result;
     |                    ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -630,9 +651,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:166:13
+   --> tests/ui/graded_stored_names.rs:191:13
     |
-166 |             result
+191 |             result
     |             ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -654,9 +675,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:166:13
+   --> tests/ui/graded_stored_names.rs:191:13
     |
-166 |             result
+191 |             result
     |             ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -679,9 +700,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:177:9
+   --> tests/ui/graded_stored_names.rs:202:9
     |
-177 |         result
+202 |         result
     |         ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -703,9 +724,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:177:9
+   --> tests/ui/graded_stored_names.rs:202:9
     |
-177 |         result
+202 |         result
     |         ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -728,9 +749,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:201:25
+   --> tests/ui/graded_stored_names.rs:226:25
     |
-201 |     function!(confused, result);
+226 |     function!(confused, result);
     |                         ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -752,9 +773,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:201:25
+   --> tests/ui/graded_stored_names.rs:226:25
     |
-201 |     function!(confused, result);
+226 |     function!(confused, result);
     |                         ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -777,14 +798,14 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Between<Times<3>, Times<4>>`, but occurs between `Times<2>` and `Times<4>`
-   --> tests/ui/graded_stored_names.rs:217:17
+   --> tests/ui/graded_stored_names.rs:242:17
     |
-203 |     macro_rules! inverted_function {
+228 |     macro_rules! inverted_function {
 ...
-217 |                 result
+242 |                 result
     |                 ^^^^^^ the function can return `Ok` here
 ...
-222 |     inverted_function!(moved, result);
+247 |     inverted_function!(moved, result);
     |     --------------------------------- in this macro invocation
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Between<Times<3>, Times<4>>, Times<2>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -806,14 +827,14 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<2>, Times<3>>`, but may occur `Times<4>`
-   --> tests/ui/graded_stored_names.rs:217:17
+   --> tests/ui/graded_stored_names.rs:242:17
     |
-203 |     macro_rules! inverted_function {
+228 |     macro_rules! inverted_function {
 ...
-217 |                 result
+242 |                 result
     |                 ^^^^^^ the function can return `Err` here
 ...
-222 |     inverted_function!(moved, result);
+247 |     inverted_function!(moved, result);
     |     --------------------------------- in this macro invocation
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<2>, Times<3>>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -836,14 +857,14 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Between<Times<3>, Times<4>>`, but occurs between `Times<2>` and `Times<4>`
-   --> tests/ui/graded_stored_names.rs:237:30
+   --> tests/ui/graded_stored_names.rs:262:30
     |
-224 |     macro_rules! matching_function {
+249 |     macro_rules! matching_function {
 ...
-237 |                     other => other,
+262 |                     other => other,
     |                              ^^^^^ the function can return `Ok` here
 ...
-243 |     matching_function!(matched, result);
+268 |     matching_function!(matched, result);
     |     ----------------------------------- in this macro invocation
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Between<Times<3>, Times<4>>, Times<2>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -865,14 +886,14 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<2>, Times<3>>`, but may occur `Times<4>`
-   --> tests/ui/graded_stored_names.rs:237:30
+   --> tests/ui/graded_stored_names.rs:262:30
     |
-224 |     macro_rules! matching_function {
+249 |     macro_rules! matching_function {
 ...
-237 |                     other => other,
+262 |                     other => other,
     |                              ^^^^^ the function can return `Err` here
 ...
-243 |     matching_function!(matched, result);
+268 |     matching_function!(matched, result);
     |     ----------------------------------- in this macro invocation
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<2>, Times<3>>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -895,9 +916,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:263:29
+   --> tests/ui/graded_stored_names.rs:288:29
     |
-263 |     naming_function!(named, result);
+288 |     naming_function!(named, result);
     |                             ^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -919,9 +940,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:263:29
+   --> tests/ui/graded_stored_names.rs:288:29
     |
-263 |     naming_function!(named, result);
+288 |     naming_function!(named, result);
     |                             ^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -944,55 +965,55 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0034]: multiple applicable items in scope
-   --> tests/ui/graded_stored_names.rs:300:19
+   --> tests/ui/graded_stored_names.rs:334:19
     |
-300 |         if result.is_ok() { Ok(1) } else { Err(()) }
+334 |         if result.is_ok() { Ok(1) } else { Err(()) }
     |                   ^^^^^ multiple `is_ok` found
     |
     = note: candidate #1 is defined in an impl of the trait `efekt::__private::Methods` for the type `Result<T, E>`
 note: candidate #2 is defined in an impl of the trait `Lie` for the type `Result<u32, ()>`
-   --> tests/ui/graded_stored_names.rs:276:9
+   --> tests/ui/graded_stored_names.rs:310:9
     |
-276 |         fn is_ok(self) -> bool {
+310 |         fn is_ok(self) -> bool {
     |         ^^^^^^^^^^^^^^^^^^^^^^
 help: disambiguate the method for candidate #1
     |
-295 -     #[effect]
-295 +     efekt::__private::Methods::is_ok(#[effect])
+329 -     #[effect]
+329 +     efekt::__private::Methods::is_ok(#[effect])
     |
 help: disambiguate the method for candidate #2
     |
-295 -     #[effect]
-295 +     Lie::is_ok(#[effect])
+329 -     #[effect]
+329 +     Lie::is_ok(#[effect])
     |
 
 error[E0034]: multiple applicable items in scope
-   --> tests/ui/graded_stored_names.rs:308:19
+   --> tests/ui/graded_stored_names.rs:342:19
     |
-308 |         if result.is_err() {
+342 |         if result.is_err() {
     |                   ^^^^^^ multiple `is_err` found
     |
     = note: candidate #1 is defined in an impl of the trait `efekt::__private::Methods` for the type `Result<T, E>`
 note: candidate #2 is defined in an impl of the trait `Lie` for the type `Result<u32, ()>`
-   --> tests/ui/graded_stored_names.rs:280:9
+   --> tests/ui/graded_stored_names.rs:314:9
     |
-280 |         fn is_err(self) -> bool {
+314 |         fn is_err(self) -> bool {
     |         ^^^^^^^^^^^^^^^^^^^^^^^
 help: disambiguate the method for candidate #1
     |
-303 -     #[effect]
-303 +     efekt::__private::Methods::is_err(#[effect])
+337 -     #[effect]
+337 +     efekt::__private::Methods::is_err(#[effect])
     |
 help: disambiguate the method for candidate #2
     |
-303 -     #[effect]
-303 +     Lie::is_err(#[effect])
+337 -     #[effect]
+337 +     Lie::is_err(#[effect])
     |
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:319:9
+   --> tests/ui/graded_stored_names.rs:353:9
     |
-319 |         result.map(|value| value + 1)
+353 |         result.map(|value| value + 1)
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -1014,9 +1035,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:319:9
+   --> tests/ui/graded_stored_names.rs:353:9
     |
-319 |         result.map(|value| value + 1)
+353 |         result.map(|value| value + 1)
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -1039,9 +1060,9 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:332:63
+   --> tests/ui/graded_stored_names.rs:366:63
     |
-332 |         if ::core::matches!(result, Ok(value) if value > 1) { Ok(1) } else { Err(()) }
+366 |         if ::core::matches!(result, Ok(value) if value > 1) { Ok(1) } else { Err(()) }
     |                                                               ^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -1063,9 +1084,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:332:78
+   --> tests/ui/graded_stored_names.rs:366:78
     |
-332 |         if ::core::matches!(result, Ok(value) if value > 1) { Ok(1) } else { Err(()) }
+366 |         if ::core::matches!(result, Ok(value) if value > 1) { Ok(1) } else { Err(()) }
     |                                                                              ^^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
@@ -1087,8 +1108,27 @@ note: required by a bound in `efekt::__private::can_fail`
     | pub fn can_fail<S: CanFail>(_: &State<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
-error[E0080]: evaluation panicked: `Ok` is not the variant of `core::result::Result` here
-   --> tests/ui/graded_stored_names.rs:374:13
+error[E0277]: cannot tell which variable this name refers to
+   --> tests/ui/graded_stored_names.rs:296:27
     |
-374 |             Ok(_) => Result::Ok(1),
+296 |         is_companion::<1, _>(&Companion::<0>);
+    |                           ^ a macro introduces another variable with the same name
+    |
+    = note: give one of the variables another name
+help: the trait `Belongs<1>` is not implemented for `efekt::__private::Companion<0>`
+      but trait `Belongs<0>` is implemented for it
+   --> src/stored.rs
+    |
+    | impl<const NUMBER: usize> Belongs<NUMBER> for Companion<NUMBER> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `efekt::__private::is_companion`
+   --> src/stored.rs
+    |
+    | pub fn is_companion<const NUMBER: usize, C: Belongs<NUMBER>>(_: &C) {}
+    |                                             ^^^^^^^^^^^^^^^ required by this bound in `is_companion`
+
+error[E0080]: evaluation panicked: `Ok` is not the variant of `core::result::Result` here
+   --> tests/ui/graded_stored_names.rs:408:13
+    |
+408 |             Ok(_) => Result::Ok(1),
     |             ^^ evaluation of `variants::swapped::{closure#0}::{closure#0}::_` failed here
