@@ -4,6 +4,7 @@ members = [
     "crates/*",
     "examples/edition-2021",
     "examples/graded-effects/*",
+    "examples/outcomes",
     "examples/renamed-dependency",
     "examples/user-activation",
 ]

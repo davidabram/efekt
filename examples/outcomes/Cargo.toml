@@ -1,0 +1,19 @@
+[package]
+name = "outcomes"
+description = "Contracts that depend on whether an effect succeeds or fails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+efekt.workspace = true
+
+[dev-dependencies]
+efekt = { workspace = true, features = ["alloc"] }
+pollster.workspace = true
+trybuild.workspace = true
+
+[lints]
+workspace = true
