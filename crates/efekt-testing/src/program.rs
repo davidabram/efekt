@@ -316,12 +316,15 @@ pub enum Conversion {
     Same,
     /// `flip(..)`, a function that turns a success into an error and the other way around.
     Flip,
+    /// `(&..).map(|v| v + 1)`. A trait for references has a method with this name, which comes before
+    /// that of `Result`, and which turns a success into an error and the other way around.
+    Hijack,
     /// `identity!(..)`
     Macro,
 }
 
 /// Every conversion, the simplest one first.
-pub const CONVERSIONS: [Conversion; 8] = [
+pub const CONVERSIONS: [Conversion; 9] = [
     Conversion::Map,
     Conversion::MapErr,
     Conversion::Inspect,
@@ -330,6 +333,7 @@ pub const CONVERSIONS: [Conversion; 8] = [
     Conversion::Same,
     Conversion::Flip,
     Conversion::Macro,
+    Conversion::Hijack,
 ];
 
 /// An expression whose value is a `Result`.

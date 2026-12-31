@@ -33,7 +33,7 @@ pub enum Kind {
         place: Place,
     },
     /// The function can end here.
-    CanEnd(Place),
+    CanEnd(Ending, Place),
     /// The code that follows does not run.
     Diverge,
     /// Something leaves these scopes, or begins the next iteration of these loops.
@@ -46,12 +46,65 @@ pub enum Kind {
     AnyOrder(Steps, Steps),
     /// The condition decides which of the steps follow.
     If(Condition, Steps, Steps),
+    /// The outcome of an operation decides which of the branches can follow.
+    Select(Condition, Vec<(Reach, Branch)>),
     /// A block that a `break` can leave.
     Block {
         scope: usize,
         steps: Steps,
     },
     Loop(Loop),
+}
+
+/// What a function returns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    Success,
+    Failure,
+    /// Nobody knows whether it is an error.
+    Either,
+}
+
+/// How much of something a pattern matches.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Extent {
+    Nothing,
+    /// Something, but nobody knows how much.
+    Something,
+    Everything,
+}
+
+/// Which outcomes a pattern matches.
+#[derive(Clone, Copy)]
+pub struct Reach {
+    pub success: Extent,
+    pub failure: Extent,
+}
+
+impl Reach {
+    pub const NOTHING: Self = Self::same(Extent::Nothing);
+    pub const UNKNOWN: Self = Self::same(Extent::Something);
+    pub const EVERYTHING: Self = Self::same(Extent::Everything);
+
+    const fn same(extent: Extent) -> Self {
+        Self {
+            success: extent,
+            failure: extent,
+        }
+    }
+
+    /// Combines each outcome with that of another pattern.
+    pub fn with(self, other: Self, combine: fn(Extent, Extent) -> Extent) -> Self {
+        Self {
+            success: combine(self.success, other.success),
+            failure: combine(self.failure, other.failure),
+        }
+    }
+
+    /// Whether both outcomes are possible if the pattern matches.
+    pub fn has_both(self) -> bool {
+        self.success != Extent::Nothing && self.failure != Extent::Nothing
+    }
 }
 
 #[derive(Clone)]
@@ -96,6 +149,21 @@ pub enum Condition {
     Not(Box<Self>),
     And(Box<Self>, Box<Self>),
     Or(Box<Self>, Box<Self>),
+    /// The steps precede the condition.
+    After(Steps, Box<Self>),
+    /// Whether an operation succeeds, whose grade is the type of the slot.
+    Succeeds {
+        slot: Ident,
+        place: Place,
+    },
+    /// Whether a `Result` is a success. The steps leave one of two scopes, or something else.
+    Outcome {
+        success: usize,
+        failure: usize,
+        steps: Steps,
+    },
+    /// Whether a pattern matches a `Result`, for which the condition tells whether it is a success.
+    Matches(Box<Self>, Reach),
 }
 
 impl Condition {
@@ -110,9 +178,10 @@ impl Condition {
 
     fn parts(&self) -> Vec<&Steps> {
         match self {
-            Self::Evaluate(steps) => vec![steps],
-            Self::Known(_) => Vec::new(),
-            Self::Not(condition) => condition.parts(),
+            Self::Evaluate(steps) | Self::Outcome { steps, .. } => vec![steps],
+            Self::Known(_) | Self::Succeeds { .. } => Vec::new(),
+            Self::Not(condition) | Self::Matches(condition, _) => condition.parts(),
+            Self::After(steps, condition) => [steps].into_iter().chain(condition.parts()).collect(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.parts().into_iter().chain(right.parts()).collect()
             }
@@ -124,13 +193,17 @@ impl Kind {
     /// The steps within this one.
     fn parts(&self) -> Vec<&Steps> {
         match self {
-            Self::Perform { .. } | Self::CanEnd(_) | Self::Diverge | Self::Jump(_) => Vec::new(),
+            Self::Perform { .. } | Self::CanEnd(..) | Self::Diverge | Self::Jump(_) => Vec::new(),
             Self::Aside(steps) | Self::Block { steps, .. } => vec![steps],
             Self::Either(branches) => branches.iter().map(|branch| &branch.steps).collect(),
             Self::AnyOrder(left, right) => vec![left, right],
             Self::If(condition, then, otherwise) => {
                 let parts = condition.parts().into_iter();
                 parts.chain([then, otherwise]).collect()
+            }
+            Self::Select(condition, branches) => {
+                let branches = branches.iter().map(|(_, branch)| &branch.steps);
+                condition.parts().into_iter().chain(branches).collect()
             }
             Self::Loop(Loop { head, body, .. }) => match head {
                 Head::While(condition) => condition.parts().into_iter().chain([body]).collect(),
@@ -163,8 +236,9 @@ pub fn orders(steps: &Steps) -> usize {
 /// if the others have no effect, because they can be another way out of the function.
 pub fn depend_on_order(left: &Steps, right: &Steps) -> bool {
     let is_exit = |kind: &Kind| match kind {
-        Kind::CanEnd(_) | Kind::Diverge | Kind::Jump(_) => true,
+        Kind::CanEnd(..) | Kind::Diverge | Kind::Jump(_) => true,
         Kind::Either(branches) => branches.is_empty(),
+        Kind::Select(_, branches) => branches.is_empty(),
         Kind::Loop(Loop { head, .. }) => !matches!(head, Head::For(_)),
         Kind::Perform { .. }
         | Kind::Aside(_)
@@ -180,6 +254,7 @@ pub fn describe(steps: &Steps, contract: &Grade) -> TokenStream {
     let state = state();
     let mut describer = Describer {
         is_checked: true,
+        is_by_outcome: contract.is_by_outcome(),
         ..Describer::default()
     };
     let checks = describer.steps(steps);
@@ -230,6 +305,8 @@ struct Exit {
 struct Describer {
     /// Whether the states are compared with the contract.
     is_checked: bool,
+    /// Whether the contract makes a difference between a success and an error.
+    is_by_outcome: bool,
     exits: Vec<Exits>,
     /// The number of slots.
     count: usize,
@@ -245,7 +322,7 @@ impl Describer {
     fn step(&mut self, step: &Step) -> TokenStream {
         let Step { conditions, kind } = step;
         let state = state();
-        match kind {
+        let next = match kind {
             Kind::Perform { slot, place } => {
                 let next = place.call("after", &[&state, slot]);
                 let next = quote!(#(#conditions)* let #state = #next;);
@@ -253,75 +330,51 @@ impl Describer {
                     let check = place.call("within_budget", &[&state, slot]);
                     quote!(#(#conditions)* #check;)
                 });
-                quote!(#next #check)
+                return quote!(#next #check);
             }
-            Kind::CanEnd(place) => {
-                let check = self.is_checked.then(|| {
-                    let check = place.call("can_end", &[&state]);
+            Kind::CanEnd(ending, place) => {
+                let functions: &[_] = match ending {
+                    _ if !self.is_checked => &[],
+                    _ if !self.is_by_outcome => &["can_end"],
+                    Ending::Success => &["can_succeed"],
+                    Ending::Failure => &["can_fail"],
+                    Ending::Either => &["can_succeed", "can_fail"],
+                };
+                let check = |function: &&str| {
+                    let check = place.call(function, &[&state]);
                     quote!(#(#conditions)* #check;)
-                });
-                quote!(#check)
-            }
-            Kind::Diverge => {
-                quote!(#(#conditions)* let #state = ::efekt::__private::unreachable();)
+                };
+                return functions.iter().map(check).collect();
             }
             Kind::Jump(jump) => {
                 let leave =
                     |slot| quote!(#(#conditions)* ::efekt::__private::leave(&#state, &#slot););
-                self.leave(jump).into_iter().map(leave).collect()
+                return self.leave(jump).into_iter().map(leave).collect();
             }
             Kind::Aside(steps) => {
                 let steps = self.steps(steps);
-                quote!(#(#conditions)* { #steps })
+                return quote!(#(#conditions)* { #steps });
             }
+            Kind::Diverge => quote!(::efekt::__private::unreachable()),
             Kind::Either(branches) => {
-                let joined = variable("joined");
-                let branches = branches.iter().map(|branch| {
-                    let Branch { conditions, steps } = branch;
-                    let steps = self.steps(steps);
-                    quote! {
-                        #(#conditions)*
-                        let #joined = ::efekt::__private::either(&#joined, &{ #steps #state });
-                    }
-                });
-                let branches: TokenStream = branches.collect();
-                quote! {
-                    #(#conditions)*
-                    let #state = {
-                        let #joined = ::efekt::__private::unreachable();
-                        #branches
-                        #joined
-                    };
-                }
+                let branches = branches.iter().map(|branch| (branch, None));
+                self.join(branches)
             }
-            Kind::AnyOrder(left, right) => {
-                let description = self.any_order(left, right);
-                quote!(#(#conditions)* let #state = #description;)
-            }
-            Kind::If(condition, then, otherwise) => {
-                let no = variable("no");
+            Kind::Select(condition, branches) => {
+                let (yes, no) = (variable("yes"), variable("no"));
                 let condition = self.condition(condition);
-                let then = self.steps(then);
-                let otherwise = self.steps(otherwise);
-                quote! {
-                    #(#conditions)*
-                    let #state = {
-                        let (#state, #no) = #condition;
-                        ::efekt::__private::either(
-                            &{ #then #state },
-                            &{ let #state = #no; #otherwise #state },
-                        )
-                    };
-                }
+                let branches = branches.iter().map(|(reach, branch)| {
+                    let Reach { success, failure } = reach;
+                    let before = part(*success != Extent::Nothing, *failure != Extent::Nothing);
+                    (branch, Some(before))
+                });
+                let joined = self.join(branches);
+                quote!({ let (#yes, #no) = #condition; #joined })
             }
-            Kind::Block { scope, steps } => {
-                let description = self.block(*scope, steps);
-                quote!(#(#conditions)* let #state = #description;)
-            }
-            Kind::Loop(iteration) if !self.is_checked || self.is_in_loop => {
-                let description = self.repeat(iteration);
-                quote!(#(#conditions)* let #state = #description;)
-            }
+            Kind::AnyOrder(left, right) => self.any_order(left, right),
+            Kind::If(condition, then, otherwise) => self.decide(condition, then, otherwise),
+            Kind::Block { scope, steps } => self.block(*scope, steps),
+            Kind::Loop(iteration) if !self.is_checked || self.is_in_loop => self.repeat(iteration),
             Kind::Loop(iteration) => {
                 let start = start();
                 let mut iterations = TokenStream::new();
@@ -329,16 +382,61 @@ impl Describer {
                 self.is_in_loop = true;
                 let description = self.repeat(iteration);
                 self.is_in_loop = false;
-                quote! {
-                    #(#conditions)*
-                    let #state = {
-                        let #start = ::efekt::__private::fresh(&#state);
-                        #iterations
-                        #description
-                    };
-                }
+                quote!({
+                    let #start = ::efekt::__private::fresh(&#state);
+                    #iterations
+                    #description
+                })
             }
+        };
+        quote!(#(#conditions)* let #state = #next;)
+    }
+
+    /// Describes branches of which one runs, as an expression. A branch can start in another state.
+    fn join<'a>(
+        &mut self,
+        branches: impl Iterator<Item = (&'a Branch, Option<TokenStream>)>,
+    ) -> TokenStream {
+        let (state, joined) = (state(), variable("joined"));
+        let branches = branches.map(|(Branch { conditions, steps }, before)| {
+            let steps = self.steps(steps);
+            let before = before.map(|before| quote!(let #state = #before;));
+            quote! {
+                #(#conditions)*
+                let #joined = ::efekt::__private::either(&#joined, &{ #before #steps #state });
+            }
+        });
+        let branches: TokenStream = branches.collect();
+        quote!({
+            let #joined = ::efekt::__private::unreachable();
+            #branches
+            #joined
+        })
+    }
+
+    /// Describes a condition and what follows if it is true or false, as an expression.
+    fn decide(&mut self, condition: &Condition, then: &Steps, otherwise: &Steps) -> TokenStream {
+        let (state, no) = (state(), variable("no"));
+        if let Condition::Succeeds { slot, place } = condition
+            && !self.is_checked
+            && then.is_empty()
+            && only_ends(otherwise)
+        {
+            return place.call("succeeded", &[&state, slot]);
         }
+        let condition = self.condition(condition);
+        let diverge = [then, otherwise].map(diverges);
+        let then = self.steps(then);
+        let otherwise = quote!(let #state = #no;)
+            .into_iter()
+            .chain(self.steps(otherwise));
+        let otherwise: TokenStream = otherwise.collect();
+        let branches = match diverge {
+            [true, _] => quote!({ #then } #otherwise #state),
+            [_, true] => quote!({ #otherwise } #then #state),
+            _ => quote!(::efekt::__private::either(&{ #then #state }, &{ #otherwise #state })),
+        };
+        quote!({ let (#state, #no) = #condition; #branches })
     }
 
     /// Describes both orders of two parts, as an expression.
@@ -424,6 +522,60 @@ impl Describer {
                     let (#yes, #state) = #left;
                     let (#other, #no) = #right;
                     (::efekt::__private::either(&#yes, &#other), #no)
+                })
+            }
+            Condition::After(steps, condition) => {
+                let steps = self.steps(steps);
+                let condition = self.condition(condition);
+                quote!({ #steps #condition })
+            }
+            Condition::Succeeds { slot, place } => {
+                let outcomes = place.call("outcomes", &[&state, slot]);
+                if !self.is_checked {
+                    return outcomes;
+                }
+                let checks = [&yes, &no].map(|state| place.call("within_budget", &[state, slot]));
+                quote!({
+                    let (#yes, #no) = #outcomes;
+                    #(#checks;)*
+                    (#yes, #no)
+                })
+            }
+            Condition::Outcome {
+                success,
+                failure,
+                steps,
+            } => {
+                for scope in [success, failure] {
+                    self.exits.push(Exits {
+                        scope: *scope,
+                        breaks: Some(Vec::new()),
+                        continues: None,
+                    });
+                }
+                let steps = self.steps(steps);
+                let mut arrive = || arrive(self.exits.pop().and_then(|exits| exits.breaks));
+                let (failure_slots, failures) = arrive();
+                let (success_slots, successes) = arrive();
+                let unreachable = quote!(let #state = ::efekt::__private::unreachable(););
+                quote!({
+                    #success_slots
+                    #failure_slots
+                    { #steps }
+                    ({ #unreachable #successes #state }, { #unreachable #failures #state })
+                })
+            }
+            Condition::Matches(condition, reach) => {
+                let condition = self.condition(condition);
+                let Reach { success, failure } = reach;
+                let matched = part(*success != Extent::Nothing, *failure != Extent::Nothing);
+                let others = part(
+                    *success != Extent::Everything,
+                    *failure != Extent::Everything,
+                );
+                quote!({
+                    let (#yes, #no) = #condition;
+                    (#matched, #others)
                 })
             }
         }
@@ -513,6 +665,33 @@ impl Describer {
             #arrivals
             #state
         })
+    }
+}
+
+/// Whether nothing follows these steps. If this returns `false`, nobody knows.
+fn diverges(steps: &Steps) -> bool {
+    matches!(
+        steps.last(),
+        Some(Step { conditions, kind: Kind::Diverge }) if conditions.is_empty()
+    )
+}
+
+/// Whether these steps do nothing but end the function.
+fn only_ends(steps: &Steps) -> bool {
+    let mut others = steps
+        .iter()
+        .filter(|step| !matches!(step.kind, Kind::CanEnd(..)));
+    others.all(|step| matches!(step.kind, Kind::Diverge)) && diverges(steps)
+}
+
+/// The state after some of the outcomes of a condition, whose states are in variables.
+fn part(has_successes: bool, has_failures: bool) -> TokenStream {
+    let (yes, no) = (variable("yes"), variable("no"));
+    match (has_successes, has_failures) {
+        (true, true) => quote!(::efekt::__private::either(&#yes, &#no)),
+        (true, false) => quote!(#yes),
+        (false, true) => quote!(#no),
+        (false, false) => quote!(::efekt::__private::unreachable()),
     }
 }
 

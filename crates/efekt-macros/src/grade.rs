@@ -9,15 +9,37 @@ use syn::{Attribute, Error, Expr, Ident, Lit, LitInt, Meta, Path, Token, parenth
 
 /// Turns the arguments of `grade!` into a type.
 pub fn expand(tokens: TokenStream) -> TokenStream {
-    Grade::parse_contract
-        .parse2(tokens)
-        .map_or_else(Error::into_compile_error, Grade::into_token_stream)
+    let grade = Grade::parse_contract.parse2(tokens);
+    let grade = grade.and_then(Grade::complete);
+    grade.map_or_else(Error::into_compile_error, Grade::into_token_stream)
 }
 
 /// A list of labels with their bounds.
 #[derive(Clone, Default)]
 pub struct Grade {
+    /// The labels whose bounds do not depend on the outcome.
     entries: Vec<Entry>,
+    /// The labels in `on_ok(...)`.
+    success: Option<Outcome>,
+    /// The labels in `on_err(...)`.
+    failure: Option<Outcome>,
+}
+
+/// The labels and bounds that apply to one outcome.
+#[derive(Clone)]
+struct Outcome {
+    span: Span,
+    entries: Vec<Entry>,
+}
+
+impl Outcome {
+    /// The bound of a label.
+    fn find(&self, label: &Path) -> Option<&Bound> {
+        let name = name(label);
+        let mut entries = self.entries.iter();
+        let entry = entries.find(|entry| self::name(&entry.label) == name)?;
+        Some(&entry.bound)
+    }
 }
 
 #[derive(Clone)]
@@ -33,6 +55,8 @@ enum Bound {
     AtLeast(Number),
     Between(Number, Number),
     Unlimited(Span),
+    /// The bounds for a success and for an error.
+    OnOutcome(Box<Self>, Box<Self>),
 }
 
 #[derive(Clone, Copy)]
@@ -81,10 +105,10 @@ impl Grade {
             let Meta::List(list) = &attribute.meta else {
                 return Err(Error::new_spanned(&attribute.meta, expected()));
             };
-            let Self { entries } = list.parse_args_with(parse)?;
-            grade.get_or_insert_default().extend(entries)?;
+            let part = list.parse_args_with(parse)?;
+            grade.get_or_insert_default().merge(part)?;
         }
-        Ok(grade)
+        grade.map(Self::complete).transpose()
     }
 
     /// Whether the grade has no labels.
@@ -92,38 +116,102 @@ impl Grade {
         self.entries.is_empty()
     }
 
-    fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) -> syn::Result<()> {
-        for entry in entries {
-            let name = |label: &Path| label.to_token_stream().to_string().replace(' ', "");
-            let label = name(&entry.label);
-            if self.entries.iter().any(|other| name(&other.label) == label) {
-                let message = format!("`{label}` is listed more than once");
-                return Err(Error::new_spanned(entry.label, message));
+    /// Whether the grade makes a difference between a success and an error.
+    pub fn is_by_outcome(&self) -> bool {
+        self.success.is_some()
+    }
+
+    /// Adds the parts of another attribute.
+    fn merge(&mut self, other: Self) -> syn::Result<()> {
+        self.entries.extend(other.entries);
+        for (name, outcome, other) in [
+            ("on_ok", &mut self.success, other.success),
+            ("on_err", &mut self.failure, other.failure),
+        ] {
+            let Some(other) = other else { continue };
+            let span = other.span;
+            if outcome.replace(other).is_some() {
+                let message = format!("`{name}(...)` is listed more than once");
+                return Err(Error::new(span, message));
             }
-            self.entries.push(entry);
         }
         Ok(())
     }
 
-    /// `Read = exactly(1), Write = at_most(2)`
-    fn parse_contract(input: ParseStream) -> syn::Result<Self> {
-        Self::parse_entries(input, |input| {
-            let label: Path = input.parse()?;
-            if !input.peek(Token![=]) {
-                let name = label.to_token_stream().to_string().replace(' ', "");
-                let message = format!("expected a bound, as in `{name} = exactly(1)`");
-                return Err(Error::new_spanned(label, message));
+    /// Checks that everything is stated once, and turns the parts into a single list.
+    fn complete(mut self) -> syn::Result<Self> {
+        check_labels(&self.entries, &[], "")?;
+        let (success, failure) = match (&self.success, &self.failure) {
+            (Some(success), Some(failure)) => (success, failure),
+            (None, None) => return Ok(self),
+            (Some(Outcome { span, .. }), None) => {
+                let message = "`on_ok(...)` needs `on_err(...)`, which states what can occur before \
+                               an error; `on_err()` allows nothing";
+                return Err(Error::new(*span, message));
             }
-            input.parse::<Token![=]>()?;
-            let bound = input.parse()?;
-            Ok(Entry { label, bound })
-        })
+            (None, Some(Outcome { span, .. })) => {
+                let message = "`on_err(...)` needs `on_ok(...)`, which states what occurs for a \
+                               success; `on_ok()` allows nothing";
+                return Err(Error::new(*span, message));
+            }
+        };
+        let both = "; outside of `on_ok(...)` and `on_err(...)`, a bound applies to both outcomes";
+        check_labels(&success.entries, &self.entries, both)?;
+        check_labels(&failure.entries, &self.entries, both)?;
+        let only_failures = failure.entries.iter();
+        let only_failures = only_failures.filter(|entry| success.find(&entry.label).is_none());
+        let entries = success.entries.iter().chain(only_failures);
+        let entries = entries.map(|Entry { label, .. }| {
+            let [success, failure] = [success, failure].map(|outcome| {
+                let nothing = || {
+                    let span = label.span();
+                    Bound::Exactly(Number { value: 0, span })
+                };
+                Box::new(outcome.find(label).cloned().unwrap_or_else(nothing))
+            });
+            Entry {
+                label: label.clone(),
+                bound: Bound::OnOutcome(success, failure),
+            }
+        });
+        let entries: Vec<_> = entries.collect();
+        self.entries.extend(entries);
+        Ok(self)
+    }
+
+    /// `Read = exactly(1), on_ok(Write = exactly(1)), on_err(Write = at_most(1))`
+    fn parse_contract(input: ParseStream) -> syn::Result<Self> {
+        let mut grade = Self::default();
+        while !input.is_empty() {
+            let mut part = Self::default();
+            let name = input.fork().parse::<Ident>().ok();
+            let name = name.filter(|_| input.peek2(syn::token::Paren));
+            match name.map(|name| name.to_string()).as_deref() {
+                Some("on_ok") => part.success = Some(input.parse()?),
+                Some("on_err") => part.failure = Some(input.parse()?),
+                _ => part.entries.push(parse_bound(input)?),
+            }
+            grade.merge(part)?;
+            if input.is_empty() {
+                break;
+            }
+            input.parse::<Token![,]>()?;
+        }
+        Ok(grade)
     }
 
     /// `Read, Write = 2, Network = at_most(1)`
     fn parse_emissions(input: ParseStream) -> syn::Result<Self> {
-        Self::parse_entries(input, |input| {
+        let entries = parse_entries(input, |input| {
             let label: Path = input.parse()?;
+            if input.peek(syn::token::Paren)
+                && (label.is_ident("on_ok") || label.is_ident("on_err"))
+            {
+                let message = "`#[emits]` applies to both outcomes, because it states how often a \
+                               method attempts an effect; `#[effects]` accepts `on_ok(...)` and \
+                               `on_err(...)`";
+                return Err(Error::new_spanned(label, message));
+            }
             let equals: Option<Token![=]> = input.parse()?;
             let bound = if equals.is_none() {
                 let span = label.span();
@@ -134,19 +222,61 @@ impl Grade {
                 input.parse()?
             };
             Ok(Entry { label, bound })
+        })?;
+        Ok(Self {
+            entries,
+            ..Self::default()
         })
     }
+}
 
-    fn parse_entries(
-        input: ParseStream,
-        entry: fn(ParseStream) -> syn::Result<Entry>,
-    ) -> syn::Result<Self> {
-        let mut grade = Self::default();
-        grade.extend(Punctuated::<_, Token![,]>::parse_terminated_with(
-            input, entry,
-        )?)?;
-        Ok(grade)
+/// `Read = exactly(1)`
+fn parse_bound(input: ParseStream) -> syn::Result<Entry> {
+    let label: Path = input.parse()?;
+    if !input.peek(Token![=]) {
+        let message = match &*name(&label) {
+            name @ ("on_ok" | "on_err") => {
+                format!(
+                    "expected effects, as in `{name}(Read = exactly(1))`; `{name}()` allows none"
+                )
+            }
+            name => format!("expected a bound, as in `{name} = exactly(1)`"),
+        };
+        return Err(Error::new_spanned(label, message));
     }
+    input.parse::<Token![=]>()?;
+    let bound = input.parse()?;
+    Ok(Entry { label, bound })
+}
+
+fn parse_entries(
+    input: ParseStream,
+    entry: fn(ParseStream) -> syn::Result<Entry>,
+) -> syn::Result<Vec<Entry>> {
+    let entries = Punctuated::<_, Token![,]>::parse_terminated_with(input, entry)?;
+    Ok(entries.into_iter().collect())
+}
+
+/// The label as it is written.
+fn name(label: &Path) -> String {
+    label.to_token_stream().to_string().replace(' ', "")
+}
+
+/// Checks that no label is in the list twice, or in `others`.
+fn check_labels(entries: &[Entry], others: &[Entry], explanation: &str) -> syn::Result<()> {
+    for (index, Entry { label, .. }) in entries.iter().enumerate() {
+        let name = name(label);
+        let is_same = |other: &Entry| self::name(&other.label) == name;
+        let message = if entries[..index].iter().any(is_same) {
+            format!("`{name}` is listed more than once")
+        } else if others.iter().any(is_same) {
+            format!("`{name}` is listed more than once{explanation}")
+        } else {
+            continue;
+        };
+        return Err(Error::new_spanned(label, message));
+    }
+    Ok(())
 }
 
 /// Returns whether an attribute has this name, or is a `cfg_attr` that contains such an attribute.
@@ -159,6 +289,19 @@ pub fn contains(attribute: &Meta, name: &str) -> bool {
     }
     let attributes = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
     attributes.is_ok_and(|attributes| attributes.iter().skip(1).any(|meta| contains(meta, name)))
+}
+
+/// `on_ok(Read = exactly(1))`
+impl Parse for Outcome {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name: Ident = input.parse()?;
+        let content;
+        parenthesized!(content in input);
+        Ok(Self {
+            span: name.span(),
+            entries: parse_entries(&content, parse_bound)?,
+        })
+    }
 }
 
 impl Parse for Bound {
@@ -267,6 +410,9 @@ impl ToTokens for Bound {
                 let name = Ident::new("Unlimited", span.resolved_at(Span::call_site()));
                 quote!(::efekt::grade::#name)
             }
+            Self::OnOutcome(success, failure) => {
+                quote!(::efekt::grade::OnOutcome<#success, #failure>)
+            }
         });
     }
 }
@@ -284,6 +430,8 @@ impl ToTokens for Grade {
 
 #[cfg(test)]
 mod tests {
+    use syn::parse_quote;
+
     use super::*;
     use crate::environment::compact;
 
@@ -298,6 +446,7 @@ mod tests {
 
     fn message(tokens: TokenStream) -> String {
         let contract = Grade::parse_contract.parse2(tokens);
+        let contract = contract.and_then(Grade::complete);
         contract.err().expect("invalid").to_string()
     }
 
@@ -376,5 +525,106 @@ mod tests {
         ] {
             assert_eq!(message(tokens.clone()), expected, "{tokens}");
         }
+    }
+
+    #[test]
+    fn a_contract_can_depend_on_the_outcome() {
+        assert_eq!(contract(quote!(on_ok(), on_err())), "()");
+        assert_eq!(
+            contract(quote!(
+                on_err(Read = at_most(1), a::Log = exactly(1)),
+                on_ok(Write = unlimited, Read = exactly(1),),
+            )),
+            "(Occurs<Write,OnOutcome<Unlimited,Exactly<Times<0>>>>,\
+             (Occurs<Read,OnOutcome<Exactly<Times<1>>,AtMost<Times<1>>>>,\
+             (Occurs<a::Log,OnOutcome<Exactly<Times<0>>,Exactly<Times<1>>>>,())))",
+        );
+        assert_eq!(
+            contract(quote!(
+                Read = exactly(1),
+                on_ok(Write = exactly(1)),
+                on_err()
+            )),
+            "(Occurs<Read,Exactly<Times<1>>>,\
+             (Occurs<Write,OnOutcome<Exactly<Times<1>>,Exactly<Times<0>>>>,()))",
+        );
+        assert_eq!(
+            contract(quote!(on_ok = exactly(1))),
+            "(Occurs<on_ok,Exactly<Times<1>>>,())",
+        );
+    }
+
+    #[test]
+    fn attributes_can_share_the_outcomes() {
+        let mut attributes = vec![
+            parse_quote!(#[effects(on_ok(Read = exactly(1)))]),
+            parse_quote!(#[effects(Write = unlimited)]),
+            parse_quote!(#[effects(on_err())]),
+        ];
+        let contract = Grade::take_contract(&mut attributes).unwrap().unwrap();
+        assert!(contract.is_by_outcome());
+        assert_eq!(
+            compact(contract).replace("::efekt::grade::", ""),
+            "(Occurs<Write,Unlimited>,\
+             (Occurs<Read,OnOutcome<Exactly<Times<1>>,Exactly<Times<0>>>>,()))",
+        );
+    }
+
+    #[test]
+    fn invalid_outcomes_are_explained() {
+        let both = "`Read` is listed more than once; outside of `on_ok(...)` and `on_err(...)`, a \
+                    bound applies to both outcomes";
+        for (tokens, expected) in [
+            (
+                quote!(on_ok(Read = exactly(1))),
+                "`on_ok(...)` needs `on_err(...)`, which states what can occur before an error; \
+                 `on_err()` allows nothing",
+            ),
+            (
+                quote!(Read = exactly(1), on_err()),
+                "`on_err(...)` needs `on_ok(...)`, which states what occurs for a success; \
+                 `on_ok()` allows nothing",
+            ),
+            (
+                quote!(on_ok(), on_err(), on_ok()),
+                "`on_ok(...)` is listed more than once",
+            ),
+            (
+                quote!(on_err(), on_ok(), on_err()),
+                "`on_err(...)` is listed more than once",
+            ),
+            (
+                quote!(on_ok(Read = exactly(1), Read = at_most(1)), on_err()),
+                "`Read` is listed more than once",
+            ),
+            (
+                quote!(Read = exactly(1), on_ok(Read = exactly(1)), on_err()),
+                both,
+            ),
+            (
+                quote!(on_ok(), on_err(Read = exactly(1)), Read = exactly(1)),
+                both,
+            ),
+            (
+                quote!(on_ok, on_err()),
+                "expected effects, as in `on_ok(Read = exactly(1))`; `on_ok()` allows none",
+            ),
+            (
+                quote!(on_ok(on_ok()), on_err()),
+                "expected effects, as in `on_ok(Read = exactly(1))`; `on_ok()` allows none",
+            ),
+            (
+                quote!(on_ok(Read), on_err()),
+                "expected a bound, as in `Read = exactly(1)`",
+            ),
+        ] {
+            assert_eq!(message(tokens.clone()), expected, "{tokens}");
+        }
+        let emissions = Grade::parse_emissions.parse2(quote!(on_ok(Read), on_err()));
+        assert_eq!(
+            emissions.err().expect("invalid").to_string(),
+            "`#[emits]` applies to both outcomes, because it states how often a method attempts an \
+             effect; `#[effects]` accepts `on_ok(...)` and `on_err(...)`",
+        );
     }
 }

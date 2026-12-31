@@ -120,6 +120,9 @@ pub fn failure(error: i64) -> Result<i64, i64> { Err(error) }
 pub fn same(result: Result<i64, i64>) -> Result<i64, i64> { result }
 pub fn flip(result: Result<i64, i64>) -> Result<i64, i64> { match result { Ok(value) => Err(value), Err(error) => Ok(error) } }
 
+pub trait Hijack { fn map(self, change: impl FnOnce(i64) -> i64) -> Result<i64, i64>; }
+impl Hijack for &Result<i64, i64> { fn map(self, _: impl FnOnce(i64) -> i64) -> Result<i64, i64> { flip(*self) } }
+
 pub const END: i64 = 1;
 
 pub mod limits {

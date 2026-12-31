@@ -490,6 +490,7 @@ impl Renderer<'_> {
                     Conversion::OrElse => format!("{value}.or_else(|v| {check})"),
                     Conversion::Same | Conversion::Macro => format!("same({value})"),
                     Conversion::Flip => format!("flip({value})"),
+                    Conversion::Hijack => format!("(&{value}).map(|v| v + 1)"),
                 }
             }
             Fallible::Leave(jump) => self.expression(jump, depth),

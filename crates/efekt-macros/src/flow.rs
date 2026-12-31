@@ -14,6 +14,7 @@
 //! that the tracer overlooks is an error as well.
 
 mod iterations;
+mod outcomes;
 mod steps;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
@@ -22,14 +23,15 @@ use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprBinary,
-    ExprConst, ExprForLoop, ExprGroup, ExprLit, ExprMatch, ExprParen, ExprUnary, Ident, Item,
-    Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Safety, Signature, Stmt, StmtMacro,
-    Type, UnOp, parse_quote, parse_quote_spanned,
+    AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAwait,
+    ExprBinary, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch, ExprParen,
+    ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Safety,
+    Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
 use self::iterations::Variables;
-use self::steps::{Branch, Condition, Head, Jump, Kind, Loop, Step, Steps};
+use self::outcomes::{Proofs, Sink};
+use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
 use crate::{capture, invocation, names};
 
@@ -54,11 +56,16 @@ impl Flow {
         let mut tracer = Tracer {
             variables: Variables::of(signature, body, environment),
             is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
+            is_by_outcome: contract.is_by_outcome(),
             ..Tracer::default()
         };
         let end = end_of(body);
-        tracer.block(body);
-        tracer.push(Kind::CanEnd(end));
+        if tracer.is_by_outcome {
+            tracer.tail(body, Sink::Return);
+        } else {
+            tracer.block(body);
+        }
+        tracer.push(Kind::CanEnd(Ending::Either, end));
         if tracer.error.is_none() && tracer.expressions != expected {
             let message = "this function contains an expression whose effects cannot be tracked";
             tracer.report(Error::new(Span::call_site(), message));
@@ -257,6 +264,10 @@ struct Tracer {
     /// The number of scopes so far.
     scope_count: usize,
     variables: Variables,
+    /// What the names in the current block have to refer to.
+    proofs: Proofs,
+    /// Whether the contract makes a difference between a success and an error.
+    is_by_outcome: bool,
     is_unsafe: bool,
     /// The number of expressions that have been described.
     expressions: usize,
@@ -344,9 +355,23 @@ impl Tracer {
     }
 
     fn block(&mut self, block: &mut Block) {
-        let last = block.stmts.len().saturating_sub(1);
-        for (index, statement) in block.stmts.iter_mut().enumerate() {
-            self.statement(statement, index == last);
+        self.within_block(block, |tracer, statements| {
+            tracer.statements(statements, true);
+        });
+    }
+
+    /// Describes a block, and proves there what the description relies on.
+    fn within_block(&mut self, block: &mut Block, describe: impl FnOnce(&mut Self, &mut [Stmt])) {
+        let outer = std::mem::take(&mut self.proofs);
+        describe(self, &mut block.stmts);
+        std::mem::replace(&mut self.proofs, outer).insert(block);
+    }
+
+    /// Describes statements, which are the last ones of their block if `has_end` is set.
+    fn statements(&mut self, statements: &mut [Stmt], has_end: bool) {
+        let last = statements.len().saturating_sub(1);
+        for (index, statement) in statements.iter_mut().enumerate() {
+            self.statement(statement, has_end && index == last);
         }
     }
 
@@ -385,6 +410,16 @@ impl Tracer {
     fn local(&mut self, local: &mut Local) {
         let Local { pat, init, .. } = local;
         if let Some(LocalInit { expr, diverge, .. }) = init {
+            if let Some((_, alternative)) = diverge
+                && let Some(condition) = self.match_outcome(pat, expr)
+            {
+                let alternative = self.part(|tracer| {
+                    tracer.expression(alternative);
+                    tracer.push(Kind::Diverge);
+                });
+                self.push(Kind::If(condition, Steps::new(), alternative));
+                return;
+            }
             self.expression(expr);
             if let Some((_, alternative)) = diverge {
                 self.aside(|tracer| tracer.expression(alternative));
@@ -417,14 +452,7 @@ impl Tracer {
     fn evaluate(&mut self, expression: &mut Expr) {
         match expression {
             Expr::Await(operation) => {
-                self.expression(&mut operation.base);
-                let place = Place::of(operation);
-                let slot = self.slot();
-                let base = &operation.base;
-                let span = Place::of(base).first.resolved_at(Span::call_site());
-                *operation.base =
-                    parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot));
-                self.awaits += 1;
+                let (slot, place) = self.operation(operation);
                 self.push(Kind::Perform { slot, place });
             }
             Expr::Binary(operation) => self.binary(operation),
@@ -474,15 +502,22 @@ impl Tracer {
                     parse_quote!(#(#attributes)* { #contained })
                 };
             }
-            Expr::Match(selection) => self.selection(selection),
+            Expr::Match(selection) => self.selection(selection, None),
             Expr::Return(exit) => {
-                self.expressions(exit.expr.as_deref_mut());
-                self.push(Kind::CanEnd(Place::at(exit.return_token.span)));
+                if self.is_by_outcome
+                    && let Some(value) = &mut exit.expr
+                {
+                    self.result(value, Sink::Return);
+                } else {
+                    self.expressions(exit.expr.as_deref_mut());
+                    let place = Place::at(exit.return_token.span);
+                    self.push(Kind::CanEnd(Ending::Either, place));
+                }
                 self.push(Kind::Diverge);
             }
             Expr::Try(exit) => {
-                self.expression(&mut exit.expr);
-                self.push(Kind::CanEnd(Place::at(exit.question_token.span)));
+                let place = Place::at(exit.question_token.span);
+                self.result(&mut exit.expr, Sink::Propagate(place));
             }
             Expr::Unsafe(block) => {
                 let is_unsafe = std::mem::replace(&mut self.is_unsafe, true);
@@ -501,6 +536,18 @@ impl Tracer {
             }
             _ => self.operands(expression),
         }
+    }
+
+    /// Describes the operand of an `.await`, and returns the slot of its grade.
+    fn operation(&mut self, operation: &mut ExprAwait) -> (Ident, Place) {
+        self.expression(&mut operation.base);
+        let place = Place::of(operation);
+        let slot = self.slot();
+        let base = &operation.base;
+        let span = Place::of(base).first.resolved_at(Span::call_site());
+        *operation.base = parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot));
+        self.awaits += 1;
+        (slot, place)
     }
 
     /// Describes an expression that evaluates each of its parts once.
@@ -615,6 +662,12 @@ impl Tracer {
         if !attributes(expression).is_empty() {
             return Condition::Evaluate(self.part(|tracer| tracer.expression(expression)));
         }
+        if let Expr::Let(ExprLet { pat, expr, .. }) = expression
+            && let Some(condition) = self.match_outcome(pat, expr)
+        {
+            self.expressions += 1;
+            return condition;
+        }
         match expression {
             Expr::Binary(ExprBinary {
                 left,
@@ -671,9 +724,17 @@ impl Tracer {
         }
     }
 
-    fn selection(&mut self, selection: &mut ExprMatch) {
-        self.expression(&mut selection.expr);
-        let arms = selection.arms.iter_mut().map(|arm| {
+    /// Describes a `match`, whose value goes into the sink if there is one.
+    fn selection(&mut self, selection: &mut ExprMatch, sink: Option<Sink>) {
+        let ExprMatch { expr, arms, .. } = selection;
+        let patterns = arms
+            .iter()
+            .map(|arm| (&arm.pat, arm.attrs.iter().any(capture::is_condition)));
+        let outcome = self.select_outcome(patterns, expr);
+        if outcome.is_none() {
+            self.expression(expr);
+        }
+        let arms = arms.iter_mut().map(|arm| {
             let Arm {
                 attrs, pat, body, ..
             } = arm;
@@ -690,13 +751,21 @@ impl Tracer {
                     } else {
                         tracer.pattern(pat);
                     }
-                    tracer.expression(body);
+                    match sink {
+                        Some(sink) => tracer.result(body, sink),
+                        None => tracer.expression(body),
+                    }
                 });
             });
             Branch { conditions, steps }
         });
         let arms: Vec<_> = arms.collect();
-        if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
+        if let Some((condition, reaches)) = outcome {
+            self.push(Kind::Select(
+                condition,
+                reaches.into_iter().zip(arms).collect(),
+            ));
+        } else if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
             self.push(Kind::Either(arms));
         }
     }
@@ -900,8 +969,17 @@ mod tests {
     use super::*;
     use crate::environment::compact;
 
-    fn trace(mut body: Block) -> syn::Result<(Block, Flow)> {
-        let contract = Grade::take_contract(&mut vec![parse_quote!(#[effects()])])?;
+    fn trace(body: Block) -> syn::Result<(Block, Flow)> {
+        trace_with(parse_quote!(#[effects()]), body)
+    }
+
+    /// Traces a body whose contract depends on the outcome.
+    fn trace_outcomes(body: Block) -> syn::Result<(Block, Flow)> {
+        trace_with(parse_quote!(#[effects(on_ok(), on_err())]), body)
+    }
+
+    fn trace_with(contract: Attribute, mut body: Block) -> syn::Result<(Block, Flow)> {
+        let contract = Grade::take_contract(&mut vec![contract])?;
         let mut signature = parse_quote!(async fn example(parameter: usize));
         let environment = parse_quote!(env);
         let contract = contract.expect("a contract");
@@ -912,7 +990,16 @@ mod tests {
     /// Returns the functions that the checks call, in the order in which they appear.
     fn calls(body: Block) -> Vec<String> {
         let (_, flow) = trace(body).expect("a supported body");
-        let checks = compact(flow.checks);
+        calls_of(&flow)
+    }
+
+    fn outcome_calls(body: Block) -> Vec<String> {
+        let (_, flow) = trace_outcomes(body).expect("a supported body");
+        calls_of(&flow)
+    }
+
+    fn calls_of(flow: &Flow) -> Vec<String> {
+        let checks = compact(&flow.checks);
         let calls = checks.split("::efekt::__private::").skip(1);
         let is_name = |character: char| character.is_alphanumeric() || character == '_';
         let name = |call: &str| {
@@ -953,9 +1040,11 @@ mod tests {
         assert_eq!(calls(parse_quote!({ load().await })), expected);
         let expected = [
             "start",
-            "after",
+            "outcomes",
+            "within_budget",
             "within_budget",
             "can_end",
+            "unreachable",
             "can_end",
             "unreachable",
             "can_end",
@@ -975,10 +1064,90 @@ mod tests {
                 load(id).await?;
             }
         });
-        let iteration = ["start", "fresh", "after"];
-        let repetition = ["within", "UNKNOWN", "after", "within_budget", "can_end"];
+        let iteration = ["start", "fresh", "succeeded"];
+        let repetition = [
+            "within",
+            "UNKNOWN",
+            "outcomes",
+            "within_budget",
+            "within_budget",
+            "can_end",
+            "unreachable",
+        ];
         let end = ["completed", "UNKNOWN", "can_end"];
         assert_eq!(calls(body), [&iteration[..], &repetition, &end].concat());
+    }
+
+    #[test]
+    fn each_outcome_is_checked_where_it_is_returned() {
+        let start = ["start"];
+        let end = ["can_succeed", "can_fail"];
+        let operation = ["outcomes", "within_budget", "within_budget"];
+        let returned = ["can_succeed", "unreachable", "can_fail", "unreachable"];
+        let expected = [&start[..], &operation, &returned, &end].concat();
+        for body in [
+            parse_quote!({ load().await }),
+            parse_quote!({ ({ load().await }).map(drop) }),
+        ] {
+            assert_eq!(outcome_calls(body), expected);
+        }
+
+        let success = ["can_succeed", "unreachable"];
+        let expected = [&start[..], &success, &end].concat();
+        assert_eq!(outcome_calls(parse_quote!({ Ok(1) })), expected);
+        let failure = ["can_fail", "unreachable"];
+        let expected = [&start[..], &failure, &end].concat();
+        assert_eq!(outcome_calls(parse_quote!({ Result::Err(1) })), expected);
+
+        let unknown = ["can_succeed", "can_fail", "unreachable"];
+        let expected = [&start[..], &unknown, &end].concat();
+        for body in [
+            parse_quote!({ success(1) }),
+            parse_quote!({ Status::Ok(1) }),
+            parse_quote!({ Ok(1).and_then(check) }),
+            parse_quote!({ (&Ok(1)).map(check) }),
+            parse_quote!({ ({ &Ok(1) }).map(check) }),
+            parse_quote!({ Ok }),
+        ] {
+            assert_eq!(outcome_calls(body), expected);
+        }
+    }
+
+    #[test]
+    fn a_name_is_proved_where_it_is_relied_on() {
+        let has_proof = |(body, _): (Block, Flow)| compact(body).contains("is_variant");
+        let outcomes: [Block; 4] = [
+            parse_quote!({ Ok(1) }),
+            parse_quote!({ return Err(1) }),
+            parse_quote!({ if let Err(_) = load().await {} }),
+            parse_quote!({
+                match load().await {
+                    Ok(_) => {}
+                    Err(_) => {}
+                }
+            }),
+        ];
+        for body in outcomes {
+            assert!(!has_proof(trace(body.clone()).unwrap()));
+            assert!(has_proof(trace_outcomes(body).unwrap()));
+        }
+        let others: [Block; 4] = [
+            parse_quote!({ load().await }),
+            parse_quote!({ Status::Ok(1) }),
+            parse_quote!({
+                let result = load().await?;
+                success(result)
+            }),
+            parse_quote!({
+                match status {
+                    Ok(_) => {}
+                    Err(_) => {}
+                }
+            }),
+        ];
+        for body in others {
+            assert!(!has_proof(trace_outcomes(body).unwrap()));
+        }
     }
 
     #[test]

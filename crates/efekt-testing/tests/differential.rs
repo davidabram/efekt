@@ -136,3 +136,8 @@ fn no_contract_that_an_execution_violates_is_accepted() {
 fn no_contract_of_a_larger_language_is_accepted_by_mistake() {
     verify(Dialect::Extended);
 }
+
+#[test]
+fn no_contract_for_an_outcome_is_accepted_by_mistake() {
+    verify(Dialect::Outcomes);
+}

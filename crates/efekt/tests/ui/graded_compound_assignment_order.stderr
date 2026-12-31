@@ -122,12 +122,12 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<(Occurs<Read, Exactly<Times<1>>>, ()), grade::flow::Once, (_, ())>`
-note: required by a bound in `efekt::__private::after`
-  --> src/grade/flow.rs
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Succeeded, (_, ())>`
+   = note: required for `grade::flow::State<()>` to implement `grade::outcome::Split<(Occurs<Read, Exactly<Times<1>>>, ()), (_, ())>`
+note: required by a bound in `efekt::__private::outcomes`
+  --> src/grade/outcome.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> Outcomes<S, G, I>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     State<S>: Split<G, I>,
+   |               ^^^^^^^^^^^ required by this bound in `outcomes`

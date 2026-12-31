@@ -420,7 +420,7 @@ impl<'a> Machine<'a> {
                     Conversion::AndThen => self.doubt(result.and_then(check)),
                     Conversion::OrElse => self.doubt(result.or_else(check)),
                     Conversion::Same | Conversion::Macro => self.doubt(result),
-                    Conversion::Flip => self.doubt(flip(result)),
+                    Conversion::Flip | Conversion::Hijack => self.doubt(flip(result)),
                 })
             }
             Fallible::Leave(jump) => match self.evaluate(jump, total) {
