@@ -214,6 +214,56 @@ pub struct Then<G, H>(PhantomData<(G, H)>);
 pub struct Optional<G>(PhantomData<G>);
 
 /// The grade `G`, followed by the grade `H` unless the first effect ends the sequence.
+///
+/// # No longer the grade of combinators
+///
+/// This was the grade of `and_then`, `or_else` and `zip` before grades had outcomes. It does not tell
+/// which of the two outcomes ends the sequence. A signature that states it for one of them has to change:
+///
+/// | Combinator | Grade |
+/// |---|---|
+/// | [`and_then`](crate::Effect::and_then), [`zip`](crate::Effect::zip) | [`AndThen<G, H>`](AndThen) |
+/// | [`or_else`](crate::Effect::or_else) | [`OrElse<G, H>`](OrElse) |
+/// | Any | A contract, with [`check_grade`](crate::Effect::check_grade) |
+///
+/// The last one is usually shorter, and does not change if the combinators do. It can be as wide as
+/// this type was, or more precise:
+///
+/// ```
+/// use efekt::grade::AndThen;
+/// use efekt::{Computation, Effect, effect, grade};
+///
+/// # struct Read;
+/// # #[efekt::service]
+/// # trait Database { #[emits(Read)] async fn find(&self, id: u64) -> Result<u64, String>; }
+/// # #[effect]
+/// # #[requires(Database)]
+/// # #[effects(Read = exactly(1))]
+/// # async fn load(id: u64) -> Result<u64, String> { env.database().find(id).await }
+/// type Once = grade!(Read = exactly(1));
+/// type OnceOrTwice = grade!(Read = between(1, 2));
+/// type Precise = grade!(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)));
+///
+/// fn spelled_out<R: HasDatabase>(
+///     id: u64,
+/// ) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = AndThen<Once, Once>>> {
+///     load(id).and_then(load)
+/// }
+///
+/// fn checked<R: HasDatabase>(
+///     id: u64,
+/// ) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = OnceOrTwice>> {
+///     load(id).and_then(load).check_grade()
+/// }
+///
+/// fn more_precise<R: HasDatabase>(
+///     id: u64,
+/// ) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = Precise>> {
+///     load(id).and_then(load).check_grade()
+/// }
+/// ```
+///
+/// Nothing converts this type into one of the others, because nobody knows which one is right.
 pub type ThenOptional<G, H> = Then<G, Optional<H>>;
 
 /// The grade `G`, followed by the grade `H` if the first effect succeeds.
