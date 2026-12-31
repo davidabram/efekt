@@ -305,6 +305,41 @@ fn a_moved_or_copied_result_has_one_outcome() {
     }
 }
 
+/// Every value of the variable has the same outcome, although the values come from several places.
+#[test]
+fn a_stored_result_has_a_known_outcome() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        by_branches_without_operations {
+            let first = if chosen().await == Ok(true) { Ok(1) } else { Ok(2) };
+            if first.is_err() { let _ = extra_read().await; }
+            let result = batch().await;
+            let value = first?;
+            result.map(|sum| sum + value)
+        }
+    }
+}
+
+/// Each effect has its own bounds, and only the last ones depend on the outcome.
+#[test]
+fn the_bounds_of_a_stored_result_can_be_in_any_order() {
+    #[effect]
+    #[requires(Store)]
+    #[effects(Write = exactly(1), on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+    async fn written_first() -> Result<u32, ()> {
+        let _ = save(1).await;
+        batch().await
+    }
+
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = exactly(1)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 1..=1))];
+        stored { let result = written_first().await; result }
+        inspected { let result = written_first().await; if result.is_err() { return Err(()); } result }
+        direct { written_first().await }
+    }
+}
+
 /// The outcome of one result decides that of another one, so whoever knows one knows both.
 #[test]
 fn results_that_depend_on_each_other_have_one_outcome() {

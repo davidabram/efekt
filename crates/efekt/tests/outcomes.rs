@@ -4,6 +4,7 @@
 //! occurrences that this observes must be the ones in the contract, neither more nor fewer. The `ui`
 //! tests check the other direction, that the compiler rejects narrower contracts.
 
+use efekt::grade::{AndThen, Exactly, Occurs, Times};
 use efekt::{Computation, Effect, effect, grade};
 use observed::observe_outcomes;
 use script::{HasStore, Read, Store, Write, observe};
@@ -286,6 +287,38 @@ fn loops_end_early_with_an_error() {
         [Some((3..=3, 0..=0)), Some((1..=3, 0..=0))]
     );
     assert_eq!(observe_outcomes!(unknown(0)), [Some((0..=0, 0..=0)), None]);
+}
+
+/// Such a type is written by hand. Its first bound does not depend on the outcome, but the rest does.
+#[test]
+fn a_grade_can_end_with_one_that_depends_on_the_outcome() {
+    type LoadOnce = grade!(Read = exactly(1));
+    type SaveAndLoad = (
+        Occurs<Write, Exactly<Times<1>>>,
+        AndThen<LoadOnce, LoadOnce>,
+    );
+
+    fn save_and_load<R: HasStore>()
+    -> Effect<impl Computation<R, Output = u32, Error = (), Grade = SaveAndLoad>> {
+        Effect::from_env(async |env: &R| {
+            let _ = env.store().write(1).await;
+            env.store().read().await?;
+            env.store().read().await
+        })
+        .assume_grade()
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(Write = exactly(1), on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+    async fn pass_on() -> Result<u32, ()> {
+        save_and_load().await
+    }
+
+    assert_eq!(
+        observe_outcomes!(pass_on()),
+        [Some((2..=2, 1..=1)), Some((1..=2, 1..=1))]
+    );
 }
 
 #[test]

@@ -60,6 +60,19 @@ mod changed {
     #[effect]
     #[requires(Store)]
     #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+    pub async fn by_an_arm() -> Result<u32, ()> {
+        let result = load().await;
+        match result {
+            mut other => {
+                invert(&mut other);
+                other
+            }
+        }
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
     pub async fn initialized_later() -> Result<u32, ()> {
         let result;
         let first = load().await;
@@ -228,6 +241,26 @@ mod macros {
     }
 
     matching_function!(matched, result);
+
+    macro_rules! naming_function {
+        ($name:ident, $variable:ident) => {
+            #[effect]
+            #[requires(Store)]
+            #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+            pub async fn $name() -> Result<u32, ()> {
+                let $variable = Ok(1);
+                let result = load().await;
+                match result {
+                    result => {
+                        let _ = result;
+                        $variable
+                    }
+                }
+            }
+        };
+    }
+
+    naming_function!(named, result);
 }
 
 /// Methods of a trait that come before the ones of `Result`.
@@ -287,9 +320,17 @@ mod methods {
     }
 }
 
-/// A macro that has the name of one in the standard library.
+/// A macro that has the name of one in the standard library, or that does not only match a pattern.
 mod standard {
     use super::{HasStore, Read, Store, effect, load};
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+    pub async fn matched_with_a_guard() -> Result<u32, ()> {
+        let result = load().await;
+        if ::core::matches!(result, Ok(value) if value > 1) { Ok(1) } else { Err(()) }
+    }
 
     macro_rules! matches {
         ($value:expr, $pattern:pat) => {

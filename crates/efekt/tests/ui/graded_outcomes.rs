@@ -1,5 +1,6 @@
 //! States contracts that differ from what a function does for one of the outcomes.
 
+use efekt::grade::{Exactly, Occurs, OnOutcome, Optional, Then, Times};
 use efekt::{Computation, Effect, effect, grade, service};
 
 pub struct Read;
@@ -142,6 +143,71 @@ type Batches = grade!(on_ok(Read = exactly(8)), on_err(Read = between(1, 4)));
 fn combinators<R: HasStore>()
 -> Effect<impl Computation<R, Output = u32, Error = u8, Grade = Batches>> {
     load_batch().and_then(|_| load_batch()).check_grade()
+}
+
+/// The second operation adds its effects to those of an error, not to those of a success.
+fn an_alternative<R: HasStore>()
+-> Effect<impl Computation<R, Output = u32, Error = u8, Grade = grade!(on_ok(Read = between(4, 8)), on_err(Read = between(5, 8)))>>
+{
+    load_batch().or_else(|_| load_batch()).check_grade()
+}
+
+/// An error can also come from the second operation, after a success of the first one.
+fn a_sequence<R: HasStore>() -> Effect<
+    impl Computation<
+        R,
+        Output = u32,
+        Error = u8,
+        Grade = (
+            Occurs<Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>,
+            Then<grade!(on_ok(Read = exactly(4)), on_err(Read = exactly(1))), grade!()>,
+        ),
+    >,
+> {
+    load_batch().assume_grade()
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = between(1, 4)), on_err(Read = exactly(1), Write = exactly(1)))]
+async fn relies_on_the_error_of_a_part() -> Result<u32, u8> {
+    a_sequence().await
+}
+
+/// The operation can be left out, whatever its own grade says.
+fn a_part<R: HasStore>() -> Effect<
+    impl Computation<R, Output = u32, Error = u8, Grade = Optional<grade!(Read = exactly(4))>>,
+> {
+    load_batch().assume_grade()
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = exactly(4)))]
+async fn relies_on_an_optional_part() -> Result<u32, u8> {
+    a_part().await
+}
+
+/// The loop always ends with an operation, unless there is nothing to iterate over.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+async fn after_an_unknown_loop(count: u32) -> Result<u32, u8> {
+    for _ in 0..count {
+        return load_batch().await;
+    }
+    Ok(0)
+}
+
+/// The first operation happens if the whole condition is false, or not at all.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = between(1, 2)), on_err(Read = between(1, 2)))]
+async fn after_a_negated_condition(flag: bool) -> Result<u32, u8> {
+    if !(flag && env.store().read().await.unwrap_or(0) > 0) {
+        return Ok(0);
+    }
+    env.store().read().await
 }
 
 fn from_a_flat_grade<R: HasStore>()
