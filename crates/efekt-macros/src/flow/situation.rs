@@ -14,8 +14,8 @@
 //!
 //! Several results can have the same outcome, for example if one is a copy of another, and the effects
 //! that depend on an outcome can be in several pairs. So results and pairs refer to a number that stands
-//! for their common outcome. A result can also have the opposite of an outcome. An outcome never changes. What is known about it at one place is still
-//! true wherever the function continues from there.
+//! for their common outcome. A result can also have the opposite of an outcome. An outcome never
+//! changes. What is known about it at one place is still true wherever the function continues from there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeBounds;

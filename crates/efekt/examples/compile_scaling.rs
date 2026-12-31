@@ -8,9 +8,10 @@
 //! ```
 //!
 //! The modes are `check`, `debug`, `release` and `incremental`, which edits a program and checks it
-//! again. The names of shapes select them. Each number is the median of three runs, in milliseconds, with every dependency already
-//! compiled. It includes Cargo, which `async fn` shows. The last column is the deepest program that
-//! compiles with the default recursion limit. The others compile with a higher one.
+//! again. The names of shapes select them. Each number is the median of three runs, in milliseconds,
+//! with every dependency already compiled. It includes Cargo, which `async fn` shows. The last column
+//! is the deepest program that compiles with the default recursion limit. The others compile with a
+//! higher one.
 //!
 //! In the shapes that begin with "steps" or "branches", the depth is the number of calls or branches
 //! in a single function. "iterations" shows how many times a loop runs instead of a depth, and
