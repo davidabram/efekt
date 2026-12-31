@@ -7,8 +7,8 @@ use efekt_testing::interpreter::explore;
 use efekt_testing::precision::is_about_names;
 use efekt_testing::profile::settings;
 use efekt_testing::program::{
-    Arm, Dialect, Expression, Fallible, Handling, Label, OPERATIONS, Part, Pattern, Spelled,
-    Wrapper,
+    Access, Arm, Binding, Condition, Declaration, Dialect, Expression, Fallible, Handling, Label,
+    OPERATIONS, Part, Pattern, Spelled, TOPICS, Wrapper,
 };
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
@@ -45,6 +45,17 @@ enum Change {
     Enclose,
     /// Takes every result that a function returns apart, and puts it together again.
     Rebuild,
+    /// Gives every variable for a result a name of its own.
+    Name,
+    /// Moves every result to another variable before it reaches its own one.
+    Alias,
+    /// Puts every result of an operation or a constructor into a variable, and uses that instead.
+    Keep,
+    /// Puts every variable for a result into a block of its own, or into the one around it. There, it
+    /// must not hide another one, so that all of them have to have a name of their own.
+    Scope,
+    /// Looks at the outcome of every result in a variable, without doing anything about it.
+    Look,
 }
 
 const CHANGES: [Change; 18] = [
@@ -86,6 +97,90 @@ const OUTCOME_CHANGES: [Change; 14] = [
     Change::Rebuild,
 ];
 
+/// The changes of variables for results.
+///
+/// All of them keep the executions, and so the outcomes. The compiler must also decide the same.
+const VARIABLE_CHANGES: [Change; 13] = [
+    Change::Name,
+    Change::Name,
+    Change::Alias,
+    Change::Alias,
+    Change::Keep,
+    Change::Keep,
+    Change::Scope,
+    Change::Look,
+    Change::Look,
+    Change::Reverse,
+    Change::Block,
+    Change::Enclose,
+    Change::Weaken,
+];
+
+/// Applies a function to every variable for a result.
+fn bindings(program: &mut Program, mut visitor: impl FnMut(&mut Binding)) {
+    program.visit(&mut |expression| {
+        if let Expression::Let(binding, ..) = expression {
+            visitor(binding);
+        }
+    });
+    program.visit_results(&mut |result| {
+        if let Fallible::Let(binding, ..) = result {
+            visitor(binding);
+        }
+    });
+}
+
+/// Creates variables that differ from all others, in their name too.
+struct Fresh {
+    id: usize,
+    name: u8,
+}
+
+impl Fresh {
+    fn new(program: &mut Program) -> Self {
+        let mut fresh = Self { id: 0, name: 0 };
+        bindings(program, |Binding { id, name, .. }| {
+            fresh.id = fresh.id.max(*id + 1);
+            fresh.name = fresh.name.max(*name + 1);
+        });
+        fresh
+    }
+
+    fn variable(&mut self) -> Binding {
+        let Self { id, name } = *self;
+        (self.id, self.name) = (id + 1, name + 1);
+        Binding {
+            id,
+            name,
+            is_argument: false,
+            is_raw: false,
+            declaration: Declaration::Plain,
+            is_flat: true,
+            flipped: None,
+        }
+    }
+}
+
+/// Whether a variable is introduced by a `let`, for which the compiler sees where the value is from.
+fn is_let(binding: &Binding) -> bool {
+    !matches!(
+        binding.declaration,
+        Declaration::Arm | Declaration::Condition
+    )
+}
+
+/// Looks at the outcome of a variable that has just been introduced.
+fn look(binding: &Binding, statements: &mut Vec<Expression>) {
+    let is_result = binding.declaration != Declaration::Borrowed;
+    if is_let(binding) && is_result {
+        let result = Fallible::Local(binding.id, Access::Plain);
+        let condition = Condition::Succeeds(result);
+        let numbers = [1, 2].map(|number| Box::new(Expression::Number(number)));
+        let [then, otherwise] = numbers;
+        statements.insert(0, Expression::Branch(Box::new(condition), then, otherwise));
+    }
+}
+
 fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
     match expression {
         Expression::Block(Some(label), ..)
@@ -114,6 +209,58 @@ fn never_has_value(expression: &Expression) -> bool {
 }
 
 impl Change {
+    fn apply_to_variables(self, program: &mut Program) {
+        match self {
+            Self::Name => {
+                let mut fresh = Fresh::new(program);
+                bindings(program, |binding| {
+                    *binding = Binding {
+                        name: fresh.variable().name,
+                        is_argument: false,
+                        ..*binding
+                    };
+                });
+            }
+            Self::Scope => {
+                Self::Name.apply_to_variables(program);
+                bindings(program, |binding| binding.is_flat ^= true);
+            }
+            Self::Alias => alias(program),
+            Self::Keep => {
+                let mut fresh = Fresh::new(program);
+                program.visit_results(&mut |result| {
+                    let is_source = matches!(
+                        result,
+                        Fallible::Operate(_)
+                            | Fallible::Call(_)
+                            | Fallible::Combine(..)
+                            | Fallible::Pass(_)
+                            | Fallible::Construct(..)
+                    );
+                    if is_source {
+                        let binding = fresh.variable();
+                        let value = Fallible::Local(binding.id, Access::Plain);
+                        let source = Box::new(result.clone());
+                        *result = Fallible::Let(binding, source, Vec::new(), Box::new(value));
+                    }
+                });
+            }
+            Self::Look => {
+                program.visit(&mut |expression| {
+                    if let Expression::Let(binding, _, statements, _) = expression {
+                        look(binding, statements);
+                    }
+                });
+                program.visit_results(&mut |result| {
+                    if let Fallible::Let(binding, _, statements, _) = result {
+                        look(binding, statements);
+                    }
+                });
+            }
+            _ => unreachable!("this change is not about variables"),
+        }
+    }
+
     fn apply(self, subject: &Subject) -> Subject {
         let mut subject = subject.clone();
         let Subject { program, contracts } = &mut subject;
@@ -180,6 +327,9 @@ impl Change {
                     *result = Fallible::Match(Box::new(result.clone()), arms.into());
                 }
             }
+            Self::Name | Self::Scope | Self::Alias | Self::Keep | Self::Look => {
+                self.apply_to_variables(program);
+            }
             Self::Weaken => {
                 let bounds =
                     contracts.iter_mut().rev().take(1).flat_map(|contract| {
@@ -197,6 +347,33 @@ impl Change {
         }
         subject
     }
+}
+
+/// Moves the value of every variable through another one.
+fn alias(program: &mut Program) {
+    let mut fresh = Fresh::new(program);
+    program.visit(&mut |expression| {
+        if let Expression::Let(binding, value, ..) = expression
+            && is_let(binding)
+        {
+            let first = fresh.variable();
+            let alias = Fallible::Local(first.id, Access::Plain);
+            let value = std::mem::replace(&mut **value, alias);
+            let inner = Box::new(expression.clone());
+            *expression = Expression::Let(first, Box::new(value), Vec::new(), inner);
+        }
+    });
+    program.visit_results(&mut |result| {
+        if let Fallible::Let(binding, value, ..) = result
+            && is_let(binding)
+        {
+            let first = fresh.variable();
+            let alias = Fallible::Local(first.id, Access::Plain);
+            let value = std::mem::replace(&mut **value, alias);
+            let inner = Box::new(result.clone());
+            *result = Fallible::Let(first, Box::new(value), Vec::new(), inner);
+        }
+    });
 }
 
 /// Whether the decision about the changed program is right.
@@ -227,6 +404,16 @@ fn is_unrolled(program: &Program) -> bool {
     unroll(&mut other);
     let main = program.functions.len() - 1;
     explore(program, main).all == explore(&other, main).all
+}
+
+/// Whether a change of variables keeps the executions.
+fn has_same_executions(before: &Subject, after: &Subject, changes: &[Change]) -> bool {
+    let is_about_variables = |change| VARIABLE_CHANGES.contains(change);
+    let executions = |subject: &Subject| {
+        let main = subject.program.functions.len() - 1;
+        explore(&subject.program, main).all
+    };
+    !changes.iter().all(is_about_variables) || executions(before) == executions(after)
 }
 
 /// Generates a program and up to four changes.
@@ -268,6 +455,22 @@ fn draw_outcomes(tc: &TestCase) -> (Subject, Vec<Change>) {
     (subject, changes.collect())
 }
 
+/// Like [`draw_outcomes`], for programs with variables for results.
+fn draw_variables(tc: &TestCase) -> (Subject, Vec<Change>) {
+    let number =
+        |greatest: usize| tc.draw_silent(gs::integers::<usize>().min_value(0).max_value(greatest));
+    let topic = TOPICS[number(TOPICS.len() - 1)];
+    let mut subject = Subject::draw(tc, Dialect::Locals(topic));
+    if number(3) > 0 {
+        let executions = explore(&subject.program, subject.program.functions.len() - 1);
+        let contract = Contract::narrowest_by_outcome(&executions.all, Notation::Split);
+        subject = Subject::with_notation(subject.program, contract, |_| Notation::Split);
+    }
+    let length = 1 + number(2);
+    let changes = (0..length).map(|_| VARIABLE_CHANGES[number(VARIABLE_CHANGES.len() - 1)]);
+    (subject, changes.collect())
+}
+
 fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<String>> {
     let changed = cases.iter().map(|(subject, changes)| {
         let subject = subject.clone();
@@ -296,7 +499,9 @@ fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<
             let (source, changed) = (subject.source(), subjects[other].source());
             format!("{source}// {before:?}\n\n// {changes:?}\n{changed}// {after:?}")
         };
-        let is_right = is_preserved(changes, before, after) && is_unrolled(&subject.program);
+        let is_right = is_preserved(changes, before, after)
+            && is_unrolled(&subject.program)
+            && has_same_executions(subject, &subjects[other], changes);
         (!is_right).then(failure)
     });
     results.collect()
@@ -310,6 +515,11 @@ fn equivalent_programs_have_the_same_decision() {
 #[test]
 fn equivalent_results_have_the_same_decision() {
     compare(draw_outcomes);
+}
+
+#[test]
+fn equivalent_variables_have_the_same_decision() {
+    compare(draw_variables);
 }
 
 fn compare(draw: fn(&TestCase) -> (Subject, Vec<Change>)) {
