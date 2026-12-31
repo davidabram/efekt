@@ -320,6 +320,44 @@ fn a_stored_result_has_a_known_outcome() {
     }
 }
 
+/// The outcome decides about effects on one of the ways, and stays unknown on all of them.
+#[test]
+fn an_inspection_can_be_in_a_branch() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4), Write = at_most(1)))
+        [Some((4..=4, 0..=0)), Some((1..=4, 0..=1))];
+        on_one_way {
+            let result = batch().await;
+            if chosen().await == Ok(true) { if result.is_err() { let _ = save(1).await; } }
+            result
+        }
+        in_an_arm {
+            let result = batch().await;
+            match chosen().await == Ok(true) { true => if let Err(()) = result { let _ = save(1).await; }, false => {} }
+            result
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4), Write = between(1, 2)))
+        [Some((4..=4, 0..=0)), Some((1..=4, 1..=2))];
+        before_another_one {
+            let result = batch().await;
+            if chosen().await == Ok(true) { if result.is_err() { let _ = save(1).await; } }
+            if result.is_err() { let _ = save(1).await; }
+            result
+        }
+        on_both_ways {
+            let result = batch().await;
+            if chosen().await == Ok(true) {
+                if result.is_err() { let _ = save(1).await; let _ = save(1).await; }
+            } else if result.is_err() {
+                let _ = save(1).await;
+            }
+            result
+        }
+    }
+}
+
 /// Each effect has its own bounds, and only the last ones depend on the outcome.
 #[test]
 fn the_bounds_of_a_stored_result_can_be_in_any_order() {

@@ -155,7 +155,27 @@ impl Describer<'_> {
             });
         }
         situation.conflicts.extend(conflicts(edges, &known));
-        source
+        source.or_else(|| self.shared(edges, situation))
+    }
+
+    /// Finds an outcome that all ways leave open, although one of them has effects that depend on it.
+    fn shared(&self, edges: &[Edge], situation: &Situation) -> Option<Source> {
+        let missing = edges.iter().flat_map(|Edge { situation: way, .. }| {
+            let pairs = way.missing_in(situation).into_iter();
+            pairs.filter_map(|pair| way.pairs.get(&pair))
+        });
+        let missing: BTreeSet<_> = missing.collect();
+        let results = situation.results.iter();
+        let results = results.filter(|(_, link)| missing.contains(&link.outcome));
+        let uses =
+            results.filter_map(|(result, link)| Some((self.next_use(*result)?, link.outcome)));
+        let (_, outcome) = uses.min()?;
+        let link = Link::new(outcome);
+        let views = edges.iter().map(|edge| Some(edge.situation.view(link)));
+        Some(Source {
+            outcome,
+            views: views.collect(),
+        })
     }
 
     /// The results that matter later and of which the ways know something different.
