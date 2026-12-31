@@ -138,6 +138,16 @@ pub async fn find_in_either(first: &str, second: &str) -> Result<Vec<usize>, &'s
     find_known_words(second).await
 }
 
+/// Finds each known word in both texts, and looks at the results only when it has both.
+#[effect]
+#[requires(Index)]
+#[effects(on_ok(Search = exactly(6)), on_err(Search = between(2, 6)))]
+pub async fn find_in_both(first: &str, second: &str) -> Result<usize, &'static str> {
+    let first = find_known_words(first).await;
+    let second = find_known_words(second).await;
+    Ok(first?.len() + second?.len())
+}
+
 /// Returns the longer text.
 #[effect]
 pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
@@ -161,8 +171,8 @@ mod tests {
     use pollster::block_on;
 
     use super::{
-        Clock, Index, Measure, count_known_words, count_words, find_both, find_in_either, longer,
-        measure_all, trim,
+        Clock, Index, Measure, count_known_words, count_words, find_both, find_in_both,
+        find_in_either, longer, measure_all, trim,
     };
 
     impl Measure for () {}
@@ -341,5 +351,8 @@ mod tests {
         let program = |first, second| find_in_either(first, second).run_with(&app);
         assert_eq!(block_on(program("one", "one two three")), Ok(vec![0, 4, 8]));
         assert_eq!(block_on(program("one", "one two")), Err("three"));
+        let program = |first, second| find_in_both(first, second).run_with(&app);
+        assert_eq!(block_on(program("one two three", "three two one")), Ok(6));
+        assert_eq!(block_on(program("one two", "one")), Err("three"));
     }
 }

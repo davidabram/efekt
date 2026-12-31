@@ -249,3 +249,39 @@ fn both_outcomes_stay_within_their_budget() {
         [vec![(4, 0), (5, 0), (6, 0), (7, 0), (8, 0)], vec![]],
     );
 }
+
+/// The results are in variables while the workflow is suspended, and it still runs on other threads.
+#[test]
+fn workflows_that_store_results_stay_within_their_budget() {
+    use application::strict::{load_and_compare, load_and_save, load_or_save};
+
+    const USER: &User = &User {
+        id: 9,
+        active: true,
+    };
+    let written = |reads: usize| (1..=reads).map(|read| (read, 1)).collect::<Vec<_>>();
+    assert_eq!(
+        observe!(load_and_save(0, USER), 5),
+        [vec![(4, 1), (4, 1)], written(4)],
+    );
+    let failures = [
+        (5, 0),
+        (6, 0),
+        (7, 0),
+        (8, 0),
+        (5, 0),
+        (6, 0),
+        (7, 0),
+        (8, 0),
+        (8, 1),
+    ];
+    assert_eq!(
+        observe!(load_and_compare(USER), 9),
+        [vec![(8, 1)], failures.to_vec()],
+    );
+    let failures = [(5, 1), (6, 1), (3, 0), (4, 0), (5, 0), (6, 0)];
+    assert_eq!(
+        observe!(load_or_save(USER), 6),
+        [vec![(6, 0)], failures.to_vec()],
+    );
+}

@@ -25,12 +25,41 @@ pub type AllOrNothing = grade!(
 );
 
 /// Loads two users with combinators.
+///
+/// The signature mentions the plan, so that a generic effect that receives this one can be `Send`.
 pub fn load_both<R: HasDatabase>(
     first: u64,
     second: u64,
-) -> Effect<impl Computation<R, Output = (User, User), Error = ServiceError, Grade = AllOrNothing>>
-{
+) -> Effect<
+    impl Computation<
+        R,
+        Output = (User, User),
+        Error = ServiceError,
+        Plan = impl Sized,
+        Grade = AllOrNothing,
+    >,
+> {
     super::load_user(first)
         .zip(super::load_user(second))
         .check_grade()
+}
+
+/// Runs an effect that reads two users, and saves another one if it fails.
+///
+/// The result stays in a variable while the function saves the user.
+#[effect(env = "env: R")]
+#[requires(Database)]
+#[effects(
+    on_ok(effect_labels::Query = exactly(2)),
+    on_err(effect_labels::Query = between(1, 2), effect_labels::Write = exactly(1)),
+)]
+pub async fn or_save<R: Clone, A>(
+    operation: Effect<impl Computation<R, Output = A, Error = ServiceError, Grade = AllOrNothing>>,
+    user: &User,
+) -> Result<A, ServiceError> {
+    let result = env.provide_to(operation).await;
+    if result.is_err() {
+        let _ = super::save_user(user).await;
+    }
+    result
 }

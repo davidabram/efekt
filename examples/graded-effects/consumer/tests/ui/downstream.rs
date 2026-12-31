@@ -99,6 +99,39 @@ async fn strict_and_store(user: &User) -> Result<usize, ServiceError> {
     domain::save_user(user).await.map(|()| count)
 }
 
+/// Keeps results of other crates in variables, and passes them on through further ones.
+#[effect]
+#[requires(Users)]
+#[effects(
+    on_ok(Lookup = exactly(6), prelude::audit::Read = exactly(1)),
+    on_err(Lookup = between(2, 6), prelude::audit::Read = exactly(1), prelude::Write = at_most(1)),
+)]
+async fn keeps_results(user: &User) -> Result<usize, ServiceError> {
+    let both = domain::strict::or_save(domain::strict::load_both(0, 1), user).await;
+    let batch = application::strict::load_first_batch().await;
+    let batch = batch;
+    let changes = env.database().count_changes(user.id).await;
+    let users = match both {
+        Ok((first, _)) => usize::from(first.active) + batch?.len(),
+        Err(error) => return Err(error),
+    };
+    changes.or(Ok(users))
+}
+
+/// The number of effects and the environment are those of the caller.
+#[effect(env = "env: R")]
+#[effects(on_ok(Lookup = between(1, 2)), on_err(Lookup = exactly(2)))]
+async fn twice<R: Clone, A, E>(
+    first: Effect<impl Computation<R, Output = A, Error = E, Grade = domain::ReadOnce>>,
+    second: Effect<impl Computation<R, Output = A, Error = E, Grade = domain::ReadOnce>>,
+) -> Result<A, E> {
+    let first = env.provide_to(first).await;
+    if first.is_ok() {
+        return first;
+    }
+    env.provide_to(second).await
+}
+
 /// Repeats a generic function of another crate.
 #[effect(env = "env: R")]
 #[requires(Users)]
@@ -112,16 +145,19 @@ async fn generic_loop<R>(ids: [u64; 3]) -> Result<u64, ServiceError> {
 }
 
 fn main() {
+    let env = application::Env {
+        database: Nothing,
+        mailer: Nothing,
+    };
     let _: Effect<_> = qualified(1)
         .and_then(|()| calls_generic_functions(1))
         .and_then(|_| repeated())
         .and_then(|_| generic_loop([1, 2, 3]))
         .and_then(|_| strict_and_store(&User { id: 1, active: true }))
+        .and_then(|_| keeps_results(&User { id: 1, active: true }))
+        .and_then(|_| twice(find(1), find(2)))
         .map(drop)
-        .provide::<_, ()>(application::Env {
-            database: Nothing,
-            mailer: Nothing,
-        });
+        .provide::<_, ()>(&env);
 }
 
 struct Nothing;

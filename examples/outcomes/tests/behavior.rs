@@ -10,6 +10,7 @@ use std::task::{Context, Waker};
 use efekt::{Computation, Effect, Environment};
 use outcomes::retries::{self, Copies, Remote, Unavailable};
 use outcomes::transactions::{self, Ledger, TransferError};
+use outcomes::workflows::{self, Archive, Missing};
 use pollster::block_on;
 
 /// Answers according to a script, and records every operation.
@@ -82,9 +83,25 @@ impl Ledger for Script {
     }
 }
 
+impl Archive for Script {
+    async fn load(&self, id: u64) -> Result<u64, Missing> {
+        self.record('r');
+        if self.fails() { Err(Missing) } else { Ok(id) }
+    }
+
+    async fn store(&self, _: u64, _: u64) -> Result<(), Missing> {
+        self.record('w');
+        if self.fails() { Err(Missing) } else { Ok(()) }
+    }
+
+    async fn log(&self, _: &str) {
+        self.record('l');
+    }
+}
+
 #[derive(Environment)]
 struct App {
-    #[provides(Remote, Copies, Ledger)]
+    #[provides(Remote, Copies, Ledger, Archive)]
     script: Script,
 }
 
@@ -143,6 +160,37 @@ fn transactions_end_once() {
     assert_eq!(observe(|| transactions::transfer(1, 2, 5), 4), expected);
     let expected = sets([], ["br-"]);
     assert_eq!(observe(|| transactions::transfer(1, 2, 50), 4), expected);
+}
+
+/// Each contract has the least and the greatest numbers of these executions as its bounds.
+#[test]
+fn stored_results_decide_what_happens_later() {
+    let expected = sets(["rr"], ["r", "rr"]);
+    assert_eq!(observe(|| workflows::load_pair(1), 2), expected);
+    let expected = sets(["rr"], ["rl", "rrl"]);
+    assert_eq!(observe(|| workflows::load_and_log(1), 2), expected);
+    let expected = sets(["rrrr"], ["rr", "rrr", "rrrr"]);
+    assert_eq!(observe(|| workflows::compare(1, 1), 4), expected);
+    let expected = sets(["r", "rw"], ["rw"]);
+    assert_eq!(observe(|| workflows::load_or_store(1, 2), 2), expected);
+    let expected = sets(["n", "nn"], ["nn"]);
+    assert_eq!(observe(|| workflows::send_twice(1), 2), expected);
+    let expected = sets(["rrl"], ["rl", "rrl"]);
+    assert_eq!(observe(|| workflows::report(1), 2), expected);
+    let expected = sets(["lrrl"], ["lrl", "lrrl"]);
+    assert_eq!(observe(|| workflows::load_and_close(1), 2), expected);
+
+    let expected = sets(["brrww+"], ["br-", "brr-", "brrw-", "brrww-"]);
+    assert_eq!(observe(|| workflows::transfer(1, 2, 5), 4), expected);
+    let direct = observe(|| transactions::transfer(1, 2, 5), 4);
+    assert_eq!(observe(|| workflows::transfer(1, 2, 5), 4), direct);
+
+    let expected = sets(
+        ["rrlrrlrrl"],
+        ["rl", "rrl", "rrlrl", "rrlrrl", "rrlrrlrl", "rrlrrlrrl"],
+    );
+    let batch = || workflows::load_batch([1, 2, 3]);
+    assert_eq!(observe(batch, 6), expected);
 }
 
 /// Never answers a write.

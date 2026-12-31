@@ -37,7 +37,7 @@ struct Read;
 /// Changes a user.
 struct Write;
 
-/// The same three functions, which call each other, written in four ways.
+/// The same four functions, which call each other, written in four ways.
 #[service]
 trait Users {
     #[emits(Read)]
@@ -87,6 +87,13 @@ mod plain {
         }
         Ok(last)
     }
+
+    /// Keeps the result in a variable while another operation is suspended.
+    pub async fn update_later(env: &App, id: u64) -> Result<u64, ()> {
+        let user = load(env, id).await;
+        env.users.save(id).await?;
+        user
+    }
 }
 
 mod handwritten {
@@ -113,6 +120,16 @@ mod handwritten {
                 last = update(*id).run_with(env).await?;
             }
             Ok(last)
+        })
+    }
+
+    pub fn update_later<R: HasUsers>(
+        id: u64,
+    ) -> Effect<impl Computation<R, Output = u64, Error = ()>> {
+        Effect::from_env(async move |env: &R| {
+            let user = load(id).run_with(env).await;
+            env.users().save(id).await?;
+            user
         })
     }
 }
@@ -142,6 +159,14 @@ mod generated {
             last = update(*id).await?;
         }
         Ok(last)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    pub async fn update_later(id: u64) -> Result<u64, ()> {
+        let user = load(id).await;
+        env.users().save(id).await?;
+        user
     }
 }
 
@@ -173,6 +198,15 @@ mod graded {
             last = update(*id).await?;
         }
         Ok(last)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(Read = exactly(1), Write = exactly(1))]
+    pub async fn update_later(id: u64) -> Result<u64, ()> {
+        let user = load(id).await;
+        env.users().save(id).await?;
+        user
     }
 }
 
@@ -210,6 +244,18 @@ mod by_outcome {
             last = update(*id).await?;
         }
         Ok(last)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(
+        on_ok(Read = exactly(1), Write = exactly(1)),
+        on_err(Read = exactly(1), Write = exactly(1)),
+    )]
+    pub async fn update_later(id: u64) -> Result<u64, ()> {
+        let user = load(id).await;
+        env.users().save(id).await?;
+        user
     }
 }
 
@@ -273,6 +319,7 @@ fn functions() {
     report!(load, 1);
     report!(update, 1);
     report!(update_all, &[1, 2]);
+    report!(update_later, 1);
 }
 
 fn report(name: &str, effect: Effect<impl Computation<()>>) {

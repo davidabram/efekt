@@ -1,0 +1,325 @@
+error[E0277]: effect count mismatch: `effect_labels::Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  --> tests/ui/stored_outcomes.rs:16:5
+   |
+16 |     users
+   |     ^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<effect_labels::Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, Exactly<Times<4>>, Times<1>, Times<4>>, (grade::flow::Tally<effect_labels::Write, Exactly<Times<1>>, Times<1>, Times<1>>, ()))` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect budget exceeded: `effect_labels::Read` is declared as `OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>`, but may occur `Times<2, Times<1>>`
+  --> tests/ui/stored_outcomes.rs:27:17
+   |
+27 |     let third = load_batch(8).await;
+   |                 ^^^^^^^^^^^^^^^^^^^ exceeds the budget for `effect_labels::Read`
+   |
+   = help: the trait `grade::flow::AllowedBy<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>, Times<2, Times<1>>>` is not implemented for `grade::count::Greater`
+   = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `Times<2, Times<1>>` to implement `grade::flow::Within<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>>`
+   = note: required for `(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>, Times<6>, Times<2, Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>, Times<6>, Times<2, Times<1>>>, ())` to implement `grade::flow::Allows<(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::within_budget`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+
+error[E0277]: effect budget exceeded on error: `effect_labels::Read` is declared as `Between<Times<1>, Times<8>>`, but may occur `Times<2, Times<1>>`
+  --> tests/ui/stored_outcomes.rs:28:22
+   |
+28 |     Ok(count + second?.len() + third.map_or(0, |users| users.len()))
+   |                      ^ the function can return `Err` here
+   |
+   = help: the trait `grade::outcome::AllowedOnFailure<effect_labels::Read, Between<Times<1>, Times<8>>, Times<2, Times<1>>>` is not implemented for `grade::count::Greater`
+   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>, Times<6>, Times<2, Times<1>>>, ())` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect budget exceeded on success: `effect_labels::Read` is declared as `Exactly<Times<8>>`, but may occur `Times<2, Times<1>>`
+  --> tests/ui/stored_outcomes.rs:28:5
+   |
+28 |     Ok(count + second?.len() + third.map_or(0, |users| users.len()))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::AllowedOnSuccess<effect_labels::Read, Exactly<Times<8>>, Times<2, Times<1>>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
+help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<8>>, Between<Times<1>, Times<8>>>, Times<9>, Times<2, Times<1>>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: undeclared effect: `effect_labels::Write` is not part of the contract of this function
+  --> tests/ui/stored_outcomes.rs:36:16
+   |
+36 |     let both = or_save(load_both(0, 1), user).await;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `effect_labels::Write`
+   |
+   = help: the trait `grade::flow::Record<effect_labels::Write, Times<0>, Times<0>, _>` is not implemented for `()`
+   = note: a contract forbids every effect that it does not list; add `effect_labels::Write` to `#[effects(...)]`
+help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | / impl<L, B, Min, Max, Least, Greatest, T> Record<L, Least, Greatest, Here>
+   | |     for (Tally<L, B, Min, Max>, T)
+   | | where
+   | |     L: ?Sized,
+   | |     Min: Add<Least>,
+   | |     Max: Add<Greatest>,
+   | |_______________________^ `(grade::flow::Tally<L, B, Min, Max>, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::Here>`
+...
+   | / impl<L, H, Least, Greatest, T, I> Record<L, Least, Greatest, There<I>> for (H, T)
+   | | where
+   | |     L: ?Sized,
+   | |     T: Record<L, Least, Greatest, I>,
+   | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<2>, Times<2>>, ())` to implement `grade::flow::Record<effect_labels::Write, Times<0>, Times<0>, grade::flow::There<_>>`
+   = note: required for `(Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<2>, Times<2>>, ()), grade::flow::Succeeded, (grade::flow::There<_>, ())>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<0>, Times<0>>, ())>` to implement `grade::outcome::Split<(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>, (Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>, ())), (grade::flow::Here, (grade::flow::There<_>, ()))>`
+note: required by a bound in `efekt::__private::attempt`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+   | where
+   |     State<S>: Split<G, I>,
+   |               ^^^^^^^^^^^ required by this bound in `attempt`
+
+error[E0277]: undeclared effect: `effect_labels::Write` is not part of the contract of this function
+  --> tests/ui/stored_outcomes.rs:36:16
+   |
+36 |     let both = or_save(load_both(0, 1), user).await;
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `effect_labels::Write`
+   |
+   = help: the trait `grade::flow::Record<effect_labels::Write, Times<1>, Times<1>, _>` is not implemented for `()`
+   = note: a contract forbids every effect that it does not list; add `effect_labels::Write` to `#[effects(...)]`
+help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | / impl<L, B, Min, Max, Least, Greatest, T> Record<L, Least, Greatest, Here>
+   | |     for (Tally<L, B, Min, Max>, T)
+   | | where
+   | |     L: ?Sized,
+   | |     Min: Add<Least>,
+   | |     Max: Add<Greatest>,
+   | |_______________________^ `(grade::flow::Tally<L, B, Min, Max>, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::Here>`
+...
+   | / impl<L, H, Least, Greatest, T, I> Record<L, Least, Greatest, There<I>> for (H, T)
+   | | where
+   | |     L: ?Sized,
+   | |     T: Record<L, Least, Greatest, I>,
+   | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<1>, Times<2>>, ())` to implement `grade::flow::Record<effect_labels::Write, Times<1>, Times<1>, grade::flow::There<_>>`
+   = note: required for `(Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<1>, Times<2>>, ()), grade::flow::Failed, (grade::flow::There<_>, ())>`
+   = note: required for `grade::flow::State<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<0>, Times<0>>, ())>` to implement `grade::outcome::Split<(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>, (Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>, ())), (grade::flow::Here, (grade::flow::There<_>, ()))>`
+note: required by a bound in `efekt::__private::attempt`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+   | where
+   |     State<S>: Split<G, I>,
+   |               ^^^^^^^^^^^ required by this bound in `attempt`
+
+error[E0277]: effect budget exceeded on success: `effect_labels::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+  --> tests/ui/stored_outcomes.rs:50:5
+   |
+50 |     users
+   |     ^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::AllowedOnSuccess<effect_labels::Write, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
+help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<2>>>, Times<2>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
+   = note: 1 redundant requirement hidden
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<4>, Times<4>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<2>>>, Times<2>, Times<2>>, ()))` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch on error: `effect_labels::Write` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<1>`
+  --> tests/ui/stored_outcomes.rs:50:5
+   |
+50 |     users
+   |     ^^^^^ the function can return `Err` here
+   |
+   = help: the trait `grade::outcome::FulfillsFailure<effect_labels::Write, Exactly<Times<2>>, Times<1>, Times<1>>` is not implemented for `grade::count::Greater`
+   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsFailure<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsFailure<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsFailure<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<2>>>, Times<1>, Times<1>>, ())` to implement `grade::outcome::CanFail`
+   = note: 1 redundant requirement hidden
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<2>>>, Times<1>, Times<1>>, ()))` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect budget exceeded: `effect_labels::Write` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
+  --> tests/ui/stored_outcomes.rs:59:18
+   |
+59 |     let result = load_or_save(user).await.and(result);
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `effect_labels::Write`
+   |
+   = help: the trait `grade::flow::AllowedBy<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `Times<2>` to implement `grade::flow::Within<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>>`
+   = note: required for `(Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, AtMost<Times<1>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())), (grade::flow::There<grade::flow::Here>, ())>`
+   = note: 1 redundant requirement hidden
+   = note: required for `(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<6>>, Between<Times<2>, Times<6>>>>, (Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, AtMost<Times<1>>>>, ()))` to implement `grade::flow::Respects<(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())), (grade::flow::Here, (grade::flow::There<grade::flow::Here>, ()))>`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ()))` to implement `grade::flow::Allows<(Occurs<effect_labels::Read, OnOutcome<Exactly<Times<6>>, Between<Times<2>, Times<6>>>>, (Occurs<effect_labels::Write, OnOutcome<Exactly<Times<0>>, AtMost<Times<1>>>>, ())), (grade::flow::Here, (grade::flow::There<grade::flow::Here>, ()))>`
+note: required by a bound in `efekt::__private::within_budget`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+
+error[E0277]: effect count mismatch on success: `effect_labels::Read` is declared as `Exactly<Times<0, Times<1>>>`, but occurs between `Times<3>` and `Times<0, Times<1>>`
+  --> tests/ui/stored_outcomes.rs:60:5
+   |
+60 |     result
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<effect_labels::Read, Exactly<Times<0, Times<1>>>, Times<3>, Times<0, Times<1>>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ()))` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on success: `effect_labels::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+  --> tests/ui/stored_outcomes.rs:60:5
+   |
+60 |     result
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::AllowedOnSuccess<effect_labels::Write, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
+help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
+   = note: 1 redundant requirement hidden
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ()))` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on error: `effect_labels::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+  --> tests/ui/stored_outcomes.rs:60:5
+   |
+60 |     result
+   |     ^^^^^^ the function can return `Err` here
+   |
+   = help: the trait `grade::outcome::AllowedOnFailure<effect_labels::Write, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
+   = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
+   = note: 1 redundant requirement hidden
+   = note: required for `(grade::flow::Tally<effect_labels::Read, OnOutcome<Exactly<Times<0, Times<1>>>, Between<Times<3>, Times<0, Times<1>>>>, Times<3>, Times<0, Times<1>>>, (grade::flow::Tally<effect_labels::Write, OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ()))` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   |                    ^^^^^^^ required by this bound in `can_fail`

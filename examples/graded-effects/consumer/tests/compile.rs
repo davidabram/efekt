@@ -9,6 +9,7 @@ fn contracts_are_checked_across_crates() {
     cases.compile_fail("tests/ui/loops.rs");
     cases.compile_fail("tests/ui/outcomes.rs");
     cases.compile_fail("tests/ui/same_name.rs");
+    cases.compile_fail("tests/ui/stored_outcomes.rs");
     cases.compile_fail("tests/ui/undeclared_effect.rs");
     cases.compile_fail("tests/ui/unknown_effect.rs");
 }

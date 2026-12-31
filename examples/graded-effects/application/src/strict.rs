@@ -60,3 +60,46 @@ pub fn retry_batch<R: HasDatabase>(
         .or_else(move |_| strict::load_batch(first))
         .check_grade()
 }
+
+/// Loads a batch, saves a user in any case, and then passes the result on.
+#[effect]
+#[requires(Database)]
+#[effects(
+    Write = exactly(1),
+    on_ok(Read = exactly(4)),
+    on_err(Read = between(1, 4)),
+)]
+pub async fn load_and_save(first: u64, user: &User) -> Result<Vec<User>, ServiceError> {
+    let users = strict::load_batch(first).await;
+    let _ = domain::save_user(user).await;
+    users
+}
+
+/// Loads two batches before it looks at either of them, and saves a user if both are complete.
+#[effect]
+#[requires(Database)]
+#[effects(
+    on_ok(Lookup = exactly(8), Write = exactly(1)),
+    on_err(Lookup = between(2, 8), Write = at_most(1)),
+)]
+pub async fn load_and_compare(user: &User) -> Result<bool, ServiceError> {
+    let first = strict::load_batch(0).await;
+    let second = strict::load_batch(4).await;
+    let (first, second) = (first?, second?);
+    domain::save_user(user).await?;
+    Ok(first.len() == second.len())
+}
+
+/// Passes an effect of another crate to a generic one, and keeps the results of both.
+#[effect]
+#[requires(Database)]
+#[effects(
+    on_ok(Read = exactly(6)),
+    on_err(Read = between(2, 6), Write = at_most(1)),
+)]
+pub async fn load_or_save(user: &User) -> Result<usize, ServiceError> {
+    let both = strict::or_save(strict::load_both(0, 1), user).await;
+    let batch = load_first_batch().await;
+    let (first, second) = both?;
+    Ok(batch?.len() + usize::from(first.active) + usize::from(second.active))
+}
