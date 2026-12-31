@@ -173,11 +173,17 @@ pub fn render(number: Option<u128>) -> String {
     format!("Times<{}{tens}>", number % 10)
 }
 
+/// A label with its bounds for a success and for an error.
+pub type Entry = (usize, [Bound; 2]);
+
 /// The effects of an operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Grade {
     /// A list of labels with their bounds for a success and for an error.
-    List(Vec<(usize, [Bound; 2])>),
+    List(Vec<Entry>),
+    /// A label, and another grade of the same operation as the rest of the list. Only a grade that is
+    /// written by hand looks like this.
+    Before(Entry, Box<Self>),
     /// One after the other.
     Then(Box<Self>, Box<Self>),
     /// Once or not at all.
@@ -195,23 +201,24 @@ impl Grade {
         let part = || Box::new(Self::draw(tc, kind, depth - 1));
         let choice = match (kind, depth) {
             (_, 0) => 3,
-            (Kind::Flat, _) => 6,
-            (Kind::ByOutcome, _) => 10,
+            (Kind::Flat, _) => 7,
+            (Kind::ByOutcome, _) => 11,
+        };
+        let entry = || {
+            let label = number(tc, LABELS - 1);
+            let bound = draw_bound(tc);
+            let is_same = kind == Kind::Flat || number(tc, 1) == 0;
+            (label, [bound, if is_same { bound } else { draw_bound(tc) }])
         };
         match number(tc, choice) {
             0..=3 => {
                 let length = number(tc, 2);
-                let entries = (0..length).map(|_| {
-                    let label = number(tc, LABELS - 1);
-                    let bound = draw_bound(tc);
-                    let is_same = kind == Kind::Flat || number(tc, 1) == 0;
-                    (label, [bound, if is_same { bound } else { draw_bound(tc) }])
-                });
-                Self::List(entries.collect())
+                Self::List((0..length).map(|_| entry()).collect())
             }
             4 | 5 => Self::Then(part(), part()),
             6 => Self::Optional(part()),
-            7 | 8 => Self::AndThen(part(), part()),
+            7 => Self::Before(entry(), part()),
+            8 | 9 => Self::AndThen(part(), part()),
             _ => Self::OrElse(part(), part()),
         }
     }
@@ -224,7 +231,11 @@ impl Grade {
         };
         match self {
             Self::List(entries) => list(entries),
-            Self::Then(first, second) => pair("Then", first, second),
+            Self::Before(entry, rest) => format!("({}, {})", occurs(entry), rest.render()),
+            Self::Then(first, second) => match &**second {
+                Self::Optional(second) => pair("ThenOptional", first, second),
+                second => pair("Then", first, second),
+            },
             Self::Optional(grade) => format!("Optional<{}>", grade.render()),
             Self::AndThen(first, second) => pair("AndThen", first, second),
             Self::OrElse(first, second) => pair("OrElse", first, second),
@@ -235,6 +246,7 @@ impl Grade {
     fn labels(&self) -> Vec<usize> {
         match self {
             Self::List(entries) => entries.iter().map(|(label, _)| *label).collect(),
+            Self::Before((label, _), rest) => [vec![*label], rest.labels()].concat(),
             Self::Optional(grade) => grade.labels(),
             Self::Then(first, second)
             | Self::AndThen(first, second)
@@ -248,14 +260,17 @@ impl Grade {
     /// This is less exact than necessary, but only another name for the label makes it possible.
     #[must_use]
     pub fn follow_once(&self, start: Ranges) -> Ranges {
-        if let Self::List(entries) = self {
-            return entries.iter().fold(start, |start, entry| {
-                let [success, failure] = Self::List(vec![*entry]).follow(start);
-                join(success, failure)
-            });
+        let once = |grade: &Self, start| {
+            let [success, failure] = grade.follow(start);
+            join(success, failure)
+        };
+        match self {
+            Self::List(entries) => entries
+                .iter()
+                .fold(start, |start, entry| once(&Self::List(vec![*entry]), start)),
+            Self::Before(entry, rest) => rest.follow_once(once(&Self::List(vec![*entry]), start)),
+            grade => once(grade, start),
         }
-        let [success, failure] = self.follow(start);
-        join(success, failure)
     }
 
     /// The ranges after an operation with this grade that succeeds, and after one that fails.
@@ -271,6 +286,10 @@ impl Grade {
                     range.1 = range.1.saturating_add(greatest);
                 }
                 Some(ranges)
+            }),
+            Self::Before(entry, rest) => [0, 1].map(|outcome| {
+                let ranges = Self::List(vec![*entry]).follow(start)[outcome];
+                rest.follow(ranges)[outcome]
             }),
             Self::Then(first, second) => [second.follow_once(first.follow_once(start)); 2],
             Self::Optional(grade) => [join(start, grade.follow_once(start)); 2],
@@ -736,17 +755,21 @@ fn draw_bound(tc: &TestCase) -> Bound {
     }
 }
 
-fn list(entries: &[(usize, [Bound; 2])]) -> String {
+fn list(entries: &[Entry]) -> String {
     let entries = entries.iter().rev();
-    entries.fold("()".to_owned(), |rest, (label, [success, failure])| {
-        let bound = if success == failure {
-            render_bound(*success)
-        } else {
-            let [success, failure] = [success, failure].map(|bound| render_bound(*bound));
-            format!("OnOutcome<{success}, {failure}>")
-        };
-        format!("(Occurs<{}, {bound}>, {rest})", LABEL_NAMES[*label])
+    entries.fold("()".to_owned(), |rest, entry| {
+        format!("({}, {rest})", occurs(entry))
     })
+}
+
+fn occurs((label, [success, failure]): &Entry) -> String {
+    let bound = if success == failure {
+        render_bound(*success)
+    } else {
+        let [success, failure] = [success, failure].map(|bound| render_bound(*bound));
+        format!("OnOutcome<{success}, {failure}>")
+    };
+    format!("Occurs<{}, {bound}>", LABEL_NAMES[*label])
 }
 
 fn render_bound(bound: Bound) -> String {
