@@ -103,4 +103,5 @@ fn documented_limitations_still_apply() {
     cases.compile_fail("tests/ui/limitation_effect_output_borrows_environment.rs");
     cases.compile_fail("tests/ui/limitation_output_borrows_environment.rs");
     cases.compile_fail("tests/ui/limitation_service_extends_service.rs");
+    cases.compile_fail("tests/ui/limitation_stored_outcomes.rs");
 }
