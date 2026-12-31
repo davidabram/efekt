@@ -1,0 +1,165 @@
+//! Stores results in variables, and declares contracts that the functions can violate.
+
+use efekt::{effect, service};
+
+pub struct Read;
+
+#[service]
+pub trait Store {
+    #[emits(Read)]
+    async fn read(&self) -> Result<u32, ()>;
+}
+
+/// Reads twice if it succeeds, and once or twice if it fails.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn load() -> Result<u32, ()> {
+    env.store().read().await?;
+    env.store().read().await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(1))]
+pub async fn extra() -> Result<u32, ()> {
+    env.store().read().await
+}
+
+/// An error does not always read twice.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(2)))]
+pub async fn forwarded() -> Result<u32, ()> {
+    let result = load().await;
+    result
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn inverted() -> Result<u32, ()> {
+    let result = load().await;
+    match result {
+        Ok(_) => Err(()),
+        Err(()) => Ok(1),
+    }
+}
+
+/// Succeeds before anything depends on the outcome.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn succeeded_early() -> Result<u32, ()> {
+    let result = load().await;
+    if false {
+        return result;
+    }
+    Ok(1)
+}
+
+/// The operation between the two happens in any case.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(3)), on_err(Read = between(1, 3)))]
+pub async fn uninterrupted() -> Result<u32, ()> {
+    let result = load().await;
+    let _ = extra().await;
+    let _ = extra().await;
+    result
+}
+
+/// If the operation in the middle fails, nothing is known about the first one.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(3)), on_err(Read = exactly(3)))]
+pub async fn interrupted() -> Result<u32, ()> {
+    let result = load().await;
+    extra().await?;
+    result
+}
+
+/// The second operation starts although the first one has failed.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(3, 4)))]
+pub async fn both() -> Result<u32, ()> {
+    let first = load().await;
+    let second = load().await;
+    first?;
+    second
+}
+
+/// The success of one result says nothing about the other one.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(2, 4)))]
+pub async fn dropped() -> Result<u32, ()> {
+    let first = load().await;
+    let second = load().await;
+    let _ = first;
+    second
+}
+
+/// An inspection does not repeat the effects, but it does not undo them either.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn repeated() -> Result<u32, ()> {
+    let result = load().await;
+    let copy = result;
+    if copy.is_err() {
+        return load().await;
+    }
+    result
+}
+
+/// The last iteration says nothing about the ones before.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(2, 4)))]
+pub async fn iterated() -> Result<u32, ()> {
+    let mut last = Err(());
+    for _ in 0..2 {
+        let result = load().await;
+        last = result;
+    }
+    last
+}
+
+/// A success ends the loop in any iteration.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(2, 4)))]
+pub async fn retried() -> Result<u32, ()> {
+    for _ in 0..2 {
+        let result = load().await;
+        if result.is_ok() {
+            return result;
+        }
+    }
+    Err(())
+}
+
+/// One of two results, which depends on neither of them.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(2, 4)))]
+pub async fn chosen(first: bool) -> Result<u32, ()> {
+    let one = load().await;
+    let other = load().await;
+    let result = if first { one } else { other };
+    result
+}
+
+/// Nothing is known about an outcome that is a value of its own.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+pub async fn remembered() -> Result<u32, ()> {
+    let result = load().await;
+    let is_ok = result.is_ok();
+    if is_ok { Err(()) } else { Ok(1) }
+}
+
+fn main() {}

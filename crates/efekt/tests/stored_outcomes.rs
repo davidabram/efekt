@@ -1,0 +1,611 @@
+//! Compares contracts with what functions do that store results in variables.
+//!
+//! As in `outcomes.rs`, each contract must be exactly what the executions show. So a function that
+//! compiles proves that the compiler knows as much as someone who has seen every execution, and the
+//! assertion proves that the contract is not wider than it has to be.
+
+use efekt::{Computation, Effect, effect, grade};
+use observed::observe_outcomes;
+use script::{HasStore, Read, Store, Write, observe};
+
+#[path = "common/observed.rs"]
+mod observed;
+#[path = "common/script.rs"]
+mod script;
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+async fn batch() -> Result<u32, ()> {
+    let mut sum = 0;
+    for _ in 0..4 {
+        sum += env.store().read().await?;
+    }
+    Ok(sum)
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(1))]
+async fn extra_read() -> Result<u32, ()> {
+    env.store().read().await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Write = exactly(1))]
+async fn save(value: u32) -> Result<(), ()> {
+    env.store().write(value).await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects()]
+async fn chosen() -> Result<bool, ()> {
+    Ok(env.store().decide())
+}
+
+#[effect]
+#[effects()]
+async fn logged() -> Result<(), ()> {
+    Ok(())
+}
+
+type Expected = [Option<observed::Counts>; 2];
+
+/// What a function does that forwards the result of `batch`.
+const FORWARDED: Expected = [Some((4..=4, 0..=0)), Some((1..=4, 0..=0))];
+
+/// Declares functions with the same contract, and compares each of them with the executions.
+macro_rules! check {
+    ($contract:tt $expected:expr; $($(#[$attribute:meta])* $name:ident $body:block)*) => {$(
+        #[effect]
+        #[requires(Store)]
+        #[effects $contract]
+        #[allow(clippy::all, clippy::pedantic, unused_braces, unused_parens, reason = "unusual on purpose")]
+        $(#[$attribute])*
+        async fn $name() -> Result<u32, ()> $body
+        assert_eq!(observe_outcomes!($name()), $expected, stringify!($name));
+    )*};
+}
+
+#[test]
+fn a_stored_result_is_forwarded() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        last { let result = batch().await; result }
+        returned { let result = batch().await; return result; }
+        in_a_block { let result = batch().await; { ({ result }) } }
+        with_a_type { let result: Result<u32, ()> = batch().await; result }
+        in_parentheses { let result = (batch().await); (result) }
+        unwrapped { let result = batch().await; Ok(result?) }
+        in_steps { let result = batch().await; let value = result?; Ok(value) }
+        by_a_block { let result = { batch().await }; result }
+        by_a_method { let result = batch().await.map(|sum| sum + 1); result }
+        by_branches { let result = if true { batch().await } else { batch().await }; result }
+        renamed { let r#match = batch().await; r#match }
+    }
+}
+
+#[test]
+fn an_argument_can_depend_on_a_stored_result() {
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = at_most(1)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 0..=1))];
+        processed { let result = batch().await; let value = result?; save(value).await?; Ok(value) }
+        passed { let result = batch().await; save(result?).await?; Ok(1) }
+        conditional { let result = batch().await; if result.is_ok() { save(1).await?; } result }
+    }
+}
+
+#[test]
+fn a_stored_result_is_matched() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        by_match { let result = batch().await; match result { Ok(value) => Ok(value), Err(()) => Err(()) } }
+        by_reference {
+            let result = batch().await;
+            match &result { Ok(value) => Ok(*value), &Err(error) => Err(error) }
+        }
+        by_wildcard { let result = batch().await; match result { Ok(value) => Ok(value), _ => Err(()) } }
+        with_a_name { let result = batch().await; match result { failed @ Err(_) => failed, other => other } }
+        with_a_guard {
+            let result = batch().await;
+            match result { Ok(value) if value > 4 => Ok(value), Ok(_) => Ok(4), Err(()) => Err(()) }
+        }
+        with_paths {
+            let result = batch().await;
+            match result { Result::Ok(value) => Ok(value), core::result::Result::Err(()) => Err(()) }
+        }
+        by_if_let_ok { let result = batch().await; if let Ok(value) = result { Ok(value) } else { Err(()) } }
+        by_if_let_error { let result = batch().await; if let Err(()) = result { return Err(()); } Ok(1) }
+        by_if_let_reference { let result = batch().await; if let Err(()) = &result { return result; } Ok(1) }
+        by_let_else { let result = batch().await; let Ok(value) = result else { return result; }; Ok(value) }
+        by_two_matches {
+            let result = batch().await;
+            match result { Ok(_) => match result { Ok(value) => Ok(value), Err(()) => Ok(0) }, Err(()) => Err(()) }
+        }
+    }
+    check! {
+        (on_ok(Read = between(1, 4)), on_err(Read = exactly(4)))
+        [Some((1..=4, 0..=0)), Some((4..=4, 0..=0))];
+        inverted { let result = batch().await; match result { Ok(_) => Err(()), Err(()) => Ok(0) } }
+    }
+}
+
+#[test]
+fn operations_can_follow_before_a_result_is_inspected() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        without_effects { let result = batch().await; let _ = logged().await; result }
+    }
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = exactly(1)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 1..=1))];
+        with_another_effect { let result = batch().await; let _ = save(1).await; result }
+    }
+    check! {
+        (on_ok(Read = exactly(5)), on_err(Read = between(2, 5)))
+        [Some((5..=5, 0..=0)), Some((2..=5, 0..=0))];
+        with_the_same_effect { let result = batch().await; let _ = extra_read().await; result }
+        that_can_fail { let result = batch().await; extra_read().await?; result }
+    }
+    check! {
+        (on_ok(Read = exactly(6)), on_err(Read = between(2, 6)))
+        [Some((6..=6, 0..=0)), Some((2..=6, 0..=0))];
+        that_can_fail_first {
+            let result = batch().await;
+            extra_read().await?;
+            let _ = extra_read().await;
+            result
+        }
+    }
+    check! {
+        (on_ok(Read = between(4, 5)), on_err(Read = between(1, 5)))
+        [Some((4..=5, 0..=0)), Some((1..=5, 0..=0))];
+        in_a_branch {
+            let result = batch().await;
+            if chosen().await == Ok(true) { let _ = extra_read().await; }
+            result
+        }
+    }
+}
+
+#[test]
+fn several_results_are_pending() {
+    let both = [Some((8..=8, 0..=0)), Some((2..=8, 0..=0))];
+    check! {
+        (on_ok(Read = exactly(8)), on_err(Read = between(2, 8))) both;
+        in_order {
+            let first = batch().await;
+            let second = batch().await;
+            first?;
+            second?;
+            Ok(1)
+        }
+        in_reverse {
+            let first = batch().await;
+            let second = batch().await;
+            second?;
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(8)), on_err(Read = between(1, 8)))
+        [Some((8..=8, 0..=0)), Some((1..=8, 0..=0))];
+        one_after_the_other {
+            let first = batch().await;
+            first?;
+            let second = batch().await;
+            second
+        }
+    }
+    check! {
+        (on_ok(Read = between(5, 8)), on_err(Read = between(2, 8)))
+        [Some((5..=8, 0..=0)), Some((2..=8, 0..=0))];
+        the_second_is_ignored { let first = batch().await; let _second = batch().await; first }
+        the_first_is_ignored { let _first = batch().await; let second = batch().await; second }
+    }
+    check! {
+        (on_ok(Read = exactly(12)), on_err(Read = between(3, 12)))
+        [Some((12..=12, 0..=0)), Some((3..=12, 0..=0))];
+        three {
+            let first = batch().await;
+            let second = batch().await;
+            let third = batch().await;
+            second?;
+            third?;
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = exactly(1)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 1..=1))];
+        with_different_effects {
+            let first = batch().await;
+            let second = save(1).await;
+            second?;
+            first
+        }
+    }
+}
+
+/// A contract without outcomes can rely on them within the function, as for `batch().await?`.
+#[test]
+fn a_contract_for_both_outcomes_is_exact() {
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = between(1, 5), Write = at_most(1))]
+    async fn compensated() -> Result<u32, ()> {
+        let result = batch().await;
+        let Ok(value) = result else {
+            return Err(());
+        };
+        let saved = save(value).await;
+        saved?;
+        extra_read().await
+    }
+
+    assert_eq!(observe!(compensated()), (1..=5, 0..=1));
+}
+
+#[test]
+fn a_moved_or_copied_result_has_one_outcome() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        moved { let result = batch().await; let moved = result; let again = (moved); again }
+        copied { let result = batch().await; let copy = result; copy?; result?; copy }
+        moved_out_of_a_scope { let result = { let inner = batch().await; inner }; result }
+        borrowed { let result = batch().await; let borrowed = &result; *borrowed }
+        borrowed_operation { let result = &batch().await; *result }
+        chosen_by_the_outcome {
+            let result = batch().await;
+            let other = match result { Ok(value) => Ok(value + 1), Err(()) => Err(()) };
+            other
+        }
+        inspected_often {
+            let result = batch().await;
+            let copy = result;
+            if result.is_err() { copy?; }
+            if copy.is_ok() { return result; }
+            let Err(()) = copy else { return Ok(2); };
+            result
+        }
+    }
+    check! {
+        (on_ok(Read = between(1, 4), Write = exactly(1)), on_err(Read = exactly(4)))
+        [Some((1..=4, 1..=1)), Some((4..=4, 0..=0))];
+        inverted {
+            let result = batch().await;
+            let inverted = match result { Ok(_) => Err(()), Err(()) => Ok(1) };
+            if inverted.is_ok() { let _ = save(1).await; }
+            inverted
+        }
+    }
+}
+
+#[test]
+fn a_name_refers_to_the_innermost_variable() {
+    check! {
+        (on_ok(Read = between(5, 8)), on_err(Read = between(2, 8)))
+        [Some((5..=8, 0..=0)), Some((2..=8, 0..=0))];
+        the_second { let result = batch().await; let _ = result; let result = batch().await; result }
+        the_first { let result = batch().await; { let result = batch().await; let _ = result; } result }
+        the_moved_one {
+            let result = batch().await;
+            let first = result;
+            let result = batch().await;
+            let _ = result;
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        by_a_pattern {
+            let result = batch().await;
+            if let Ok(result) = result { let _ = result; }
+            result
+        }
+        by_an_arm {
+            let result = batch().await;
+            match Some(1) { Some(result) if result > 0 => {} _ => {} }
+            result
+        }
+        by_a_loop { let result = batch().await; for result in 0..2 { let _ = result; } result }
+        by_a_closure { let result = batch().await; let next = |result: u32| result + 1; result.map(next) }
+        by_an_item { let result = batch().await; { fn result() {} result(); } result }
+        by_itself { let result = batch().await; let result = result; let result = { result }; result }
+    }
+}
+
+#[test]
+fn a_changed_variable_has_no_known_outcome() {
+    let twice = [Some((4..=4, 0..=0)), Some((1..=4, 0..=0))];
+    check! {
+        (Read = between(1, 4)) twice;
+        #[allow(unused_mut)]
+        mutable { let mut result = batch().await; result }
+    }
+    check! {
+        (Read = between(2, 8)) [Some((2..=8, 0..=0)), Some((2..=8, 0..=0))];
+        #[allow(unused_assignments)]
+        assigned {
+            let mut result = batch().await;
+            let other = batch().await;
+            result = if chosen().await == Ok(true) { Ok(1) } else { other };
+            if other.is_ok() { result } else { result.map_err(|()| ()).or(Ok(1)).and(other).or(result) }
+        }
+    }
+    check! {
+        (Read = between(1, 4)) [Some((1..=4, 0..=0)), Some((4..=4, 0..=0))];
+        borrowed {
+            let mut result = batch().await;
+            let place = &mut result;
+            *place = if place.is_ok() { Err(()) } else { Ok(1) };
+            result
+        }
+        replaced {
+            let mut result = batch().await;
+            let old = std::mem::replace(&mut result, Ok(1));
+            if old.is_ok() { result = Err(()); }
+            result
+        }
+        swapped {
+            let mut result = batch().await;
+            let mut other = if result.is_ok() { Err(()) } else { Ok(1) };
+            std::mem::swap(&mut result, &mut other);
+            result
+        }
+        by_a_pattern {
+            let mut result = batch().await;
+            (result, _) = (if result.is_ok() { Err(()) } else { Ok(1) }, 0);
+            result
+        }
+        by_a_closure {
+            let mut result = batch().await;
+            let mut change = || result = if result.is_ok() { Err(()) } else { Ok(1) };
+            change();
+            result
+        }
+        by_a_match {
+            let mut result = batch().await;
+            match &mut result { place @ Ok(_) => *place = Err(()), place => *place = Ok(1) }
+            result
+        }
+    }
+}
+
+#[test]
+fn a_method_can_keep_the_outcome() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        mapped { let result = batch().await; result.map(|sum| sum + 1) }
+        mapped_error { let result = batch().await; let mapped = result.map_err(|()| 1); mapped.map_err(drop) }
+        inspected {
+            let result = batch().await;
+            let result = result.inspect(|_| {}).inspect_err(|()| {});
+            Ok(result?)
+        }
+        by_reference {
+            let result = batch().await;
+            match result.as_ref() { Ok(value) => Ok(*value), Err(()) => Err(()) }
+        }
+        mapped_reference { let result = batch().await; let next = result.as_ref().map(|sum| sum + 1); next.map_err(|()| ()) }
+    }
+    check! {
+        (Read = between(1, 4)) FORWARDED;
+        without_a_known_outcome { let result = batch().await; result.and_then(|sum| Ok(sum + 1)) }
+        by_an_option { let result = batch().await; result.ok().ok_or(()) }
+    }
+}
+
+#[test]
+fn a_condition_tells_the_outcome() {
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 0..=0))];
+        is_ok { let result = batch().await; if result.is_ok() { let _ = save(1).await; } result }
+        is_not_ok { let result = batch().await; if !result.is_ok() { return result; } let _ = save(1).await; Ok(1) }
+        is_err { let result = batch().await; if result.is_err() { return Err(()); } let _ = save(1).await; result }
+        of_a_reference {
+            let result = batch().await;
+            let borrowed = &result;
+            if borrowed.is_ok() { let _ = save(1).await; }
+            *borrowed
+        }
+        with_the_standard_macro {
+            let result = batch().await;
+            if matches!(result, Ok(_)) { let _ = save(1).await; }
+            result
+        }
+        with_a_path {
+            let result = batch().await;
+            if !std::matches!(&result, Err(_)) { let _ = save(1).await; }
+            result
+        }
+        in_a_chain {
+            let result = batch().await;
+            if let Ok(value) = result && !result.is_err() { let _ = save(value).await; }
+            result
+        }
+        in_an_alternative { let result = batch().await; if result.is_err() || matches!(result, Err(_)) { result?; } let _ = save(1).await; result }
+    }
+    check! {
+        (on_ok(Read = exactly(4), Write = at_most(1)), on_err(Read = between(1, 4)))
+        [Some((4..=4, 0..=1)), Some((1..=4, 0..=0))];
+        and_something_else {
+            let result = batch().await;
+            if chosen().await == Ok(true) && result.is_ok() { let _ = save(1).await; }
+            result
+        }
+    }
+}
+
+#[test]
+fn each_iteration_has_its_own_result() {
+    check! {
+        (on_ok(Read = exactly(12)), on_err(Read = between(1, 12)))
+        [Some((12..=12, 0..=0)), Some((1..=12, 0..=0))];
+        process { for _ in 0..3 { let result = batch().await; result?; } Ok(1) }
+        process_nested {
+            for _ in 0..1 { for _ in 0..3 { let result = batch().await; let _ = logged().await; result?; } }
+            Ok(1)
+        }
+    }
+    check! {
+        (on_ok(Read = between(4, 12)), on_err(Read = between(3, 12)))
+        [Some((4..=12, 0..=0)), Some((3..=12, 0..=0))];
+        retry {
+            for _ in 0..2 {
+                let result = batch().await;
+                if let Ok(value) = result { return Ok(value); }
+            }
+            batch().await
+        }
+    }
+    check! {
+        (Read = between(3, 12)) [Some((3..=12, 0..=0)), None];
+        ignored { for _ in 0..3 { let _result = batch().await; } Ok(1) }
+        continued { for _ in 0..3 { let result = batch().await; if result.is_err() { continue; } } Ok(1) }
+    }
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        declared_before { let result = batch().await; for _ in 0..2 { let _ = result; } result }
+    }
+    check! {
+        (Read = between(1, 4)) FORWARDED;
+        inspected_within { let result = batch().await; for _ in 0..2 { result?; } result }
+    }
+    check! {
+        (on_ok(Read = exactly(16)), on_err(Read = between(2, 16)))
+        [Some((16..=16, 0..=0)), Some((2..=16, 0..=0))];
+        two_pending {
+            for _ in 0..2 {
+                let first = batch().await;
+                let second = batch().await;
+                second?;
+                first?;
+            }
+            Ok(1)
+        }
+    }
+    check! {
+        (on_ok(Read = between(4, 8)), on_err(Read = between(2, 8)))
+        [Some((4..=8, 0..=0)), Some((2..=8, 0..=0))];
+        broken_off {
+            let mut last = Err(());
+            for _ in 0..2 {
+                let result = batch().await;
+                last = result;
+                if result.is_ok() { return Ok(1); }
+            }
+            last?;
+            Err(())
+        }
+    }
+}
+
+mod names {
+    //! Functions that check something else than the names suggest, but have the right contract.
+
+    use super::{HasStore, Read, Store, batch, effect};
+
+    /// Two variables that look the same.
+    macro_rules! shadow {
+        ($value:expr) => {
+            let result: Result<u32, ()> = $value;
+            let _ = result;
+        };
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+    pub async fn by_a_macro() -> Result<u32, ()> {
+        let result = batch().await;
+        shadow!(Ok(1));
+        result
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+    pub async fn by_a_parameter(result: u32) -> Result<u32, ()> {
+        let _ = result;
+        let result = batch().await;
+        result
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = between(1, 4))]
+    pub async fn by_a_condition() -> Result<u32, ()> {
+        let result = batch().await;
+        #[cfg(any())]
+        let result: Result<u32, ()> = Err(());
+        result
+    }
+
+    /// The whole function comes from a macro, and so does its variable.
+    macro_rules! function {
+        ($name:ident, $variable:ident) => {
+            #[effect]
+            #[requires(Store)]
+            #[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+            #[allow(clippy::almost_swapped)]
+            pub async fn $name() -> Result<u32, ()> {
+                let $variable = batch().await;
+                let result = $variable;
+                let $variable = result;
+                $variable
+            }
+        };
+    }
+
+    function!(expanded, result);
+    function!(expanded_with_another_name, other);
+}
+
+#[test]
+fn macros_do_not_confuse_variables() {
+    assert_eq!(observe_outcomes!(names::by_a_macro()), FORWARDED);
+    assert_eq!(observe_outcomes!(names::by_a_parameter(1)), FORWARDED);
+    assert_eq!(observe_outcomes!(names::by_a_condition()), FORWARDED);
+    assert_eq!(observe_outcomes!(names::expanded()), FORWARDED);
+    assert_eq!(
+        observe_outcomes!(names::expanded_with_another_name()),
+        FORWARDED
+    );
+}
+
+/// An effect argument, a value that cannot be copied, and types that only the caller knows.
+#[test]
+fn a_generic_result_is_stored() {
+    #[effect(env = "env: R")]
+    #[effects(on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = at_most(1)))]
+    async fn forward<R, T, E>(
+        effect: Effect<
+            impl Computation<
+                R,
+                Output = T,
+                Error = E,
+                Grade = grade!(on_ok(Read = exactly(4)), on_err(Read = between(1, 4))),
+            >,
+        >,
+    ) -> Result<Vec<T>, E>
+    where
+        R: HasStore + Copy,
+    {
+        let result = env.provide_to(effect).await;
+        if result.is_err() {
+            return result.map(|value| vec![value]);
+        }
+        let saved = env.provide_to(save(1)).await;
+        let value = result?;
+        let _ = saved;
+        Ok(vec![value])
+    }
+
+    let expected = [Some((4..=4, 1..=1)), Some((1..=4, 0..=0))];
+    assert_eq!(observe_outcomes!(forward(batch())), expected);
+}

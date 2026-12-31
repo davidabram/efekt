@@ -75,6 +75,15 @@ where
     State::NEW
 }
 
+/// The state after two parts that count separately, whichever of them comes first.
+#[must_use]
+pub fn plus<S, T>(_: &State<S>, _: &State<T>) -> State<S::Output>
+where
+    S: Plus<T>,
+{
+    State::NEW
+}
+
 /// The state after an expression that does not complete.
 #[must_use]
 pub fn unreachable() -> State<Unreachable> {
@@ -336,6 +345,38 @@ where
     Ordering<Max1, Max2>: Select<Max1, Max2>,
 {
     type Output = (Tally<L, B, Min<Min1, Min2>, Max<Max1, Max2>>, S::Output);
+}
+
+/// A state to which the counts of another one can be added.
+pub trait Plus<S> {
+    type Output;
+}
+
+impl<S> Plus<S> for Unreachable {
+    type Output = Self;
+}
+
+impl Plus<Unreachable> for () {
+    type Output = Unreachable;
+}
+
+impl Plus<()> for () {
+    type Output = Self;
+}
+
+impl<H, T> Plus<Unreachable> for (H, T) {
+    type Output = Unreachable;
+}
+
+impl<L, B, S, T, Min1, Max1, Min2, Max2> Plus<(Tally<L, B, Min2, Max2>, T)>
+    for (Tally<L, B, Min1, Max1>, S)
+where
+    L: ?Sized,
+    S: Plus<T>,
+    Min1: Add<Min2>,
+    Max1: Add<Max2>,
+{
+    type Output = (Tally<L, B, Sum<Min1, Min2>, Sum<Max1, Max2>>, S::Output);
 }
 
 /// A state in which the labels of the grade `G` have not occurred too often.

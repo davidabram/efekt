@@ -13,9 +13,14 @@
 //! into calls. [`Expressions`] finds all expressions without that knowledge, so that an expression
 //! that the tracer overlooks is an error as well.
 
+mod bindings;
+mod description;
 mod iterations;
 mod outcomes;
+mod situation;
 mod steps;
+
+use std::collections::BTreeSet;
 
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
@@ -29,6 +34,7 @@ use syn::{
     Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
+use self::bindings::{Bindings, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
@@ -53,28 +59,37 @@ impl Flow {
     ) -> syn::Result<Self> {
         Parenthesize.visit_block_mut(body);
         let expected = Expressions::count(body);
-        let mut tracer = Tracer {
-            variables: Variables::of(signature, body, environment),
-            is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
-            is_by_outcome: contract.is_by_outcome(),
-            ..Tracer::default()
+        let original = bindings::can_store(body).then(|| body.clone());
+        let mut relevant = BTreeSet::new();
+        let tracer = loop {
+            let mut tracer = Tracer {
+                variables: Variables::of(signature, body, environment),
+                bindings: Bindings::of(signature, environment, relevant),
+                is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
+                is_by_outcome: contract.is_by_outcome(),
+                ..Tracer::default()
+            };
+            tracer.function(body);
+            if tracer.bindings.missed.is_empty() {
+                break tracer;
+            }
+            let Some(original) = &original else {
+                break tracer;
+            };
+            body.clone_from(original);
+            relevant = tracer.bindings.relevant;
+            relevant.append(&mut tracer.bindings.missed);
         };
-        let end = end_of(body);
-        if tracer.is_by_outcome {
-            tracer.tail(body, Sink::Return);
-        } else {
-            tracer.block(body);
-        }
-        tracer.push(Kind::CanEnd(Ending::Either, end));
-        if tracer.error.is_none() && tracer.expressions != expected {
-            let message = "this function contains an expression whose effects cannot be tracked";
-            tracer.report(Error::new(Span::call_site(), message));
-        }
         match tracer.error {
             Some(error) => Err(error),
+            None if tracer.expressions != expected => {
+                let message =
+                    "this function contains an expression whose effects cannot be tracked";
+                Err(Error::new(Span::call_site(), message))
+            }
             None => Ok(Self {
                 slots: tracer.slots,
-                checks: steps::describe(&tracer.steps, contract),
+                checks: description::describe(&tracer.steps, &tracer.bindings.uses, contract),
             }),
         }
     }
@@ -264,6 +279,13 @@ struct Tracer {
     /// The number of scopes so far.
     scope_count: usize,
     variables: Variables,
+    bindings: Bindings,
+    /// The results that the current block has stored.
+    stored: Vec<usize>,
+    /// The statement of the current block that is described.
+    statement: usize,
+    /// Statements that belong before others in the current block.
+    insertions: Vec<(usize, Stmt)>,
     /// What the names in the current block have to refer to.
     proofs: Proofs,
     /// Whether the contract makes a difference between a success and an error.
@@ -277,6 +299,23 @@ struct Tracer {
 }
 
 impl Tracer {
+    /// Describes the body of a function.
+    ///
+    /// A result in a variable is worth to be followed only if its outcome matters later, which nobody
+    /// knows where it is stored. So the function is described again if it turns out to matter.
+    fn function(&mut self, body: &mut Block) {
+        let end = end_of(body);
+        if self.is_by_outcome {
+            self.tail(body, Sink::Return);
+        } else {
+            self.block(body);
+        }
+        self.push(Kind::CanEnd(Ending::Either, end));
+        let companions = self.bindings.companions.iter();
+        let companions = companions.map(|name| bindings::no_companion(name));
+        body.stmts.splice(0..0, companions);
+    }
+
     fn report(&mut self, error: Error) {
         match &mut self.error {
             Some(errors) => errors.combine(error),
@@ -362,17 +401,36 @@ impl Tracer {
 
     /// Describes a block, and proves there what the description relies on.
     fn within_block(&mut self, block: &mut Block, describe: impl FnOnce(&mut Self, &mut [Stmt])) {
-        let outer = std::mem::take(&mut self.proofs);
+        let outer = (
+            std::mem::take(&mut self.proofs),
+            std::mem::take(&mut self.insertions),
+            std::mem::take(&mut self.stored),
+            self.statement,
+        );
+        let names = self.bindings.len();
+        self.bindings.enter(block);
         describe(self, &mut block.stmts);
-        std::mem::replace(&mut self.proofs, outer).insert(block);
+        self.bindings.truncate(names);
+        if !self.stored.is_empty() {
+            let stored = std::mem::take(&mut self.stored);
+            self.push(Kind::Forget(stored));
+        }
+        for (index, statement) in self.insertions.drain(..).rev() {
+            block.stmts.insert(index, statement);
+        }
+        let proofs;
+        (proofs, self.insertions, self.stored, self.statement) = outer;
+        std::mem::replace(&mut self.proofs, proofs).insert(block);
     }
 
     /// Describes statements, which are the last ones of their block if `has_end` is set.
     fn statements(&mut self, statements: &mut [Stmt], has_end: bool) {
         let last = statements.len().saturating_sub(1);
         for (index, statement) in statements.iter_mut().enumerate() {
+            self.statement = index;
             self.statement(statement, has_end && index == last);
         }
+        self.statement = statements.len();
     }
 
     fn statement(&mut self, statement: &mut Stmt, is_last: bool) {
@@ -409,6 +467,17 @@ impl Tracer {
 
     fn local(&mut self, local: &mut Local) {
         let Local { pat, init, .. } = local;
+        if let Some(LocalInit {
+            expr,
+            diverge: None,
+            ..
+        }) = init
+            && let Some(name) = bindings::variable_of(pat).cloned()
+            && let Some(stored) = self.store(expr)
+        {
+            self.name(&name, stored);
+            return;
+        }
         if let Some(LocalInit { expr, diverge, .. }) = init {
             if let Some((_, alternative)) = diverge
                 && let Some(condition) = self.match_outcome(pat, expr)
@@ -418,6 +487,7 @@ impl Tracer {
                     tracer.push(Kind::Diverge);
                 });
                 self.push(Kind::If(condition, Steps::new(), alternative));
+                self.bindings.introduce(pat, None);
                 return;
             }
             self.expression(expr);
@@ -426,6 +496,76 @@ impl Tracer {
             }
         }
         self.pattern(pat);
+        self.bindings.introduce(pat, None);
+    }
+
+    /// Describes the value of a variable if it is a result that can be followed.
+    ///
+    /// Returns nothing without describing anything if it is not.
+    fn store(&mut self, value: &mut Expr) -> Option<Stored> {
+        if self.conditions.len() != self.inherited {
+            return None;
+        }
+        if let Some(stored) = self.bindings.find(value) {
+            self.rely(value, stored, Reliance::Name);
+            self.expression(value);
+            return Some(stored);
+        }
+        let preview = self.preview(value);
+        if !preview.has_outcomes || preview.is_exclusive {
+            return None;
+        }
+        let stored = Stored {
+            result: self.bindings.number(),
+            is_reference: preview.is_reference,
+            companion: None,
+        };
+        if self.bindings.relevant.contains(&stored.result) {
+            self.result(value, Sink::Store(stored.result));
+            self.stored.push(stored.result);
+        } else {
+            self.expression(value);
+        }
+        Some(stored)
+    }
+
+    /// Introduces the variable of the current statement, which holds this result.
+    fn name(&mut self, name: &Ident, mut stored: Stored) {
+        stored.companion = None;
+        if self.bindings.is_ambiguous(name) {
+            let number = self.bindings.number();
+            stored.companion = Some(number);
+            self.bindings.companions.insert(name.unraw().to_string());
+            let companion = bindings::companion(name, number);
+            self.insertions.push((self.statement + 1, companion));
+        }
+        self.bindings.store(name, Some(stored));
+    }
+
+    /// Adds evidence for a use of a stored result in front of the current statement.
+    fn rely(&mut self, expression: &Expr, stored: Stored, reliance: Reliance) {
+        self.require(&bindings::evidence(expression, stored, reliance));
+    }
+
+    /// Adds statements in front of the current one that have to compile, but never run.
+    fn require(&mut self, evidence: &TokenStream) {
+        if !evidence.is_empty() {
+            let conditions = &self.conditions;
+            let statement = parse_quote! {
+                #(#conditions)*
+                #[allow(clippy::all, clippy::pedantic, clippy::restriction, unreachable_code, unused)]
+                if false { #evidence }
+            };
+            self.insertions.push((self.statement, statement));
+        }
+    }
+
+    /// Describes something with names of its own.
+    fn with_names<T>(&mut self, describe: impl FnOnce(&mut Self) -> T) -> T {
+        let names = self.bindings.len();
+        let value = describe(self);
+        self.bindings.truncate(names);
+        value
     }
 
     /// Describes a part after which the function does not continue here, or that has no effect.
@@ -474,8 +614,11 @@ impl Tracer {
             Expr::Continue(jump) => self.jump(jump.label.as_ref(), true),
             Expr::ForLoop(iteration) => self.iterate(iteration),
             Expr::If(branch) => {
-                let condition = self.condition(&mut branch.cond);
-                let then = self.part(|tracer| tracer.block(&mut branch.then_branch));
+                let (condition, then) = self.with_names(|tracer| {
+                    let condition = tracer.condition(&mut branch.cond);
+                    let then = tracer.part(|tracer| tracer.block(&mut branch.then_branch));
+                    (condition, then)
+                });
                 let otherwise = self.part(|tracer| {
                     if let Some((_, otherwise)) = &mut branch.else_branch {
                         tracer.expression(otherwise);
@@ -484,8 +627,10 @@ impl Tracer {
                 self.branch(condition, then, otherwise);
             }
             Expr::Let(condition) => {
+                let value = self.bindings.find(&condition.expr);
                 self.expression(&mut condition.expr);
                 self.pattern(&mut condition.pat);
+                self.bindings.introduce(&mut condition.pat, value);
             }
             Expr::Loop(iteration) => {
                 let label = iteration.label.as_ref();
@@ -527,8 +672,10 @@ impl Tracer {
             Expr::While(iteration) => {
                 let mut condition = Condition::unknown();
                 let (scope, body) = self.scope(iteration.label.as_ref(), true, |tracer| {
-                    condition = tracer.condition(&mut iteration.cond);
-                    tracer.block(&mut iteration.body);
+                    tracer.with_names(|tracer| {
+                        condition = tracer.condition(&mut iteration.cond);
+                        tracer.block(&mut iteration.body);
+                    });
                 });
                 if !body.is_empty() || !condition.is_unknown() {
                     self.repeat(scope, Head::While(condition), body);
@@ -662,10 +809,15 @@ impl Tracer {
         if !attributes(expression).is_empty() {
             return Condition::Evaluate(self.part(|tracer| tracer.expression(expression)));
         }
-        if let Expr::Let(ExprLet { pat, expr, .. }) = expression
-            && let Some(condition) = self.match_outcome(pat, expr)
-        {
-            self.expressions += 1;
+        if let Expr::Let(ExprLet { pat, expr, .. }) = expression {
+            let value = self.bindings.find(expr);
+            if let Some(condition) = self.match_outcome(pat, expr) {
+                self.expressions += 1;
+                self.bindings.introduce(pat, value);
+                return condition;
+            }
+        }
+        if let Some(condition) = self.inspection(expression) {
             return condition;
         }
         match expression {
@@ -727,6 +879,7 @@ impl Tracer {
     /// Describes a `match`, whose value goes into the sink if there is one.
     fn selection(&mut self, selection: &mut ExprMatch, sink: Option<Sink>) {
         let ExprMatch { expr, arms, .. } = selection;
+        let value = self.bindings.find(expr);
         let patterns = arms
             .iter()
             .map(|arm| (&arm.pat, arm.attrs.iter().any(capture::is_condition)));
@@ -745,16 +898,19 @@ impl Tracer {
             let mut steps = Steps::new();
             self.with_conditions(&*attrs, |tracer| {
                 steps = tracer.part(|tracer| {
-                    if let Pat::Guard(PatGuard { pat, guard, .. }) = pat {
-                        tracer.pattern(pat);
-                        tracer.guard(guard);
-                    } else {
-                        tracer.pattern(pat);
-                    }
-                    match sink {
-                        Some(sink) => tracer.result(body, sink),
-                        None => tracer.expression(body),
-                    }
+                    tracer.with_names(|tracer| {
+                        tracer.bindings.introduce(pat, value);
+                        if let Pat::Guard(PatGuard { pat, guard, .. }) = pat {
+                            tracer.pattern(pat);
+                            tracer.guard(guard);
+                        } else {
+                            tracer.pattern(pat);
+                        }
+                        match sink {
+                            Some(sink) => tracer.result(body, sink),
+                            None => tracer.expression(body),
+                        }
+                    });
                 });
             });
             Branch { conditions, steps }
@@ -814,8 +970,11 @@ impl Tracer {
         } = iteration;
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
-            tracer.pattern(pat);
-            tracer.block(body);
+            tracer.with_names(|tracer| {
+                tracer.pattern(pat);
+                tracer.bindings.introduce(pat, None);
+                tracer.block(body);
+            });
         });
         if body.is_empty() {
             return;
@@ -1047,7 +1206,6 @@ mod tests {
             "unreachable",
             "can_end",
             "unreachable",
-            "can_end",
         ];
         assert_eq!(
             calls(parse_quote!({
@@ -1055,6 +1213,172 @@ mod tests {
             })),
             expected
         );
+    }
+
+    #[test]
+    fn what_never_runs_is_not_described() {
+        for exit in [
+            quote!(return 1),
+            quote!(panic!()),
+            quote!(loop {}),
+            quote!(match never {}),
+            quote!(if skip { return 1 } else { panic!() }),
+        ] {
+            let body = parse_quote!({ #exit; load().await; loop { save().await?; } });
+            let calls = calls(body);
+            let is_operation = |call: &&String| ["after", "outcomes"].contains(&&***call);
+            assert_eq!(
+                calls.iter().filter(is_operation).count(),
+                0,
+                "{exit}: {calls:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_variable_costs_nothing_if_nobody_inspects_its_result() {
+        for body in [
+            quote!({
+                let result = load().await;
+                let other = result;
+                save(&other).await
+            }),
+            quote!({
+                {
+                    let result = load().await;
+                }
+                let result = save(1).await;
+                Ok(1)
+            }),
+        ] {
+            let (_, flow) = trace_outcomes(parse_quote!(#body)).unwrap();
+            let checks = compact(&flow.checks);
+            assert!(!checks.contains("__efekt_success") && !checks.contains("__efekt_empty"));
+        }
+    }
+
+    #[test]
+    fn a_stored_result_is_described_where_it_is_inspected() {
+        let stored = ["start", "outcomes", "within_budget", "within_budget"];
+        let returned = [
+            "can_succeed",
+            "unreachable",
+            "can_fail",
+            "unreachable",
+            "unreachable",
+        ];
+        let expected = [&stored[..], &returned].concat();
+        for body in [
+            quote!({
+                let result = load().await;
+                result
+            }),
+            quote!({
+                let result: Result<u8, u8> = (load().await);
+                return (result);
+            }),
+            quote!({
+                let result = &load().await;
+                let other = result;
+                { *other }
+            }),
+        ] {
+            assert_eq!(outcome_calls(parse_quote!(#body)), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn results_are_identified_by_the_place_of_their_variables() {
+        let known = |body: TokenStream| {
+            let calls = outcome_calls(parse_quote!(#body));
+            calls.iter().any(|call| call == "outcomes")
+        };
+        assert!(known(quote!({
+            let r = load().await;
+            {
+                let r = 1;
+            }
+            r
+        })));
+        assert!(known(quote!({
+            let r = load().await;
+            {
+                fn r() {}
+            }
+            r
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            {
+                let r = check();
+                r
+            }
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            let (r, _) = check();
+            r
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            let mut r = r;
+            r
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            let r = &mut { r };
+            *r
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            {
+                use other::*;
+                r
+            }
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            {
+                use other::r;
+                r
+            }
+        })));
+        assert!(!known(quote!({
+            let r = load().await;
+            let p!() = 1;
+            r
+        })));
+        assert!(known(quote!({
+            let r = load().await;
+            log!(r = 1);
+            r
+        })));
+    }
+
+    #[test]
+    fn a_name_that_several_things_have_comes_with_evidence() {
+        let has_evidence = |body: TokenStream| {
+            let (body, _) = trace_outcomes(parse_quote!(#body)).unwrap();
+            compact(body).contains("is_companion")
+        };
+        assert!(!has_evidence(quote!({
+            let r = load().await;
+            let other = r;
+            other
+        })));
+        assert!(has_evidence(quote!({
+            let r = load().await;
+            let r = r;
+            r
+        })));
+        assert!(has_evidence(quote!({
+            let parameter = load().await;
+            parameter
+        })));
+        assert!(has_evidence(quote!({
+            let r#env = load().await;
+            env
+        })));
     }
 
     #[test]
@@ -1081,10 +1405,15 @@ mod tests {
     #[test]
     fn each_outcome_is_checked_where_it_is_returned() {
         let start = ["start"];
-        let end = ["can_succeed", "can_fail"];
         let operation = ["outcomes", "within_budget", "within_budget"];
-        let returned = ["can_succeed", "unreachable", "can_fail", "unreachable"];
-        let expected = [&start[..], &operation, &returned, &end].concat();
+        let returned = [
+            "can_succeed",
+            "unreachable",
+            "can_fail",
+            "unreachable",
+            "unreachable",
+        ];
+        let expected = [&start[..], &operation, &returned].concat();
         for body in [
             parse_quote!({ load().await }),
             parse_quote!({ ({ load().await }).map(drop) }),
@@ -1093,14 +1422,14 @@ mod tests {
         }
 
         let success = ["can_succeed", "unreachable"];
-        let expected = [&start[..], &success, &end].concat();
+        let expected = [&start[..], &success].concat();
         assert_eq!(outcome_calls(parse_quote!({ Ok(1) })), expected);
         let failure = ["can_fail", "unreachable"];
-        let expected = [&start[..], &failure, &end].concat();
+        let expected = [&start[..], &failure].concat();
         assert_eq!(outcome_calls(parse_quote!({ Result::Err(1) })), expected);
 
         let unknown = ["can_succeed", "can_fail", "unreachable"];
-        let expected = [&start[..], &unknown, &end].concat();
+        let expected = [&start[..], &unknown].concat();
         for body in [
             parse_quote!({ success(1) }),
             parse_quote!({ Status::Ok(1) }),
@@ -1186,22 +1515,28 @@ mod tests {
 
     #[test]
     fn a_compound_assignment_is_described_in_both_orders_if_an_operand_can_be_skipped() {
-        let exits: [Expr; 9] = [
-            parse_quote!(load()?),
-            parse_quote!(return load()),
-            parse_quote!({ break 'block }),
-            parse_quote!(if skip { continue } else { 0 }),
-            parse_quote!(panic!()),
-            parse_quote!(match id {
-                _ if load()? => 1,
-                _ => 2,
-            }),
-            parse_quote!(loop {}),
-            parse_quote!({
-                while true {}
-                1
-            }),
-            parse_quote!(match never {}),
+        let exits: [(Expr, usize); 9] = [
+            (parse_quote!(load()?), 2),
+            (parse_quote!(return load()), 1),
+            (parse_quote!({ break 'block }), 1),
+            (parse_quote!(if skip { continue } else { 0 }), 2),
+            (parse_quote!(panic!()), 1),
+            (
+                parse_quote!(match id {
+                    _ if load()? => 1,
+                    _ => 2,
+                }),
+                2,
+            ),
+            (parse_quote!(loop {}), 1),
+            (
+                parse_quote!({
+                    while true {}
+                    1
+                }),
+                1,
+            ),
+            (parse_quote!(match never {}), 1),
         ];
         let operation: Expr = parse_quote!(save().await);
         let operators: [BinOp; 10] = [
@@ -1222,10 +1557,10 @@ mod tests {
             calls(body).iter().filter(is_operation).count()
         };
         for operator in operators {
-            for exit in &exits {
-                assert_eq!(operations(quote!(a[#exit] #operator #operation;)), 2);
-                assert_eq!(operations(quote!(a[#operation] #operator #exit;)), 2);
-                for other in &exits {
+            for (exit, count) in &exits {
+                assert_eq!(operations(quote!(a[#exit] #operator #operation;)), *count);
+                assert_eq!(operations(quote!(a[#operation] #operator #exit;)), *count);
+                for (other, _) in &exits {
                     let assignment = quote!(a[#exit] #operator #other;);
                     let body = parse_quote!({ 'a: loop { 'block: { #assignment } } });
                     let orders = calls(body).into_iter().filter(|call| call == "either");

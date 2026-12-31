@@ -835,7 +835,7 @@ impl<'a> Machine<'a> {
             Condition::Decide => Ok(self.decide()),
             Condition::Known(value) => Ok(*value),
             Condition::Positive(value) | Condition::Let(value) => self.is_positive(value, total),
-            Condition::Matches(pattern, value) => {
+            Condition::Matches(pattern, value) | Condition::Test(_, pattern, value) => {
                 let result = self.resolve(value, total)?;
                 Ok(self.matches(*pattern, result))
             }
@@ -846,15 +846,6 @@ impl<'a> Machine<'a> {
             Condition::Fails(value) => {
                 let result = self.resolve(value, total)?;
                 Ok(self.inspect(value, result.is_err()))
-            }
-            Condition::Test(is_absolute, pattern, value) => {
-                let result = self.resolve(value, total)?;
-                let is_match = self.matches(*pattern, result);
-                Ok(if *is_absolute {
-                    is_match
-                } else {
-                    self.test(is_match)
-                })
             }
             Condition::Not(condition) => Ok(!self.is_met(condition, total)?),
             Condition::And(left, right) => {

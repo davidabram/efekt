@@ -1,7 +1,7 @@
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
-  --> tests/ui/limitation_stored_outcomes.rs:28:5
+  --> tests/ui/limitation_stored_outcomes.rs:29:5
    |
-28 |     result
+29 |     result
    |     ^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -23,12 +23,60 @@ note: required by a bound in `efekt::__private::can_succeed`
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
-  --> tests/ui/limitation_stored_outcomes.rs:36:5
+  --> tests/ui/limitation_stored_outcomes.rs:37:5
    |
-36 |     Ok(result?)
-   |     ^^---------
-   |     | |
-   |     | required by a bound introduced by this call
+37 |     result
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  --> tests/ui/limitation_stored_outcomes.rs:46:5
+   |
+46 |     result
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  --> tests/ui/limitation_stored_outcomes.rs:55:5
+   |
+55 |     result.ok().ok_or(())
+   |     ^^^^^^^^^^^^^^^^^----
+   |     |                |
+   |     |                required by a bound introduced by this call
    |     the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
@@ -48,3 +96,98 @@ note: required by a bound in `efekt::__private::can_succeed`
    |
    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  --> tests/ui/limitation_stored_outcomes.rs:64:16
+   |
+64 |     if is_ok { Ok(1) } else { Err(()) }
+   |                ^^---
+   |                | |
+   |                | required by a bound introduced by this call
+   |                the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
+  --> tests/ui/limitation_stored_outcomes.rs:76:5
+   |
+76 |     result
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<4>>`, but may occur `Times<8>`
+  --> tests/ui/limitation_stored_outcomes.rs:87:5
+   |
+87 |     first
+   |     ^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::AllowedOnSuccess<Read, Exactly<Times<4>>, Times<8>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+   = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
+help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+  --> src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<2>, Times<8>>>, Times<4>, Times<8>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: cannot tell which variable this name refers to
+   --> tests/ui/limitation_stored_outcomes.rs:99:13
+    |
+ 91 | macro_rules! function {
+...
+ 99 |             result
+    |             ^^^^^^ a macro introduces another variable with the same name
+...
+104 | function!(ambiguous, result);
+    | ---------------------------- in this macro invocation
+    |
+    = help: the trait `efekt::stored::Belongs<1>` is not implemented for fn item `fn() {__efekt_companion_result}`
+    = note: give one of the variables another name
+note: required by a bound in `efekt::__private::is_companion`
+   --> src/stored.rs
+    |
+    | pub fn is_companion<const NUMBER: usize, C: Belongs<NUMBER>>(_: &C) {}
+    |                                             ^^^^^^^^^^^^^^^ required by this bound in `is_companion`

@@ -18,6 +18,7 @@ use syn::{
     PathArguments, Stmt, parse_quote,
 };
 
+use super::bindings::{self, Matches, Reliance as Evidence, Stored};
 use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step, Steps};
 use super::{Guards, Place, Tracer, attributes};
 use crate::names;
@@ -31,6 +32,8 @@ pub enum Sink {
     Propagate(Place),
     /// The function continues in one of two scopes.
     Branch { success: usize, failure: usize },
+    /// A variable holds it. The number identifies the result.
+    Store(usize),
 }
 
 /// What has to be true about the names in a block.
@@ -92,69 +95,26 @@ fn constructor(call: &ExprCall) -> Option<(&Path, bool)> {
     (attrs.is_empty() && call.args.len() == 1).then_some((path, is_success))
 }
 
-/// Whether a method returns a `Result` with the same outcome as its receiver.
-///
-/// For a `Result` by value, its own methods come before those of any trait. For a reference, a method
-/// of a trait comes first, which can have the same name and do anything.
-fn keeps_outcome(call: &ExprMethodCall) -> bool {
-    let methods = ["map", "map_err", "inspect", "inspect_err"];
-    let name = call.method.unraw().to_string();
-    let is_inert = |argument: &Expr| {
-        matches!(argument, Expr::Closure(_) | Expr::Path(_)) && attributes(argument).is_empty()
-    };
-    methods.contains(&&*name) && call.args.iter().all(is_inert) && !can_be_reference(&call.receiver)
+/// What can be said about the value of an expression before anything is described.
+#[derive(Clone, Copy, Default)]
+pub struct Preview {
+    /// Whether [`Tracer::result`] might be able to tell its outcomes apart.
+    pub has_outcomes: bool,
+    /// Whether it can be a reference.
+    pub is_reference: bool,
+    /// Whether it can be a reference that allows to change the result.
+    pub is_exclusive: bool,
 }
 
-/// Whether the value of an expression that [`Tracer::result`] follows can be a reference.
-fn can_be_reference(expression: &Expr) -> bool {
-    let ends_with_reference = |block: &Block| match block.stmts.last() {
-        Some(Stmt::Expr(last, None)) => can_be_reference(last),
-        _ => false,
-    };
-    match expression {
-        Expr::Block(block) => ends_with_reference(&block.block),
-        Expr::Group(group) => can_be_reference(&group.expr),
-        Expr::If(branch) => {
-            let otherwise = branch.else_branch.as_ref();
-            ends_with_reference(&branch.then_branch)
-                || otherwise.is_some_and(|(_, otherwise)| can_be_reference(otherwise))
-        }
-        Expr::Match(selection) => {
-            let mut arms = selection.arms.iter();
-            arms.any(|arm| can_be_reference(&arm.body))
-        }
-        Expr::Paren(parentheses) => can_be_reference(&parentheses.expr),
-        Expr::Reference(_) => true,
-        Expr::Unsafe(block) => ends_with_reference(&block.block),
-        _ => false,
-    }
-}
-
-/// Whether [`Tracer::result`] might be able to tell the outcomes of an expression apart.
-fn has_outcomes(expression: &Expr) -> bool {
-    if !attributes(expression).is_empty() {
-        return false;
-    }
-    let ends_with_outcomes = |block: &Block| match block.stmts.last() {
-        Some(Stmt::Expr(last, None)) => has_outcomes(last),
-        _ => false,
-    };
-    match expression {
-        Expr::Await(_) => true,
-        Expr::Block(block) => block.label.is_none() && ends_with_outcomes(&block.block),
-        Expr::Call(call) => constructor(call).is_some(),
-        Expr::Group(group) => has_outcomes(&group.expr),
-        Expr::If(branch) => {
-            let otherwise = branch.else_branch.as_ref();
-            ends_with_outcomes(&branch.then_branch)
-                || otherwise.is_some_and(|(_, otherwise)| has_outcomes(otherwise))
-        }
-        Expr::Match(selection) => selection.arms.iter().any(|arm| has_outcomes(&arm.body)),
-        Expr::MethodCall(call) => keeps_outcome(call) && has_outcomes(&call.receiver),
-        Expr::Paren(parentheses) => has_outcomes(&parentheses.expr),
-        Expr::Reference(reference) => has_outcomes(&reference.expr),
-        Expr::Unsafe(block) => ends_with_outcomes(&block.block),
-        _ => false,
+impl Preview {
+    /// The preview of a value that is one of these.
+    fn any(previews: impl IntoIterator<Item = Self>) -> Self {
+        let previews = previews.into_iter();
+        previews.fold(Self::default(), |all, preview| Self {
+            has_outcomes: all.has_outcomes || preview.has_outcomes,
+            is_reference: all.is_reference || preview.is_reference,
+            is_exclusive: all.is_exclusive || preview.is_exclusive,
+        })
     }
 }
 
@@ -245,6 +205,107 @@ fn has_guard(pattern: &Pat) -> bool {
 }
 
 impl Tracer {
+    /// Whether a method returns a `Result` with the same outcome as its receiver.
+    ///
+    /// For a `Result` by value, the methods that take it come before those of any trait. For a
+    /// reference, a method of a trait comes first, which can have the same name and do anything.
+    fn keeps_outcome(&mut self, call: &ExprMethodCall) -> bool {
+        let methods = ["map", "map_err", "inspect", "inspect_err"];
+        let name = call.method.unraw().to_string();
+        let is_inert = |argument: &Expr| {
+            matches!(argument, Expr::Closure(_) | Expr::Path(_)) && attributes(argument).is_empty()
+        };
+        if name == "as_ref" {
+            return call.args.is_empty() && self.bindings.find(&call.receiver).is_some();
+        }
+        methods.contains(&&*name)
+            && call.args.iter().all(is_inert)
+            && !self.preview(&call.receiver).is_reference
+    }
+
+    /// Whether [`result`](Self::result) might be able to tell the outcomes of an expression apart.
+    fn has_outcomes(&mut self, expression: &Expr) -> bool {
+        self.preview(expression).has_outcomes
+    }
+
+    /// Looks at what [`result`](Self::result) is going to follow.
+    pub fn preview(&mut self, expression: &Expr) -> Preview {
+        if !attributes(expression).is_empty() {
+            return Preview::default();
+        }
+        if let Some(stored) = self.bindings.find(expression) {
+            return Preview {
+                has_outcomes: true,
+                is_reference: stored.is_reference,
+                is_exclusive: false,
+            };
+        }
+        let known = |has_outcomes| Preview {
+            has_outcomes,
+            ..Preview::default()
+        };
+        match expression {
+            Expr::Await(_) => known(true),
+            Expr::Block(block) if block.label.is_none() => self.preview_block(&block.block),
+            Expr::Call(call) => known(self.is_by_outcome && constructor(call).is_some()),
+            Expr::Group(group) => self.preview(&group.expr),
+            Expr::If(branch) => {
+                let Some((_, otherwise)) = &branch.else_branch else {
+                    return Preview::default();
+                };
+                let branches = [
+                    self.preview_block(&branch.then_branch),
+                    self.preview(otherwise),
+                ];
+                Preview::any(branches)
+            }
+            Expr::Match(selection) => {
+                let arms = selection.arms.iter();
+                Preview::any(arms.map(|arm| self.preview(&arm.body)))
+            }
+            Expr::MethodCall(call) => {
+                known(self.keeps_outcome(call) && self.has_outcomes(&call.receiver))
+            }
+            Expr::Paren(parentheses) => self.preview(&parentheses.expr),
+            Expr::Reference(reference) => {
+                let value = self.preview(&reference.expr);
+                Preview {
+                    is_reference: true,
+                    is_exclusive: value.is_exclusive || reference.mutability.is_some(),
+                    ..value
+                }
+            }
+            Expr::Unsafe(block) => self.preview_block(&block.block),
+            _ => Preview::default(),
+        }
+    }
+
+    /// Looks at the last expression of a block, which can be a variable of the block.
+    fn preview_block(&mut self, block: &Block) -> Preview {
+        let Some((Stmt::Expr(last, None), statements)) = block.stmts.split_last() else {
+            return Preview::default();
+        };
+        self.with_names(|tracer| {
+            for statement in statements {
+                let Stmt::Local(local) = statement else {
+                    continue;
+                };
+                let name = bindings::variable_of(&local.pat);
+                if let Some((name, init)) = name.zip(local.init.as_ref()) {
+                    let value = tracer.preview(&init.expr);
+                    let is_stored = value.has_outcomes && !value.is_exclusive;
+                    let stored = is_stored.then_some(Stored {
+                        result: usize::MAX,
+                        is_reference: value.is_reference,
+                        companion: None,
+                    });
+                    tracer.bindings.store(name, stored);
+                }
+            }
+            tracer.preview(last)
+        })
+    }
+
     /// Describes an expression whose value is a `Result`, and what happens with it.
     ///
     /// The caller describes what follows if the function continues.
@@ -254,17 +315,30 @@ impl Tracer {
             self.deliver(None, sink, Place::of(expression));
             return;
         }
+        if let Some(stored) = self.bindings.find(expression) {
+            let place = Place::of(expression);
+            let reliance = match sink {
+                Sink::Branch { .. } => Evidence::Pattern,
+                Sink::Return | Sink::Propagate(_) | Sink::Store(_) => Evidence::Name,
+            };
+            self.rely(expression, stored, reliance);
+            self.expression(expression);
+            self.inspect(stored.result, sink, place);
+            return;
+        }
         match expression {
             Expr::Await(operation) => {
                 self.expressions += 1;
                 let (slot, place) = self.operation(operation);
-                let success = self.part(|tracer| tracer.deliver(Some(true), sink, place));
-                let failure = self.part(|tracer| tracer.deliver(Some(false), sink, place));
-                self.push(Kind::If(
-                    Condition::Succeeds { slot, place },
-                    success,
-                    failure,
-                ));
+                if let Sink::Store(result) = sink {
+                    self.push(Kind::Store {
+                        result,
+                        slot,
+                        place,
+                    });
+                } else {
+                    self.deliver_either(Condition::Succeeds { slot, place }, sink, place);
+                }
             }
             Expr::Block(block) if block.label.is_none() => {
                 self.expressions += 1;
@@ -286,8 +360,11 @@ impl Tracer {
             }
             Expr::If(branch) if branch.else_branch.is_some() => {
                 self.expressions += 1;
-                let condition = self.condition(&mut branch.cond);
-                let then = self.part(|tracer| tracer.tail(&mut branch.then_branch, sink));
+                let (condition, then) = self.with_names(|tracer| {
+                    let condition = tracer.condition(&mut branch.cond);
+                    let then = tracer.part(|tracer| tracer.tail(&mut branch.then_branch, sink));
+                    (condition, then)
+                });
                 let otherwise = self.part(|tracer| {
                     if let Some((_, otherwise)) = &mut branch.else_branch {
                         tracer.result(otherwise, sink);
@@ -299,8 +376,16 @@ impl Tracer {
                 self.expressions += 1;
                 self.selection(selection, Some(sink));
             }
-            Expr::MethodCall(call) if keeps_outcome(call) => {
+            Expr::MethodCall(call) if self.keeps_outcome(call) => {
                 self.expressions += 1;
+                if let Some(stored) = self.bindings.find(&call.receiver) {
+                    let reliance = if call.method == "as_ref" {
+                        Evidence::Borrowed(&call.method)
+                    } else {
+                        Evidence::Value
+                    };
+                    self.rely(&call.receiver, stored, reliance);
+                }
                 self.expressions(&mut call.args);
                 self.result(&mut call.receiver, sink);
             }
@@ -324,6 +409,76 @@ impl Tracer {
                 self.deliver(None, sink, place);
             }
         }
+    }
+
+    /// Describes what follows from the outcome of a stored result.
+    fn inspect(&mut self, result: usize, sink: Sink, place: Place) {
+        let Some(position) = self.bindings.inspect(result) else {
+            self.deliver(None, sink, place);
+            return;
+        };
+        if let Sink::Store(to) = sink {
+            self.push(Kind::Copy {
+                from: result,
+                to,
+                position,
+            });
+        } else {
+            self.deliver_either(Condition::Stored { result, position }, sink, place);
+        }
+    }
+
+    /// Describes what follows if a condition tells whether a result is a success.
+    fn deliver_either(&mut self, condition: Condition, sink: Sink, place: Place) {
+        let success = self.part(|tracer| tracer.deliver(Some(true), sink, place));
+        let failure = self.part(|tracer| tracer.deliver(Some(false), sink, place));
+        self.push(Kind::If(condition, success, failure));
+    }
+
+    /// Describes a call of `is_ok` or `is_err`, or `matches!` from the standard library, if it
+    /// inspects a stored result.
+    ///
+    /// Returns nothing without describing anything if it does not.
+    pub fn inspection(&mut self, expression: &mut Expr) -> Option<Condition> {
+        if !self.is_by_outcome || !attributes(expression).is_empty() {
+            return None;
+        }
+        let call = match expression {
+            Expr::Macro(invocation) => {
+                let path = invocation.mac.path.clone();
+                let Matches { mut value, pattern } = Matches::of(&invocation.mac)?;
+                self.bindings.find(&value)?;
+                let count = self.expressions;
+                let condition = self.match_outcome(&pattern, &mut value)?;
+                self.expressions = count;
+                self.require(&bindings::is_standard(&path));
+                self.expression(expression);
+                return Some(condition);
+            }
+            Expr::MethodCall(call) => call,
+            _ => return None,
+        };
+        let is_success = match &*call.method.unraw().to_string() {
+            "is_ok" => true,
+            "is_err" => false,
+            _ => return None,
+        };
+        let stored = self.bindings.find(&call.receiver)?;
+        if !call.args.is_empty() {
+            return None;
+        }
+        self.rely(&call.receiver, stored, Evidence::Borrowed(&call.method));
+        self.expression(expression);
+        let position = self.bindings.inspect(stored.result)?;
+        let condition = Condition::Stored {
+            result: stored.result,
+            position,
+        };
+        Some(if is_success {
+            condition
+        } else {
+            Condition::Not(Box::new(condition))
+        })
     }
 
     /// Describes a block whose value is a `Result`, and what happens with it.
@@ -350,6 +505,7 @@ impl Tracer {
             None => Ending::Either,
         };
         match (sink, ending) {
+            (Sink::Store(result), _) => self.push(Kind::Learn(result, is_success)),
             (Sink::Return, _) => {
                 self.push(Kind::CanEnd(ending, place));
                 self.push(Kind::Diverge);
@@ -410,7 +566,7 @@ impl Tracer {
     ///
     /// Returns nothing without describing anything if it does not.
     pub fn match_outcome(&mut self, pattern: &Pat, value: &mut Expr) -> Option<Condition> {
-        if !self.is_by_outcome || has_guard(pattern) || !has_outcomes(value) {
+        if !self.is_by_outcome || has_guard(pattern) || !self.has_outcomes(value) {
             return None;
         }
         let mut reliance = Reliance::default();
@@ -432,7 +588,7 @@ impl Tracer {
         patterns: impl Iterator<Item = (&'a Pat, bool)>,
         value: &mut Expr,
     ) -> Option<(Condition, Vec<Reach>)> {
-        if !self.is_by_outcome || !has_outcomes(value) {
+        if !self.is_by_outcome || !self.has_outcomes(value) {
             return None;
         }
         let mut reliance = Reliance::default();

@@ -141,6 +141,7 @@ pub mod grade;
 mod operation;
 mod outcome;
 mod perform;
+mod stored;
 mod tracked;
 
 pub use computation::{Computation, Planned};
@@ -229,7 +230,8 @@ pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::effect::{graded, suspended};
     pub use crate::grade::flow::{
-        Contained, Slot, after, arrive, can_end, either, leave, start, unreachable, within_budget,
+        Contained, Slot, after, arrive, can_end, either, leave, plus, start, unreachable,
+        within_budget,
     };
     pub use crate::grade::iteration::{
         Again, Counted, Never, UNKNOWN, completed, counted, digit, fresh, within,
@@ -237,6 +239,17 @@ pub mod __private {
     pub use crate::grade::outcome::{can_fail, can_succeed, outcomes, succeeded};
     pub use crate::outcome::Outcome;
     pub use crate::perform::{Perform, recorded};
+    /// The macros of the standard library that the description of a function can rely on.
+    ///
+    /// Whoever imports them all and then uses one gets an error if the name has another meaning there.
+    pub mod standard {
+        pub use core::{matches, matches as __efekt_matches};
+    }
+
+    pub use crate::stored::{
+        Companion, Methods, is_companion, is_inherent, is_reference, is_result, is_stored, like,
+        type_of,
+    };
     pub use crate::tracked::{Annotated, Method};
 }
 
