@@ -386,8 +386,8 @@ impl<'a> Describer<'a> {
         let total = match other {
             None => self.situation.sum(pairs),
             Some(other) => {
-                let pairs = pairs.map(|pair| self.situation.effects(pair));
-                add([other.to_token_stream()].into_iter().chain(pairs))
+                let effects = self.situation.effects(pairs);
+                add([other.to_token_stream()].into_iter().chain(effects))
             }
         };
         let total = total.unwrap_or_else(|| state.to_token_stream());
@@ -963,7 +963,7 @@ fn repack(
     if decision.text.is_none() {
         return after;
     }
-    if situation.pairs.range(outer..inner).next().is_none() {
+    if !situation.has_pairs(outer..inner) {
         return variable.to_token_stream();
     }
     let before = situation.variables(inner);

@@ -74,7 +74,7 @@ impl Describer<'_> {
                 link.outcome == outcome && describer.next_use(*result).is_some()
             })
         });
-        let enter = situation.has_pairs(first).then_some(enter);
+        let enter = situation.has_pairs(first..).then_some(enter);
         let state = state();
         let Some(source) = source else {
             let joined = states(&edges, &situation);

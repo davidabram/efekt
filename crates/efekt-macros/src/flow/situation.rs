@@ -18,6 +18,7 @@
 //! true wherever the function continues from there.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeBounds;
 
 use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, quote};
@@ -163,16 +164,17 @@ impl Situation {
         is_false(first) || is_false(second) || self.conflicts.contains(&conflict)
     }
 
-    /// Whether a variable for a pair from this number on exists only in an inner scope.
-    pub fn has_pairs(&self, first: usize) -> bool {
-        self.pairs.range(first..).next().is_some()
+    /// Whether variables for pairs with these numbers belong to this place. Without the variables of an
+    /// inner scope, they do not exist. A place that is never reached needs none.
+    pub fn has_pairs(&self, numbers: impl RangeBounds<usize>) -> bool {
+        !self.is_unreachable && self.pairs.range(numbers).next().is_some()
     }
 
     /// The variables that an expression has to return if its own scope creates pairs from this number
     /// on. This is both a pattern and an expression.
     pub fn variables(&self, first: usize) -> TokenStream {
         let state = state();
-        if !self.has_pairs(first) {
+        if !self.has_pairs(first..) {
             return state.into_token_stream();
         }
         let pairs = self.pairs.range(first..).map(|(pair, _)| {
@@ -182,23 +184,38 @@ impl Situation {
         quote!((#state, #(#pairs),*))
     }
 
-    /// The effects in a pair, as far as it is known which side applies.
-    pub fn effects(&self, pair: usize) -> TokenStream {
-        let outcome = self.pairs.get(&pair);
-        let outcome = outcome.and_then(|outcome| self.known.get(outcome));
-        if let Some(is_success) = outcome {
-            return side(pair, *is_success).into_token_stream();
+    /// The effects in pairs, as far as it is known which sides apply.
+    ///
+    /// Pairs with the same outcome are added up for each side, so that nobody mixes their sides.
+    pub fn effects(&self, pairs: impl IntoIterator<Item = usize>) -> Vec<TokenStream> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for pair in pairs {
+            let outcome = self.pairs.get(&pair).copied();
+            groups.entry(outcome).or_default().push(pair);
         }
-        let (success, failure) = (side(pair, true), side(pair, false));
-        quote!(::efekt::__private::either(&#success, &#failure))
+        let groups = groups.into_iter().flat_map(|(outcome, pairs)| {
+            let sides = |is_success| {
+                let sides = pairs.iter().map(move |pair| side(*pair, is_success));
+                sides.map(ToTokens::into_token_stream).collect::<Vec<_>>()
+            };
+            let known = outcome.and_then(|outcome| self.known.get(&outcome));
+            if let Some(is_success) = known {
+                return sides(*is_success);
+            }
+            let (success, failure) = (add(sides(true)), add(sides(false)));
+            vec![quote!(::efekt::__private::either(&#success, &#failure))]
+        });
+        groups.collect()
     }
 
     /// The sum of the current state and of pairs, unless that is only the current state.
     pub fn sum(&self, pairs: impl IntoIterator<Item = usize>) -> Option<TokenStream> {
-        let mut pairs = pairs.into_iter().map(|pair| self.effects(pair)).peekable();
-        pairs.peek()?;
+        let effects = self.effects(pairs);
+        if effects.is_empty() {
+            return None;
+        }
         let state = (!self.is_empty).then(|| state().into_token_stream());
-        add(state.into_iter().chain(pairs))
+        add(state.into_iter().chain(effects))
     }
 
     /// The pairs that are not known at another place, although it can be reached from here.

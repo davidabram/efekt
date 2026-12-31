@@ -399,6 +399,8 @@ fn an_operation_depends_on_the_outcome_of_another_one() {
     }
 }
 
+const fn ignore(_: u32) {}
+
 /// Neither result decides the other one, but a condition is about both.
 #[test]
 fn a_condition_can_be_about_several_results() {
@@ -412,6 +414,16 @@ fn a_condition_can_be_about_several_results() {
             let second = batch().await;
             if first.is_ok() && matches!(second, Ok(0..=2)) {}
             second?;
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = at_most(9)), on_err(Read = between(3, 9))) [None, Some((3..=9, 0..=0))];
+        #[allow(unreachable_code)]
+        after_something_that_never_continues {
+            let first = batch().await;
+            let second = batch().await;
+            if Err::<u32, ()>(ignore(match second { Ok(_) => second?, Err(()) => extra_read().await? }))? > 0 && second.is_ok() { second? } else { second? };
             first
         }
     }

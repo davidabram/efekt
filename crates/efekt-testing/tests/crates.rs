@@ -2,11 +2,11 @@
 
 use efekt_testing::compiler::{BATCH, Compiler, Failure, REASONS, Subject, in_batches};
 use efekt_testing::profile::settings;
-use efekt_testing::program::Dialect;
+use efekt_testing::program::{Dialect, TOPICS};
 use efekt_testing::render::RUNTIME;
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
-use hegel::TestCase;
+use hegel::{TestCase, generators as gs};
 
 /// The other crate has a name that differs from its own.
 const DECLARATIONS: &str = "\
@@ -81,22 +81,30 @@ fn mistake(subject: &Subject, decisions: &Decisions) -> Option<String> {
 
 #[test]
 fn a_contract_means_the_same_in_another_crate() {
-    compare(Dialect::Extended);
+    compare("extended", |_| Dialect::Extended);
 }
 
 #[test]
 fn a_contract_for_an_outcome_means_the_same_in_another_crate() {
-    compare(Dialect::Outcomes);
+    compare("outcomes", |_| Dialect::Outcomes);
 }
 
-fn compare(dialect: Dialect) {
+#[test]
+fn a_stored_result_means_the_same_in_another_crate() {
+    compare("locals", |tc| {
+        let topics = gs::integers::<usize>().min_value(0);
+        Dialect::Locals(TOPICS[tc.draw_silent(topics.max_value(TOPICS.len() - 1))])
+    });
+}
+
+fn compare(name: &str, dialect: impl Fn(&TestCase) -> Dialect + Clone) {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let settings = || settings(400, 4_000, 40_000);
     let examine = |subjects: &[Subject]| {
         let decisions = in_batches(BATCH, subjects, |subjects| check(&compiler, subjects));
         decisions.unwrap_or_else(|failure| panic!("{failure}"))
     };
-    let draw = |tc: &TestCase| Subject::draw(tc, dialect);
+    let draw = |tc: &TestCase| Subject::draw(tc, dialect(tc));
     let subjects = search::collect(settings(), draw);
     let decisions = examine(&subjects);
     let count = |is_accepted| {
@@ -106,7 +114,7 @@ fn compare(dialect: Dialect) {
             .count()
     };
     println!(
-        "{dialect:?}: {} accepted, {} rejected",
+        "{name}: {} accepted, {} rejected",
         count(true),
         count(false)
     );
