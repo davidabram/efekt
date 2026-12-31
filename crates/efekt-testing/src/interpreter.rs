@@ -386,6 +386,11 @@ impl<'a> Machine<'a> {
                 let is_met = self.is_met(condition, total)?;
                 self.resolve(if is_met { then } else { otherwise }, total)
             }
+            Fallible::Early(condition, then, otherwise) => {
+                let is_met = self.is_met(condition, total)?;
+                let result = self.resolve(if is_met { then } else { otherwise }, total)?;
+                Ok(self.doubt(result))
+            }
             Fallible::Block(statements, value) => {
                 self.statements(statements, total)?;
                 self.resolve(value, total)
@@ -419,7 +424,7 @@ impl<'a> Machine<'a> {
                     Conversion::Inspect => result,
                     Conversion::AndThen => self.doubt(result.and_then(check)),
                     Conversion::OrElse => self.doubt(result.or_else(check)),
-                    Conversion::Same | Conversion::Macro => self.doubt(result),
+                    Conversion::Same | Conversion::Macro | Conversion::Braces => self.doubt(result),
                     Conversion::Flip | Conversion::Hijack => self.doubt(flip(result)),
                 })
             }
@@ -438,13 +443,19 @@ impl<'a> Machine<'a> {
         total: &mut i64,
         evaluate: impl Fn(&mut Self, &T, &mut i64) -> Result<V, Jump>,
     ) -> Result<V, Jump> {
-        for (index, arm) in arms.iter().enumerate() {
+        let exists = |arm: &&Arm<T>| {
+            arm.condition
+                .is_none_or(|condition| CONDITIONS[condition].1)
+        };
+        let mut arms = arms.iter().filter(exists).peekable();
+        while let Some(arm) = arms.next() {
             let Arm {
                 pattern,
                 guard,
                 body,
+                ..
             } = arm;
-            let is_last = self.ignorance.outcomes && index + 1 == arms.len();
+            let is_last = self.ignorance.outcomes && arms.peek().is_none();
             if !self.matches(*pattern, result) && !is_last {
                 continue;
             }
@@ -493,7 +504,11 @@ impl<'a> Machine<'a> {
             Err(error) if !is_success => error,
             _ => return false,
         };
-        part != Part::Few || self.test((0..=2).contains(&value))
+        match part {
+            Part::Any | Part::Bound => true,
+            Part::Few => self.test((0..=2).contains(&value)),
+            Part::Constant => self.test(value == 1),
+        }
     }
 
     fn statements(&mut self, statements: &[Expression], total: &mut i64) -> Result<(), Jump> {
@@ -626,7 +641,7 @@ impl<'a> Machine<'a> {
                 ) {
                     return Ok(match part {
                         Part::Bound => result.unwrap_or_else(|error| error),
-                        Part::Any | Part::Few => 0,
+                        Part::Any | Part::Few | Part::Constant => 0,
                     });
                 }
                 let alternative = self.resolve(alternative, total)?;

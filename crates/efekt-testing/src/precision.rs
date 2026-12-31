@@ -42,7 +42,7 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
     if message.contains("cannot establish the order of effects") {
         return Cause::Order;
     }
-    if message.contains("is not the variant") {
+    if message.contains("is not the variant") || message.contains("cannot shadow constants") {
         return Cause::Names;
     }
     if !is_about_effects(message) {

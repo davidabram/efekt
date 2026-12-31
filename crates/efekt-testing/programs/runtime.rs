@@ -124,6 +124,7 @@ pub trait Hijack { fn map(self, change: impl FnOnce(i64) -> i64) -> Result<i64, 
 impl Hijack for &Result<i64, i64> { fn map(self, _: impl FnOnce(i64) -> i64) -> Result<i64, i64> { flip(*self) } }
 
 pub const END: i64 = 1;
+pub const one: i64 = 1;
 
 pub mod limits {
     pub const P0: i64 = 0;

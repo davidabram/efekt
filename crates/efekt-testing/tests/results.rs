@@ -5,8 +5,8 @@ use efekt_testing::compiler::{Decision, Subject};
 use efekt_testing::contract::{Bound, Contract, Notation};
 use efekt_testing::interpreter::explore;
 use efekt_testing::program::{
-    Arm, CONVERSIONS, Condition, Conversion, Expression, Fallible, Handling, Operation, PATTERNS,
-    Part, Pattern, SPELLED, Spelled,
+    Arm, CONDITIONS, CONVERSIONS, Condition, Conversion, Expression, Fallible, Handling, Operation,
+    PATTERNS, Part, Pattern, SPELLED, Spelled,
 };
 use efekt_testing::subject::{UNLIMITED, compiler};
 
@@ -47,6 +47,7 @@ fn simple() -> Vec<Fallible> {
 
 fn arm<T>(pattern: Pattern, body: T) -> Arm<T> {
     Arm {
+        condition: None,
         pattern,
         guard: None,
         body,
@@ -172,19 +173,23 @@ fn returned(result: &Fallible) -> Vec<Program> {
 
 #[test]
 fn a_returned_result_keeps_its_outcomes() {
-    let mut results = simple();
+    let mut results: Vec<_> = simple().into_iter().map(|result| (true, result)).collect();
     for first in simple() {
         for second in simple() {
-            let branches = Box::new(DECIDE);
-            results.push(Fallible::If(
-                branches,
-                Box::new(first.clone()),
-                Box::new(second),
-            ));
+            let parts = || {
+                let [first, second] = [&first, &second].map(|part| Box::new(part.clone()));
+                (Box::new(DECIDE), first, second)
+            };
+            let (condition, then, otherwise) = parts();
+            results.push((true, Fallible::If(condition, then, otherwise)));
+            let (condition, then, otherwise) = parts();
+            results.push((false, Fallible::Early(condition, then, otherwise)));
         }
     }
-    let programs = results.iter().flat_map(returned);
-    check(programs.map(|program| (true, program)));
+    check(results.iter().flat_map(|(is_known, result)| {
+        let programs = returned(result).into_iter();
+        programs.map(|program| (*is_known, program))
+    }));
 }
 
 /// Another spelling can refer to anything, so it only has to be safe.
@@ -249,9 +254,17 @@ fn every_arm_is_reached_by_the_right_outcomes() {
                     let ranged = Fallible::Match(Box::new(value.clone()), arms.clone());
                     arms[0] = arm(Pattern::Name, first.clone());
                     arms[0].guard = Some(Expression::Decide);
-                    let named = Fallible::Match(Box::new(value.clone()), arms);
-                    let matches = [guarded, ranged, named];
+                    let named = Fallible::Match(Box::new(value.clone()), arms.clone());
+                    arms[0] = arm(short(is_success, Part::Constant), first.clone());
+                    let constant = Fallible::Match(Box::new(value.clone()), arms.clone());
+                    let matches = [guarded, ranged, named, constant];
                     programs.extend(matches.map(|result| (false, program(Vec::new(), result))));
+                    for condition in 0..CONDITIONS.len() {
+                        arms[0] = arm(short(is_success, Part::Any), first.clone());
+                        arms[0].condition = Some(condition);
+                        let result = Fallible::Match(Box::new(value.clone()), arms.clone());
+                        programs.push((false, program(Vec::new(), result)));
+                    }
                 }
             }
         }
@@ -278,31 +291,38 @@ fn every_test_of_a_result_separates_the_outcomes() {
             program(vec![Expression::Ignore(value()), READ], err()),
         ));
         for is_success in [true, false] {
-            let condition = Condition::Matches(short(is_success), *value());
-            for (then, otherwise) in [(ok(), err()), (err(), ok()), (ok(), Fallible::Call(0))] {
-                let result = Fallible::If(
-                    Box::new(condition.clone()),
-                    Box::new(then),
-                    Box::new(otherwise),
-                );
-                programs.push((true, program(Vec::new(), result)));
-            }
-            let alone = Expression::Branch(
-                Box::new(condition),
-                Box::new(READ),
-                Box::new(Expression::Number(0)),
-            );
-            for last in [ok(), err()] {
-                for alternative in [ok(), err(), Fallible::Operate(Operation::Read)] {
-                    let require = Expression::Require(
-                        Spelled::Short,
-                        is_success,
-                        Part::Any,
-                        value(),
-                        Box::new(alternative),
+            for part in [Part::Any, Part::Few, Part::Constant] {
+                let is_known = part == Part::Any;
+                let condition =
+                    Condition::Matches(variant(Spelled::Short, is_success, part), *value());
+                for (then, otherwise) in [(ok(), err()), (err(), ok()), (ok(), Fallible::Call(0))] {
+                    let result = Fallible::If(
+                        Box::new(condition.clone()),
+                        Box::new(then),
+                        Box::new(otherwise),
                     );
-                    programs.push((true, program(vec![require], last.clone())));
+                    programs.push((is_known, program(Vec::new(), result)));
                 }
+                let alone = Expression::Branch(
+                    Box::new(condition),
+                    Box::new(READ),
+                    Box::new(Expression::Number(0)),
+                );
+                for last in [ok(), err()] {
+                    programs.push((is_known, program(vec![alone.clone()], last.clone())));
+                    for alternative in [ok(), err(), Fallible::Operate(Operation::Read)] {
+                        let require = Expression::Require(
+                            Spelled::Short,
+                            is_success,
+                            part,
+                            value(),
+                            Box::new(alternative),
+                        );
+                        programs.push((is_known, program(vec![require], last.clone())));
+                    }
+                }
+            }
+            for last in [ok(), err()] {
                 let arms = vec![
                     arm(short(is_success), READ),
                     arm(
@@ -311,8 +331,7 @@ fn every_test_of_a_result_separates_the_outcomes() {
                     ),
                 ];
                 let judge = Expression::Judge(value(), arms);
-                programs.push((true, program(vec![judge], last.clone())));
-                programs.push((true, program(vec![alone.clone()], last)));
+                programs.push((true, program(vec![judge], last)));
             }
         }
     }
@@ -415,10 +434,32 @@ fn loops_that_end_with_an_error_are_counted_for_each_outcome() {
                 programs.push((true, program(vec![repeat], last.clone())));
                 for first in &ends {
                     for second in &ends {
+                        let condition = Condition::Matches(
+                            variant(Spelled::Short, true, Part::Any),
+                            value.clone(),
+                        );
+                        let branch = Expression::Branch(
+                            Box::new(condition),
+                            Box::new((*first).clone()),
+                            Box::new((*second).clone()),
+                        );
                         let judge = Expression::Judge(Box::new(value.clone()), arms(first, second));
-                        let repeat = Expression::For(None, count, vec![judge]);
-                        programs.push((false, program(vec![repeat], last.clone())));
+                        for body in [branch, judge] {
+                            let repeat = Expression::For(None, count, vec![body]);
+                            programs.push((false, program(vec![repeat], last.clone())));
+                        }
                     }
+                }
+                for jump in &jumps {
+                    let require = Expression::Require(
+                        Spelled::Short,
+                        true,
+                        Part::Any,
+                        Box::new(value.clone()),
+                        Box::new(Fallible::Leave(Box::new(jump.clone()))),
+                    );
+                    let repeat = Expression::For(None, count, vec![require]);
+                    programs.push((false, program(vec![repeat], last.clone())));
                 }
             }
         }

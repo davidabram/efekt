@@ -246,10 +246,12 @@ pub enum Spelled {
     Function,
     /// `Err`, where an import gives both variants the name of the other one. This cannot be a pattern.
     Swapped,
+    /// The same, after a statement that contains this name and that `#[cfg]` removes.
+    SwappedLate,
 }
 
 /// Every spelling of a variant, the simplest one first.
-pub const SPELLED: [Spelled; 8] = [
+pub const SPELLED: [Spelled; 9] = [
     Spelled::Short,
     Spelled::Enum,
     Spelled::Core,
@@ -258,6 +260,7 @@ pub const SPELLED: [Spelled; 8] = [
     Spelled::Renamed,
     Spelled::Function,
     Spelled::Swapped,
+    Spelled::SwappedLate,
 ];
 
 /// The number of [`SPELLED`] variants that can be patterns.
@@ -272,6 +275,8 @@ pub enum Part {
     Bound,
     /// `0..=2`
     Few,
+    /// `one`, which looks like a variable, but is a constant with the value 1.
+    Constant,
 }
 
 /// A pattern for a `Result`.
@@ -291,6 +296,8 @@ pub enum Pattern {
 /// An arm of a `match`, which can have a guard.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arm<T> {
+    /// An attribute from [`CONDITIONS`], which decides whether the arm exists.
+    pub condition: Option<usize>,
     /// The pattern.
     pub pattern: Pattern,
     /// An expression that has to be greater than zero.
@@ -321,10 +328,12 @@ pub enum Conversion {
     Hijack,
     /// `identity!(..)`
     Macro,
+    /// `identity! { .. }`, which is a statement if it is the last part of a block.
+    Braces,
 }
 
 /// Every conversion, the simplest one first.
-pub const CONVERSIONS: [Conversion; 9] = [
+pub const CONVERSIONS: [Conversion; 10] = [
     Conversion::Map,
     Conversion::MapErr,
     Conversion::Inspect,
@@ -333,6 +342,7 @@ pub const CONVERSIONS: [Conversion; 9] = [
     Conversion::Same,
     Conversion::Flip,
     Conversion::Macro,
+    Conversion::Braces,
     Conversion::Hijack,
 ];
 
@@ -355,6 +365,8 @@ pub enum Fallible {
     If(Box<Condition>, Box<Self>, Box<Self>),
     /// Statements and a value.
     Block(Vec<Expression>, Box<Self>),
+    /// `'early: { if .. { break 'early ..; } .. }`
+    Early(Box<Condition>, Box<Self>, Box<Self>),
     /// `let mut r = ..;`, statements and a value.
     Store(Box<Self>, Vec<Expression>, Box<Self>),
     /// `r`, the innermost result with this name.
@@ -381,7 +393,7 @@ impl Fallible {
                 }
                 parts
             }
-            Self::If(condition, then, otherwise) => {
+            Self::If(condition, then, otherwise) | Self::Early(condition, then, otherwise) => {
                 let parts = condition.parts().into_iter();
                 parts.chain(then.parts()).chain(otherwise.parts()).collect()
             }
@@ -402,7 +414,7 @@ impl Fallible {
                 results.extend(value.results());
                 results.extend(arms.iter().flat_map(|arm| arm.body.results()));
             }
-            Self::If(condition, then, otherwise) => {
+            Self::If(condition, then, otherwise) | Self::Early(condition, then, otherwise) => {
                 results.extend(condition.results());
                 results.extend(then.results());
                 results.extend(otherwise.results());
@@ -1088,6 +1100,9 @@ fn consumer(tc: &TestCase, context: &Context) -> Expression {
 }
 
 fn draw_part(tc: &TestCase) -> Part {
+    if number(tc, 15) == 15 {
+        return Part::Constant;
+    }
     choose(tc, &[Part::Bound, Part::Any, Part::Bound, Part::Few])
 }
 
@@ -1097,7 +1112,10 @@ fn outcome_condition(tc: &TestCase, context: &Context, allows_let: bool) -> Cond
     if !allows_let || number(tc, 3) == 3 {
         return Condition::Succeeds(value);
     }
-    let part = choose(tc, &[Part::Any, Part::Any, Part::Few]);
+    let part = match draw_part(tc) {
+        Part::Bound => Part::Any,
+        part => part,
+    };
     let spelled = SPELLED[number(tc, PATTERNS - 1)];
     Condition::Matches(Pattern::Variant(spelled, !flag(tc), part, false), value)
 }
@@ -1118,7 +1136,7 @@ fn arms<T>(
     let is_success = !flag(tc);
     let mut patterns = Vec::new();
     if number(tc, 3) == 3 {
-        patterns.push((variant(!flag(tc), draw_part(tc)), flag(tc)));
+        patterns.push((None, variant(!flag(tc), draw_part(tc)), flag(tc)));
     }
     let last: &[Pattern] = match number(tc, 9) {
         0..=5 => &[variant(is_success, any()), variant(!is_success, any())],
@@ -1126,8 +1144,13 @@ fn arms<T>(
         8 => &[variant(is_success, any()), Pattern::Name],
         _ => &[choose(tc, &[Pattern::Either, Pattern::Any, Pattern::Name])],
     };
-    patterns.extend(last.iter().map(|pattern| (*pattern, false)));
-    let arms = patterns.into_iter().map(|(pattern, has_guard)| {
+    patterns.extend(last.iter().map(|pattern| (None, *pattern, false)));
+    if number(tc, 7) == 7 {
+        let condition = Some(number(tc, CONDITIONS.len() - 1));
+        let index = 1 + number(tc, patterns.len() - 1);
+        patterns.insert(index, (condition, variant(!flag(tc), any()), false));
+    }
+    let arms = patterns.into_iter().map(|(condition, pattern, has_guard)| {
         let mut inner = context.clone();
         inner.has_value |= matches!(
             pattern,
@@ -1144,6 +1167,7 @@ fn arms<T>(
             }
         });
         Arm {
+            condition,
             pattern,
             guard,
             body: body(tc, &inner),
@@ -1180,7 +1204,7 @@ fn result(tc: &TestCase, context: &Context, is_returned: bool, can_leave: bool) 
         6 if context.has_result => Fallible::Stored,
         7..=9 => {
             let spelled = match number(tc, 63) {
-                0 => Spelled::Swapped,
+                0 => choose(tc, &[Spelled::Swapped, Spelled::SwappedLate]),
                 spelled @ 1..=28 => SPELLED[(spelled - 1) / 4],
                 _ => Spelled::Short,
             };
@@ -1207,6 +1231,11 @@ fn result(tc: &TestCase, context: &Context, is_returned: bool, can_leave: bool) 
             let then = value();
             let otherwise = Box::new(result(tc, &inner, false, true));
             Fallible::If(condition, then, otherwise)
+        }
+        17 if flag(tc) => {
+            let inner = inner.within(None, Kind::Block);
+            let value = || Box::new(fallible(tc, &inner, false));
+            Fallible::Early(Box::new(condition(tc, &inner, 1, true)), value(), value())
         }
         17 => Fallible::Block(nested(tc, context), value()),
         18 | 19 => {

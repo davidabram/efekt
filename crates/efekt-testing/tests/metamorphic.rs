@@ -149,6 +149,7 @@ impl Change {
             Self::Rebuild => {
                 for result in program.results.iter_mut().flatten() {
                     let arms = [true, false].map(|is_success| Arm {
+                        condition: None,
                         pattern: Pattern::Variant(Spelled::Short, is_success, Part::Bound, false),
                         guard: None,
                         body: Fallible::Construct(

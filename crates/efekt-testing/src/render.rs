@@ -438,11 +438,16 @@ impl Renderer<'_> {
                 let value = self.expression(value, depth);
                 let types = if is_typed { "" } else { "::<i64, i64>" };
                 match spelled {
-                    Spelled::Swapped => {
+                    Spelled::Swapped | Spelled::SwappedLate => {
                         let name = if *is_success { "Err" } else { "Ok" };
+                        let removed = if *spelled == Spelled::SwappedLate {
+                            format!("#[cfg(any())] return {name}(0); ")
+                        } else {
+                            String::new()
+                        };
                         format!(
                             "{{ let x: i64 = {value}; \
-                             {{ use swapped::{{Err, Ok}}; {name}{types}(x) }} }}"
+                             {{ use swapped::{{Err, Ok}}; {removed}{name}{types}(x) }} }}"
                         )
                     }
                     Spelled::Function => {
@@ -460,6 +465,12 @@ impl Renderer<'_> {
                 write(then),
                 write(otherwise),
             ),
+            Fallible::Early(condition, then, otherwise) => format!(
+                "'early: {{ if {} {{ break 'early {}; }} {} }}",
+                self.condition(condition, depth),
+                self.operand(then, depth),
+                write(otherwise),
+            ),
             Fallible::Block(statements, value) => {
                 let value = self.result(value, depth + 1, is_typed);
                 self.block(statements, &value, depth)
@@ -473,12 +484,16 @@ impl Renderer<'_> {
             }
             Fallible::Stored => "r".to_owned(),
             Fallible::Convert(conversion, value) => {
-                if *conversion == Conversion::Macro {
+                if matches!(conversion, Conversion::Macro | Conversion::Braces) {
                     let renderer = Self {
                         is_argument: true,
                         ..*self
                     };
-                    return format!("identity!({})", renderer.result(value, depth, false));
+                    let value = renderer.result(value, depth, false);
+                    return match conversion {
+                        Conversion::Braces => format!("identity! {{ {value} }}"),
+                        _ => format!("identity!({value})"),
+                    };
                 }
                 let value = self.operand(value, depth);
                 let check = "if v % 2 == 0 { Ok(v) } else { Err(v) }";
@@ -488,7 +503,9 @@ impl Renderer<'_> {
                     Conversion::Inspect => format!("{value}.inspect(|_| ())"),
                     Conversion::AndThen => format!("{value}.and_then(|v| {check})"),
                     Conversion::OrElse => format!("{value}.or_else(|v| {check})"),
-                    Conversion::Same | Conversion::Macro => format!("same({value})"),
+                    Conversion::Same | Conversion::Macro | Conversion::Braces => {
+                        format!("same({value})")
+                    }
                     Conversion::Flip => format!("flip({value})"),
                     Conversion::Hijack => format!("(&{value}).map(|v| v + 1)"),
                 }
@@ -504,8 +521,12 @@ impl Renderer<'_> {
             Fallible::Match(..)
             | Fallible::If(..)
             | Fallible::Block(..)
+            | Fallible::Early(..)
             | Fallible::Store(..)
-            | Fallible::Construct(Spelled::Swapped, ..) => format!("({text})"),
+            | Fallible::Convert(Conversion::Braces, _)
+            | Fallible::Construct(Spelled::Swapped | Spelled::SwappedLate, ..) => {
+                format!("({text})")
+            }
             _ => text,
         }
     }
@@ -520,11 +541,15 @@ impl Renderer<'_> {
     ) -> String {
         let mut text = format!("match {} {{ ", self.operand(value, depth));
         for Arm {
+            condition,
             pattern,
             guard,
             body,
         } in arms
         {
+            if let Some(condition) = condition {
+                let _ = write!(text, "#[{}] ", CONDITIONS[*condition].0);
+            }
             text.push_str(&self::pattern(*pattern));
             if let Some(guard) = guard {
                 let _ = write!(text, " if n({}) > 0", self.expression(guard, depth));
@@ -626,7 +651,9 @@ impl Renderer<'_> {
 fn variant(spelled: Spelled, is_success: bool) -> String {
     let name = if is_success { "Ok" } else { "Err" };
     match spelled {
-        Spelled::Short | Spelled::Function | Spelled::Swapped => name.to_owned(),
+        Spelled::Short | Spelled::Function | Spelled::Swapped | Spelled::SwappedLate => {
+            name.to_owned()
+        }
         Spelled::Enum => format!("Result::{name}"),
         Spelled::Core => format!("core::result::Result::{name}"),
         Spelled::Std => format!("::std::result::Result::{name}"),
@@ -644,6 +671,7 @@ fn pattern(pattern: Pattern) -> String {
                 Part::Any => "_",
                 Part::Bound => "v",
                 Part::Few => "0..=2",
+                Part::Constant => "one",
             };
             format!("{name}{}({part})", variant(spelled, is_success))
         }
