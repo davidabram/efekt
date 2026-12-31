@@ -4,6 +4,7 @@ use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::contract::{Bound, Contract, Notation};
 use efekt_testing::interpreter::explore;
+use efekt_testing::precision::is_about_names;
 use efekt_testing::profile::settings;
 use efekt_testing::program::{
     Arm, Dialect, Expression, Fallible, Handling, Label, OPERATIONS, Part, Pattern, Spelled,
@@ -100,6 +101,14 @@ fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
     }
 }
 
+/// Whether an expression can be where a `Result` is expected, although other expressions are numbers.
+fn never_has_value(expression: &Expression) -> bool {
+    matches!(
+        expression,
+        Expression::Break(..) | Expression::Continue(_) | Expression::Exit(_) | Expression::Panic
+    )
+}
+
 impl Change {
     fn apply(self, subject: &Subject) -> Subject {
         let mut subject = subject.clone();
@@ -108,9 +117,15 @@ impl Change {
             Box::new(std::mem::replace(expression, Expression::Number(0)))
         };
         match self {
-            Self::Wrap(wrapper) => program.visit(&mut |expression| {
-                *expression = Expression::Wrap(wrapper, take(expression));
-            }),
+            Self::Wrap(wrapper) => {
+                let has_results = !program.all_results().is_empty();
+                program.visit(&mut |expression| {
+                    let can_replace_result = has_results && never_has_value(expression);
+                    if !can_replace_result {
+                        *expression = Expression::Wrap(wrapper, take(expression));
+                    }
+                });
+            }
             Self::Block => program.visit(&mut |expression| {
                 *expression = Expression::Block(None, Vec::new(), take(expression));
             }),
@@ -184,10 +199,9 @@ impl Change {
 fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool {
     let is_accepted = *after == Decision::Accepted;
     let relies_on_names = changes.contains(&Change::Split);
-    let is_wrong_name = |message: &str| message.contains("is not the variant of");
     match (before, after) {
         (Decision::Accepted, Decision::Rejected(message) | Decision::Undecided(message))
-            if relies_on_names && is_wrong_name(message) =>
+            if relies_on_names && is_about_names(message) =>
         {
             return true;
         }

@@ -42,7 +42,7 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
     if message.contains("cannot establish the order of effects") {
         return Cause::Order;
     }
-    if message.contains("is not the variant") || message.contains("cannot shadow constants") {
+    if is_about_names(message) {
         return Cause::Names;
     }
     if !is_about_effects(message) {
@@ -75,6 +75,15 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
         None if has_loop(subject) => Cause::LoopBody,
         None => Cause::Unknown,
     }
+}
+
+/// Whether the compiler rejects a name that refers to something else than it seems.
+///
+/// Only functions whose contracts depend on the outcome rely on names.
+#[must_use]
+pub fn is_about_names(message: &str) -> bool {
+    let reasons = ["is not the variant of", "cannot shadow constants"];
+    reasons.iter().any(|reason| message.contains(reason))
 }
 
 /// Whether the compiler rejects a contract, and not something else.
