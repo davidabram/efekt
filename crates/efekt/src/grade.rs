@@ -14,11 +14,16 @@
 //! | `(Occurs<L, B>, G)` | `L` occurs as often as the bound `B` allows, in addition to `G`. |
 //! | [`Then<G, H>`](Then) | `G`, followed by `H`. |
 //! | [`Optional<G>`](Optional) | `G`, or nothing. |
+//! | [`AndThen<G, H>`](AndThen) | `G`, followed by `H` if `G` succeeds. |
+//! | [`OrElse<G, H>`](OrElse) | `G`, followed by `H` if `G` fails. |
 //! | [`Ungraded`] | Nothing is known. |
 //!
 //! A bound is [`Exactly<N>`](Exactly), [`AtMost<N>`](AtMost), [`AtLeast<N>`](AtLeast),
 //! [`Between<M, N>`](Between) or [`Unlimited`]. All of them denote a range from a least to a greatest
 //! number of occurrences.
+//!
+//! [`OnOutcome<S, F>`](OnOutcome) is the bound `S` for an effect that succeeds, and `F` for one that
+//! fails. Every other bound is the same for both.
 //!
 //! # Numbers
 //!
@@ -43,14 +48,37 @@
 //! The greatest number is compared with the contract after every operation, and the least one wherever
 //! the function can end. A label that is not in the list, and a grade that is not one of the types
 //! above, have no implementation to add them, which is an error.
+//!
+//! # Outcomes
+//!
+//! Every grade has a range for a success and one for an error. Whoever does not know the outcome joins
+//! them, as in "either one" above. If `g` and `h` are the grades of two effects:
+//!
+//! | Composition | On success | On error |
+//! |---|---|---|
+//! | `Then<G, H>` | both joined | both joined |
+//! | `AndThen<G, H>`, or `?` after `g` | `g.ok + h.ok` | `g.err`, or `g.ok + h.err` |
+//! | `OrElse<G, H>` | `g.ok`, or `g.err + h.ok` | `g.err + h.err` |
+//!
+//! If a contract depends on the outcome, the greater one of both limits holds until the outcome is
+//! known. Where the function returns a success, an error, or something whose outcome is not known, the
+//! range has to be within the bound for that outcome, or for both of them.
 
 use core::marker::PhantomData;
 
 pub(crate) mod count;
 pub(crate) mod flow;
 pub(crate) mod iteration;
+pub(crate) mod outcome;
 
-use count::Number;
+use count::{Compare, Number, Ordering, Select};
+use outcome::Judge;
+use sealed::Sealed;
+
+mod sealed {
+    /// Keeps other crates from implementing [`Bound`](super::Bound), whose types have to agree.
+    pub trait Sealed {}
+}
 
 /// A number, as the last of its decimal digits and the number of its tens.
 pub struct Times<const DIGIT: u8, Tens = ()>(PhantomData<Tens>);
@@ -58,56 +86,122 @@ pub struct Times<const DIGIT: u8, Tens = ()>(PhantomData<Tens>);
 /// More occurrences than any number.
 pub enum WithoutLimit {}
 
+/// Marks a contract that has the same bounds for both outcomes.
+#[doc(hidden)]
+pub enum Same {}
+
+/// Marks a contract whose bounds depend on the outcome.
+#[doc(hidden)]
+pub enum Different {}
+
 /// How often a label occurs, as a range.
 ///
-/// There is no need to implement this trait.
+/// Other crates cannot implement this trait.
 #[diagnostic::on_unimplemented(message = "`{Self}` is not a bound on the occurrences of an effect")]
-pub trait Bound {
+pub trait Bound: Sealed {
     /// The least number of occurrences.
     type Min: Number;
 
     /// The greatest number of occurrences.
     type Max: Number;
+
+    /// The bound for an effect that succeeds.
+    type Success: Bound;
+
+    /// The bound for an effect that fails.
+    type Failure: Bound;
+
+    /// Whether both of them are the same.
+    #[doc(hidden)]
+    type Outcomes: Judge;
 }
 
 /// `N` occurrences whenever the effect ends normally, with or without an error.
 pub struct Exactly<N>(PhantomData<N>);
 
+impl<N> Sealed for Exactly<N> {}
+
 impl<N: Number> Bound for Exactly<N> {
     type Min = N;
     type Max = N;
+    type Success = Self;
+    type Failure = Self;
+    type Outcomes = Same;
 }
 
 /// No more than `N` occurrences at any time.
 pub struct AtMost<N>(PhantomData<N>);
 
+impl<N> Sealed for AtMost<N> {}
+
 impl<N: Number> Bound for AtMost<N> {
     type Min = Times<0>;
     type Max = N;
+    type Success = Self;
+    type Failure = Self;
+    type Outcomes = Same;
 }
 
 /// `N` or more occurrences whenever the effect ends normally, with or without an error.
 pub struct AtLeast<N>(PhantomData<N>);
 
+impl<N> Sealed for AtLeast<N> {}
+
 impl<N: Number> Bound for AtLeast<N> {
     type Min = N;
     type Max = WithoutLimit;
+    type Success = Self;
+    type Failure = Self;
+    type Outcomes = Same;
 }
 
 /// No more than `N` occurrences at any time, and `M` or more whenever the effect ends normally.
 pub struct Between<M, N>(PhantomData<(M, N)>);
 
+impl<M, N> Sealed for Between<M, N> {}
+
 impl<M: Number, N: Number> Bound for Between<M, N> {
     type Min = M;
     type Max = N;
+    type Success = Self;
+    type Failure = Self;
+    type Outcomes = Same;
 }
 
 /// Any number of occurrences.
 pub enum Unlimited {}
 
+impl Sealed for Unlimited {}
+
 impl Bound for Unlimited {
     type Min = Times<0>;
     type Max = WithoutLimit;
+    type Success = Self;
+    type Failure = Self;
+    type Outcomes = Same;
+}
+
+/// `S` if the effect succeeds, and `F` if it fails.
+///
+/// Until the outcome is known, there are no more occurrences than the greater one of both limits.
+pub struct OnOutcome<S, F>(PhantomData<(S, F)>);
+
+impl<S, F> Sealed for OnOutcome<S, F> {}
+
+impl<S: Bound, F: Bound> Bound for OnOutcome<S, F>
+where
+    S::Min: Compare<F::Min>,
+    S::Max: Compare<F::Max>,
+    Ordering<S::Min, F::Min>: Select<S::Min, F::Min>,
+    Ordering<S::Max, F::Max>: Select<S::Max, F::Max>,
+    count::Min<S::Min, F::Min>: Number,
+    count::Max<S::Max, F::Max>: Number,
+{
+    type Min = count::Min<S::Min, F::Min>;
+    type Max = count::Max<S::Max, F::Max>;
+    type Success = S::Success;
+    type Failure = F::Failure;
+    type Outcomes = Different;
 }
 
 /// The label `L` occurs as often as the bound `B` allows.
@@ -121,6 +215,16 @@ pub struct Optional<G>(PhantomData<G>);
 
 /// The grade `G`, followed by the grade `H` unless the first effect ends the sequence.
 pub type ThenOptional<G, H> = Then<G, Optional<H>>;
+
+/// The grade `G`, followed by the grade `H` if the first effect succeeds.
+///
+/// It succeeds if both effects do.
+pub struct AndThen<G, H>(PhantomData<(G, H)>);
+
+/// The grade `G`, followed by the grade `H` if the first effect fails.
+///
+/// It fails if both effects do.
+pub struct OrElse<G, H>(PhantomData<(G, H)>);
 
 /// The grade of an effect whose occurrences are not known.
 ///

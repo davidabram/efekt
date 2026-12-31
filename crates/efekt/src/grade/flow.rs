@@ -6,7 +6,8 @@
 use core::marker::PhantomData;
 
 use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Select, Sum};
-use super::{Bound, Occurs, Optional, Then, Times, WithoutLimit};
+use super::outcome::{Accepts, Divide, Judge};
+use super::{Bound, Occurs, Optional, Same, Then, Times, WithoutLimit};
 use crate::{Effect, Planned};
 
 /// The grade of an operation, which the compiler infers where the operation is awaited.
@@ -107,14 +108,19 @@ pub fn can_end<S: CanEnd>(_: &State<S>) {}
 pub trait Contract {
     /// The state in which nothing has occurred.
     type Start;
+
+    /// Whether the bounds depend on the outcome.
+    type Outcomes: Judge;
 }
 
 impl Contract for () {
     type Start = ();
+    type Outcomes = Same;
 }
 
 impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
     type Start = (Tally<L, B, Times<0>, Times<0>>, G::Start);
+    type Outcomes = <B::Outcomes as Judge>::With<G::Outcomes>;
 }
 
 /// A state that an operation with the grade `G` can follow.
@@ -170,8 +176,7 @@ impl<S, M> Charge<S, M, ()> for () {
 impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
 where
     L: ?Sized,
-    B: Bound,
-    M: Mode<B::Min, B::Max>,
+    M: Mode<B>,
     S: Record<L, M::Min, M::Max, I>,
     G: Charge<S::Output, M, J>,
 {
@@ -180,8 +185,9 @@ where
 
 impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
 where
-    G: Charge<S, M, I>,
-    H: Charge<G::Output, M, J>,
+    M: Skip,
+    G: Charge<S, M::Part, I>,
+    H: Charge<G::Output, M::Part, J>,
 {
     type Output = H::Output;
 }
@@ -200,33 +206,65 @@ pub enum Once {}
 /// An operation that is executed once or not at all.
 pub enum Skippable {}
 
-/// The range that remains of an operation that is executed in a certain way.
-pub trait Mode<Least, Greatest> {
+/// An operation that is executed once and succeeds.
+pub enum Succeeded {}
+
+/// An operation that is executed once and fails.
+pub enum Failed {}
+
+/// The range that remains of the bound `B` if an operation is executed in a certain way.
+pub trait Mode<B> {
     type Min;
     type Max;
 }
 
-impl<Least, Greatest> Mode<Least, Greatest> for Once {
-    type Min = Least;
-    type Max = Greatest;
+impl<B: Bound> Mode<B> for Once {
+    type Min = B::Min;
+    type Max = B::Max;
 }
 
-impl<Least, Greatest> Mode<Least, Greatest> for Skippable {
+impl<B: Bound> Mode<B> for Skippable {
     type Min = Times<0>;
-    type Max = Greatest;
+    type Max = B::Max;
 }
 
-/// How a part that can be skipped is executed.
+impl<B: Bound> Mode<B> for Succeeded {
+    type Min = <B::Success as Bound>::Min;
+    type Max = <B::Success as Bound>::Max;
+}
+
+impl<B: Bound> Mode<B> for Failed {
+    type Min = <B::Failure as Bound>::Min;
+    type Max = <B::Failure as Bound>::Max;
+}
+
+/// How the parts of an operation are executed.
 pub trait Skip {
+    /// The mode of a part whose outcome is not that of the operation.
+    type Part;
+
+    /// The mode of a part that can be skipped.
     type Output;
 }
 
 impl Skip for Once {
+    type Part = Self;
     type Output = Skippable;
 }
 
 impl Skip for Skippable {
+    type Part = Self;
     type Output = Self;
+}
+
+impl Skip for Succeeded {
+    type Part = Once;
+    type Output = Skippable;
+}
+
+impl Skip for Failed {
+    type Part = Once;
+    type Output = Skippable;
 }
 
 /// The label is the first one of the list.
@@ -346,6 +384,8 @@ impl<L: ?Sized, H, T: Find<L, I>, I> Find<L, There<I>> for (H, T) {
 /// A state in which no label has occurred too often.
 pub trait WithinBudget {}
 
+impl WithinBudget for Unreachable {}
+
 impl WithinBudget for () {}
 
 impl<L, B, Min, Max, T> WithinBudget for (Tally<L, B, Min, Max>, T)
@@ -428,6 +468,9 @@ impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
 
 /// An effect whose grade fulfills the contract `G`.
 ///
+/// Until the outcome is known, no effect has occurred more often than in the end, so the bounds of
+/// both outcomes include the limit for everything before.
+///
 /// There is no need to implement this trait.
 pub trait Satisfies<G, I> {}
 
@@ -435,8 +478,11 @@ impl<C, G, I> Satisfies<G, I> for Effect<C>
 where
     C: Planned,
     G: Contract,
-    C::Grade: Charge<G::Start, Once, I>,
-    <C::Grade as Charge<G::Start, Once, I>>::Output: WithinBudget + CanEnd,
+    C::Grade: Divide<G::Start, I>,
+    G::Outcomes: Accepts<
+            <C::Grade as Divide<G::Start, I>>::Success,
+            <C::Grade as Divide<G::Start, I>>::Failure,
+        >,
 {
 }
 

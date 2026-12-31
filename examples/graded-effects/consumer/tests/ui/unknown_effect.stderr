@@ -11,32 +11,13 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
+             `()` implements `grade::flow::Charge<S, M, ()>`
+             `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
    = note: required for `grade::flow::State<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, ()))>` to implement `grade::flow::After<<impl Computation<&__Env, Output = (), Error = ServiceError> + Planned<Plan = impl Sized> as Planned>::Grade, grade::flow::Once, _>`
 note: required by a bound in `efekt::__private::after`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs

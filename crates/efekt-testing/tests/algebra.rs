@@ -2,7 +2,7 @@
 
 use std::fmt::Debug;
 
-use efekt_testing::algebra::{Flow, Kind, Term, draw_law, render};
+use efekt_testing::algebra::{Flow, Kind, Term, Weakening, draw_law, render};
 use efekt_testing::compiler::{Compiler, Failure, in_batches, source};
 use efekt_testing::precision::is_about_effects;
 use efekt_testing::profile::settings;
@@ -139,4 +139,18 @@ fn a_flow_is_accepted_exactly_if_its_ranges_are_allowed() {
         Flow::render,
         Flow::is_allowed,
     );
+}
+
+#[test]
+fn a_flow_with_outcomes_is_accepted_exactly_if_its_ranges_are_allowed() {
+    agree(
+        |tc| Flow::draw(tc, Kind::ByOutcome),
+        Flow::render,
+        Flow::is_allowed,
+    );
+}
+
+#[test]
+fn a_grade_satisfies_exactly_the_contracts_that_allow_it() {
+    agree(Weakening::draw, Weakening::render, Weakening::is_allowed);
 }

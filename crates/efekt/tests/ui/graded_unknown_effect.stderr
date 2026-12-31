@@ -11,32 +11,13 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
+             `()` implements `grade::flow::Charge<S, M, ()>`
+             `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
    = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade, grade::flow::Once, _>`
 note: required by a bound in `efekt::__private::after`
   --> src/grade/flow.rs
@@ -59,32 +40,13 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
+             `()` implements `grade::flow::Charge<S, M, ()>`
+             `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
    = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<<impl Computation<&__Env, Output = u64, Error = String> as Planned>::Grade, grade::flow::Once, _>`
 note: required by a bound in `efekt::__private::after`
   --> src/grade/flow.rs
@@ -107,32 +69,13 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
+             `()` implements `grade::flow::Charge<S, M, ()>`
+             `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
    = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
 note: required by a bound in `efekt::__private::after`
   --> src/grade/flow.rs
@@ -155,32 +98,13 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
+             `()` implements `grade::flow::Charge<S, M, ()>`
+             `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
    = note: required for `grade::flow::State<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
 note: required by a bound in `efekt::__private::after`
   --> src/grade/flow.rs
@@ -228,36 +152,17 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 77 |     ungraded(1).check_grade()
    |                 ^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<_, grade::flow::Once, _>` is not implemented for `<impl Computation<_, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = help: the trait `grade::outcome::Divide<_, _>` is not implemented for `<impl Computation<_, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::outcome::Divide<S, I>`:
+             `()` implements `grade::outcome::Divide<S, ()>`
+             `(Occurs<L, B>, G)` implements `grade::outcome::Divide<S, I>`
+             `AndThen<G, H>` implements `grade::outcome::Divide<S, (I, J)>`
+             `Optional<G>` implements `grade::outcome::Divide<S, I>`
+             `OrElse<G, H>` implements `grade::outcome::Divide<S, (I, J)>`
+             `Then<G, H>` implements `grade::outcome::Divide<S, I>`
    = note: required for `Effect<impl Computation<_, Output = u64, Error = String> + Planned<Plan = impl Sized>>` to implement `grade::flow::Satisfies<_, _>`
 note: required by a bound in `Effect::<C>::check_grade`
   --> src/effect.rs
@@ -275,36 +180,17 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 76 | -> Effect<impl Computation<R, Output = u64, Error = String, Grade = Unlimited>> {
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = help: the trait `grade::outcome::Divide<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), _>` is not implemented for `<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
-help: the following other types implement trait `grade::flow::Charge<S, M, I>`
-  --> src/grade/flow.rs
-   |
-   |   impl<S, M> Charge<S, M, ()> for () {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `()` implements `grade::flow::Charge<S, M, ()>`
-...
-   | / impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
-   | | where
-   | |     L: ?Sized,
-   | |     B: Bound,
-   | |     M: Mode<B::Min, B::Max>,
-   | |     S: Record<L, M::Min, M::Max, I>,
-   | |     G: Charge<S::Output, M, J>,
-   | |_______________________________^ `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
-   | | where
-   | |     G: Charge<S, M, I>,
-   | |     H: Charge<G::Output, M, J>,
-   | |_______________________________^ `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-...
-   | / impl<S, M, I, G> Charge<S, M, I> for Optional<G>
-   | | where
-   | |     M: Skip,
-   | |     G: Charge<S, M::Output, I>,
-   | |_______________________________^ `Optional<G>` implements `grade::flow::Charge<S, M, I>`
+   = help: the following other types implement trait `grade::outcome::Divide<S, I>`:
+             `()` implements `grade::outcome::Divide<S, ()>`
+             `(Occurs<L, B>, G)` implements `grade::outcome::Divide<S, I>`
+             `AndThen<G, H>` implements `grade::outcome::Divide<S, (I, J)>`
+             `Optional<G>` implements `grade::outcome::Divide<S, I>`
+             `OrElse<G, H>` implements `grade::outcome::Divide<S, (I, J)>`
+             `Then<G, H>` implements `grade::outcome::Divide<S, I>`
    = note: required for `Effect<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized>>` to implement `grade::flow::Satisfies<(Occurs<Read, efekt::grade::Unlimited>, ()), _>`
 note: required by a bound in `Effect::<C>::check_grade`
   --> src/effect.rs

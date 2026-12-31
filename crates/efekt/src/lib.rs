@@ -234,6 +234,7 @@ pub mod __private {
     pub use crate::grade::iteration::{
         Again, Counted, Never, UNKNOWN, completed, counted, digit, fresh, within,
     };
+    pub use crate::grade::outcome::{can_fail, can_succeed, outcomes, succeeded};
     pub use crate::outcome::Outcome;
     pub use crate::perform::{Perform, recorded};
     pub use crate::tracked::{Annotated, Method};
