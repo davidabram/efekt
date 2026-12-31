@@ -134,6 +134,16 @@ impl Contract {
         }
     }
 
+    /// The same bounds, each for the other outcome.
+    #[must_use]
+    pub const fn exchanged(self) -> Self {
+        Self {
+            success: self.failure,
+            failure: self.success,
+            notation: self.notation,
+        }
+    }
+
     /// Generates a contract, which one of the executions usually violates as narrowly as possible.
     ///
     /// Only one label has a bound, which is one that the program mentions. The others are unlimited, so

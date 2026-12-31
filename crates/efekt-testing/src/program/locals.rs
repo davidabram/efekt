@@ -219,7 +219,7 @@ pub(super) fn condition(tc: &TestCase, context: &Context, allows_let: bool) -> O
 /// Generates an expression that uses one of the visible variables. There has to be one.
 fn consumer(tc: &TestCase, context: &Context) -> Expression {
     let part = || Box::new(operand(tc, context));
-    match number(tc, 11) {
+    match number(tc, 14) {
         0..=3 => Expression::Propagate(Box::new(local(tc, context))),
         4 | 5 => {
             let value = Box::new(scrutinee(tc, context));
@@ -238,6 +238,12 @@ fn consumer(tc: &TestCase, context: &Context) -> Expression {
             let alternative = Box::new(local(tc, context));
             let value = Box::new(scrutinee(tc, context));
             Expression::Require(Spelled::Short, !flag(tc), draw_part(tc), value, alternative)
+        }
+        11..=13 => {
+            let condition = Box::new(outcome(tc, context));
+            let operation = Expression::Operate(choose(tc, &OPERATIONS), handling(tc));
+            let nothing = Expression::Number(0);
+            Expression::Branch(condition, Box::new(operation), Box::new(nothing))
         }
         _ => Expression::Ignore(Box::new(local(tc, context))),
     }

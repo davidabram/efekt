@@ -51,7 +51,8 @@ impl Subject {
 
     /// Generates a program, and a contract that is usually violated.
     ///
-    /// If the dialect has outcomes, most contracts depend on them.
+    /// If the dialect has outcomes, most contracts depend on them. If it has variables, some contracts
+    /// are right except that they confuse the two outcomes.
     #[must_use]
     pub fn draw(tc: &TestCase, dialect: Dialect) -> Self {
         let program = program::draw(tc, dialect, 3, 2);
@@ -71,8 +72,13 @@ impl Subject {
             let index = gs::integers::<usize>().min_value(0).max_value(last);
             notations[tc.draw_silent(index)]
         };
+        let is_exchanged = matches!(dialect, Dialect::Locals(_))
+            && tc.draw_silent(gs::integers::<u8>().min_value(0).max_value(7)) == 7;
         let contract = match draw() {
             Notation::Flat => Contract::draw(tc, &program, &executions.all),
+            notation if is_exchanged => {
+                Contract::narrowest_by_outcome(&executions.all, notation).exchanged()
+            }
             notation => Contract::draw_by_outcome(tc, &program, &executions.all, notation),
         };
         let helpers: Vec<_> = program.functions.iter().map(|_| draw()).collect();
