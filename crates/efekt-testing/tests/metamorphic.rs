@@ -103,10 +103,14 @@ fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
 
 /// Whether an expression can be where a `Result` is expected, although other expressions are numbers.
 fn never_has_value(expression: &Expression) -> bool {
-    matches!(
-        expression,
-        Expression::Break(..) | Expression::Continue(_) | Expression::Exit(_) | Expression::Panic
-    )
+    match expression {
+        Expression::Break(..)
+        | Expression::Continue(_)
+        | Expression::Exit(_)
+        | Expression::Panic => true,
+        Expression::Block(None, _, value) | Expression::Wrap(_, value) => never_has_value(value),
+        _ => false,
+    }
 }
 
 impl Change {
