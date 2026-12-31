@@ -10,7 +10,7 @@
 //! A macro sees names, but not what they refer to. So whoever relies on a name adds a [`Proofs`] entry,
 //! which does not compile if the name refers to something else.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::{
@@ -20,6 +20,7 @@ use syn::{
 
 use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step, Steps};
 use super::{Guards, Place, Tracer, attributes};
+use crate::names;
 
 /// What happens with a `Result`.
 #[derive(Clone, Copy)]
@@ -493,14 +494,16 @@ impl Tracer {
         let name = path.to_token_stream().to_string().replace(' ', "");
         let message = format!("`{name}` is not the variant of `core::result::Result` here");
         let is_other = (!is_success).then(|| quote!(!));
-        let assertion = quote_spanned!(span=> ::core::assert!(is_variant, #message));
+        let [value, is_variant] =
+            ["value", "is_variant"].map(|name| names::variable(name, Span::call_site()));
+        let assertion = quote_spanned!(span=> ::core::assert!(#is_variant, #message));
         let check = quote! {
-            let value = match () {
+            let #value = match () {
                 () if false => ::core::result::Result::Err(loop {}),
                 () => ::core::result::Result::Ok(()),
             };
-            let is_variant = #is_other ::core::matches!(value, #path(_));
-            ::core::mem::forget(value);
+            let #is_variant = #is_other ::core::matches!(#value, #path(_));
+            ::core::mem::forget(#value);
             #assertion;
         };
         self.proofs.add(name, &self.conditions, &check);

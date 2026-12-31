@@ -191,6 +191,89 @@ fn a_contract_costs_one_reference_for_each_service() {
 }
 
 #[test]
+fn a_contract_for_each_outcome_costs_nothing() {
+    struct Read;
+    struct Write;
+
+    #[service]
+    trait Numbers {
+        #[emits(Read)]
+        async fn read(&self, index: u64) -> Result<u64, u64>;
+
+        #[emits(Write)]
+        async fn write(&self, value: u64) -> Result<(), u64>;
+    }
+
+    impl Numbers for u64 {
+        async fn read(&self, index: u64) -> Result<u64, u64> {
+            std::future::ready(Ok(*self + index)).await
+        }
+
+        async fn write(&self, value: u64) -> Result<(), u64> {
+            std::future::ready(if value == 9 { Err(value) } else { Ok(()) }).await
+        }
+    }
+
+    #[derive(Environment)]
+    struct App {
+        #[provides(Numbers)]
+        numbers: u64,
+    }
+
+    macro_rules! sizes_with {
+        ($load:meta, $save:meta) => {{
+            #[effect(env = "env")]
+            #[requires(Numbers)]
+            #[$load]
+            async fn load(payload: [u64; 4]) -> Result<u64, u64> {
+                let mut sum = 0;
+                for index in 0..4 {
+                    sum += env.numbers().read(payload[index]).await?;
+                }
+                Ok(sum)
+            }
+
+            #[effect(env = "env")]
+            #[requires(Numbers)]
+            #[$save]
+            async fn save(offset: u64) -> Result<u64, u64> {
+                let sum = load([offset; 4]).await?;
+                for _ in 0..2 {
+                    match env.numbers().write(sum).await {
+                        Ok(()) => return Ok(sum),
+                        Err(_) => {}
+                    }
+                }
+                Err(env.numbers().read(0).await.unwrap_or(0))
+            }
+
+            let app = App { numbers: 1 };
+            assert_eq!(block_on(save(1).run_with(&app)), Ok(8));
+            [
+                size_of_effect(|| load([1; 4]).provide(&app)),
+                size_of_val(&load([1; 4]).run_with(&app)),
+                size_of_effect(|| save(1).provide(&app)),
+                size_of_val(&save(1).run_with(&app)),
+                size_of_val(&save(1).or_else(|_| load([1; 4])).run_with(&app)),
+            ]
+        }};
+    }
+
+    let flat = sizes_with!(
+        effects(Read = between(1, 4)),
+        effects(Read = between(1, 5), Write = at_most(2))
+    );
+    let by_outcome = sizes_with!(
+        effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4))),
+        effects(
+            on_ok(Read = exactly(4), Write = between(1, 2)),
+            on_err(Read = between(1, 5), Write = at_most(2))
+        )
+    );
+    assert_eq!(by_outcome, flat);
+}
+
+#[test]
 fn counting_the_iterations_of_a_loop_costs_nothing() {
     struct Read;
 

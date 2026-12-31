@@ -1,0 +1,71 @@
+error: `on_ok(...)` needs `on_err(...)`, which states what can occur before an error; `on_err()` allows nothing
+ --> tests/ui/graded_outcome_misuse.rs:8:11
+  |
+8 | #[effects(on_ok(Read = exactly(1)))]
+  |           ^^^^^
+
+error: `on_err(...)` needs `on_ok(...)`, which states what occurs for a success; `on_ok()` allows nothing
+  --> tests/ui/graded_outcome_misuse.rs:14:30
+   |
+14 | #[effects(Read = exactly(1), on_err())]
+   |                              ^^^^^^
+
+error: `on_ok(...)` is listed more than once
+  --> tests/ui/graded_outcome_misuse.rs:20:30
+   |
+20 | #[effects(on_ok(), on_err(), on_ok())]
+   |                              ^^^^^
+
+error: `on_err(...)` is listed more than once
+  --> tests/ui/graded_outcome_misuse.rs:27:11
+   |
+27 | #[effects(on_err())]
+   |           ^^^^^^
+
+error: `Read` is listed more than once
+  --> tests/ui/graded_outcome_misuse.rs:33:36
+   |
+33 | #[effects(on_ok(Read = exactly(1), Read = exactly(1)), on_err())]
+   |                                    ^^^^
+
+error: `Read` is listed more than once; outside of `on_ok(...)` and `on_err(...)`, a bound applies to both outcomes
+  --> tests/ui/graded_outcome_misuse.rs:39:36
+   |
+39 | #[effects(Read = exactly(1), on_ok(Read = exactly(1)), on_err())]
+   |                                    ^^^^
+
+error: expected effects, as in `on_err(Read = exactly(1))`; `on_err()` allows none
+  --> tests/ui/graded_outcome_misuse.rs:45:17
+   |
+45 | #[effects(on_ok(on_err()), on_err())]
+   |                 ^^^^^^
+
+error: expected effects, as in `on_ok(Read = exactly(1))`; `on_ok()` allows none
+  --> tests/ui/graded_outcome_misuse.rs:51:11
+   |
+51 | #[effects(on_ok, on_err)]
+   |           ^^^^^
+
+error: expected a bound, as in `Read = exactly(1)`
+  --> tests/ui/graded_outcome_misuse.rs:57:17
+   |
+57 | #[effects(on_ok(Read), on_err())]
+   |                 ^^^^
+
+error: the first number must not be greater than the second one
+  --> tests/ui/graded_outcome_misuse.rs:63:32
+   |
+63 | #[effects(on_ok(Read = between(2, 1)), on_err())]
+   |                                ^
+
+error: `#[emits]` applies to both outcomes, because it states how often a method attempts an effect; `#[effects]` accepts `on_ok(...)` and `on_err(...)`
+  --> tests/ui/graded_outcome_misuse.rs:70:13
+   |
+70 |     #[emits(on_ok(Read), on_err())]
+   |             ^^^^^
+
+error: `on_ok(...)` needs `on_err(...)`, which states what can occur before an error; `on_err()` allows nothing
+  --> tests/ui/graded_outcome_misuse.rs:74:26
+   |
+74 | type Incomplete = grade!(on_ok(Read = exactly(1)));
+   |                          ^^^^^

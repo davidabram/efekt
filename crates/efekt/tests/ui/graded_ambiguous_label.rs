@@ -17,4 +17,12 @@ async fn load(id: u64) -> Result<u64, String> {
     env.database().find_user(id).await
 }
 
+/// Both groups name the same type, but the macro sees two names.
+#[effect]
+#[requires(Database)]
+#[effects(on_ok(Read = exactly(1)), on_err(Alias = exactly(1)))]
+async fn in_two_groups() -> Result<u64, String> {
+    env.database().find_user(1).await
+}
+
 fn main() {}

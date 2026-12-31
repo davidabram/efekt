@@ -176,6 +176,43 @@ mod graded {
     }
 }
 
+mod by_outcome {
+    use super::{HasUsers, Read, Users, Write, effect};
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+    pub async fn load(id: u64) -> Result<u64, ()> {
+        env.users().find(id).await
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(
+        on_ok(Read = exactly(1), Write = exactly(1)),
+        on_err(Read = exactly(1), Write = at_most(1)),
+    )]
+    pub async fn update(id: u64) -> Result<u64, ()> {
+        let user = load(id).await? + 1;
+        env.users().save(user).await?;
+        Ok(user)
+    }
+
+    #[effect]
+    #[requires(Users)]
+    #[effects(
+        on_ok(Read = unlimited, Write = unlimited),
+        on_err(Read = at_least(1), Write = unlimited),
+    )]
+    pub async fn update_all(ids: &[u64]) -> Result<u64, ()> {
+        let mut last = 0;
+        for id in ids {
+            last = update(*id).await?;
+        }
+        Ok(last)
+    }
+}
+
 fn main() {
     combinators();
     println!();
@@ -211,24 +248,27 @@ fn functions() {
             let handwritten = handwritten::$name($argument).run_with(env);
             let generated = generated::$name($argument).run_with(env);
             let graded = graded::$name($argument).run_with(env);
+            let by_outcome = by_outcome::$name($argument).run_with(env);
             println!(
-                "{:<16} {:>6} bytes {:>6} bytes {:>6} bytes {:>6} bytes",
+                "{:<16} {:>6} bytes {:>6} bytes {:>6} bytes {:>6} bytes {:>6} bytes",
                 stringify!($name),
                 size_of_val(&plain),
                 size_of_val(&handwritten),
                 size_of_val(&generated),
                 size_of_val(&graded),
+                size_of_val(&by_outcome),
             );
             let expected = pollster::block_on(plain);
             assert_eq!(pollster::block_on(handwritten), expected);
             assert_eq!(pollster::block_on(generated), expected);
             assert_eq!(pollster::block_on(graded), expected);
+            assert_eq!(pollster::block_on(by_outcome), expected);
         }};
     }
 
     println!(
-        "{:<16} {:>12} {:>12} {:>12} {:>12}",
-        "", "async fn", "from_env", "#[effect]", "#[effects]"
+        "{:<16} {:>12} {:>12} {:>12} {:>12} {:>12}",
+        "", "async fn", "from_env", "#[effect]", "#[effects]", "on_ok/on_err"
     );
     report!(load, 1);
     report!(update, 1);
