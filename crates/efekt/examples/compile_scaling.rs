@@ -140,6 +140,25 @@ const EFFECT: Shape = Shape {
 
 /// Declares a number of services and a function with a contract that uses each of them.
 fn services(count: usize) -> String {
+    let bounds = (0..count).map(|service| format!("Label{service} = exactly(1), "));
+    services_with(count, &bounds.collect::<String>(), "")
+}
+
+/// Like [`services`], but each effect has another bound for an error.
+fn services_by_outcome(count: usize) -> String {
+    let list = |bound: &str| {
+        let bounds = (0..count).map(|service| format!("Label{service} = {bound}, "));
+        bounds.collect::<String>()
+    };
+    let contract = format!(
+        "on_ok({}), on_err({})",
+        list("exactly(1)"),
+        list("at_most(1)")
+    );
+    services_with(count, &contract, "if sum > 100 { return Err(()); } ")
+}
+
+fn services_with(count: usize, contract: &str, check: &str) -> String {
     let mut text = String::new();
     let list = |item: fn(usize) -> String| (0..count).map(item).collect::<String>();
     for service in 0..count {
@@ -153,12 +172,12 @@ fn services(count: usize) -> String {
     _ = write!(
         text,
         "#[derive(Environment)] struct Services {{ #[provides({})] memory: Memory }} \
-         #[effect] #[requires({})] #[effects({})] async fn all() -> Result<u32, ()> {{ \
+         #[effect] #[requires({})] #[effects({contract})] async fn all() -> Result<u32, ()> {{ \
          let mut sum = 0; {} Ok(sum) }}",
         list(|service| format!("Service{service}, ")),
         list(|service| format!("Service{service}, ")),
-        list(|service| format!("Label{service} = exactly(1), ")),
-        list(|service| format!("sum += env.service{service}().call().await; ")),
+        list(|service| format!("sum += env.service{service}().call().await; "))
+            .replace("; ", &format!("; {check}")),
     );
     text
 }
@@ -168,7 +187,7 @@ const GRADED: &str = "pub struct Read; type Once = efekt::grade!(Read = exactly(
                       -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Once>> { \
                       load(id).assume_grade() }";
 
-const SHAPES: [Shape; 21] = [
+const SHAPES: [Shape; 29] = [
     Shape {
         name: "async fn",
         prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
@@ -351,6 +370,101 @@ const SHAPES: [Shape; 21] = [
         run: "",
         depths: &[1, 5, 10, 20, 40],
         generate: services,
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err",
+        prelude: GRADED,
+        level: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = exactly(1)), on_err(Read = at_most(1)))] \
+                async fn level_{level}(id: u32) -> Result<u32, ()> { \
+                Ok(level_{inner}(id).await? + 1) }",
+        innermost: "level_{depth}(1)",
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err steps",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = exactly({depth})), on_err(Read = between(1, {depth})))] \
+                async fn steps() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("sum += level_0(1).await?; ", ""),
+        innermost: "Ok(sum) } steps()",
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err branch",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = at_most(100)), on_err(Read = between(1, 100)))] \
+                async fn branches() -> Result<u32, ()> { let mut sum = 0; ",
+        around: (
+            "if sum % 2 == 0 { sum += level_0(1).await?; } \
+             else if level_0(2).await? > 9 { return Ok(sum); } ",
+            "",
+        ),
+        innermost: "Ok(sum) } branches()",
+        depths: &[1, 4, 8, 16, 32],
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err match",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = between(1, 100)), on_err(Read = exactly({depth})))] \
+                async fn matches() -> Result<u32, ()> { ",
+        around: (
+            "match level_0(1).await { Ok(value) => return Ok(value), Err(()) => {} } ",
+            "",
+        ),
+        innermost: "Err(()) } matches()",
+        depths: &[1, 4, 8, 16, 32],
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err loops",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = at_least(4)), on_err(Read = at_least(1)))] \
+                async fn nested() -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("for id in 0..4 { ", "}"),
+        innermost: "sum += level_0(id).await?;",
+        run: " Ok(sum) } nested().run_with(app)",
+        depths: &[1, 2, 4, 8],
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err jumps",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = at_least(1)), on_err(Read = at_least(1)))] \
+                async fn nested() -> Result<u32, ()> { let mut sum = 0; ",
+        around: (
+            "for id in 0..4 { if level_0(id).await? > 9 { continue; } ",
+            "if level_0(id).await? > 9 { break; } }",
+        ),
+        innermost: "sum += level_0(id).await?;",
+        run: " Ok(sum) } nested().run_with(app)",
+        depths: &[1, 2, 4, 8],
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err often",
+        prelude: GRADED,
+        start: "#[effect] #[requires(Clock)] \
+                #[effects(on_ok(Read = exactly({depth})), on_err(Read = between(1, {depth})))] \
+                async fn repeat() -> Result<u32, ()> { let mut sum = 0; \
+                for id in 0..{depth} { sum += level_0(id).await?; if sum > 9 { sum = 0; } } ",
+        innermost: "Ok(sum) } repeat()",
+        depths: &[1, 10, 100, 1_000, 10_000, 1_000_000, 1_000_000_000],
+        ..EFFECT
+    },
+    Shape {
+        name: "ok/err labels",
+        innermost: "async { all().run_with(&Services { memory: Memory(1) }).await }",
+        run: "",
+        depths: &[1, 5, 10, 20, 40],
+        generate: services_by_outcome,
         ..EFFECT
     },
 ];
