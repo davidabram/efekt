@@ -165,3 +165,87 @@ fn combinators_stay_within_their_budget() {
         assert_eq!(service.counts.take(), counts);
     }
 }
+
+/// Fails at one operation, which is counted from the first one.
+#[derive(Clone, Default)]
+struct FailsAt {
+    counts: Arc<Counts>,
+    position: usize,
+}
+
+impl FailsAt {
+    async fn answer<T>(&self, count: &AtomicUsize, value: T) -> Result<T, ServiceError> {
+        count.fetch_add(1, Ordering::Relaxed);
+        tokio::task::yield_now().await;
+        let [reads, writes] =
+            [&self.counts.reads, &self.counts.writes].map(|count| count.load(Ordering::Relaxed));
+        if reads + writes == self.position {
+            Err(ServiceError::Unavailable)
+        } else {
+            Ok(value)
+        }
+    }
+}
+
+impl Database for FailsAt {
+    async fn find_user(&self, id: u64) -> Result<User, ServiceError> {
+        let user = User { id, active: true };
+        self.answer(&self.counts.reads, user).await
+    }
+
+    async fn save_user(&self, _: &User) -> Result<(), ServiceError> {
+        self.answer(&self.counts.writes, ()).await
+    }
+
+    async fn count_changes(&self, _: u64) -> Result<usize, ServiceError> {
+        Ok(0)
+    }
+
+    async fn clean_up(&self) -> Result<(), ServiceError> {
+        Ok(())
+    }
+}
+
+/// Runs a workflow for every operation that can fail, on another thread.
+macro_rules! observe {
+    ($workflow:expr, $operations:expr) => {{
+        let runtime = Runtime::new().unwrap();
+        let mut observed = [Vec::new(), Vec::new()];
+        for position in 0..=$operations {
+            let service = FailsAt {
+                position,
+                ..FailsAt::default()
+            };
+            let env = Arc::new(Env {
+                database: service.clone(),
+                mailer: (),
+            });
+            let task = runtime.spawn($workflow.run_with(env));
+            let failed = runtime.block_on(task).unwrap().is_err();
+            let [reads, writes, _] = service.counts.take();
+            observed[usize::from(failed)].push((reads, writes));
+        }
+        observed
+    }};
+}
+
+#[test]
+fn both_outcomes_stay_within_their_budget() {
+    use application::strict::{load_all, load_all_in_a_loop, load_first_batch, retry_batch, swap};
+
+    let each = |reads: usize| (1..=reads).map(|read| (read, 0)).collect::<Vec<_>>();
+    assert_eq!(observe!(load_first_batch(), 4), [vec![(4, 0)], each(4)]);
+    assert_eq!(observe!(load_all(0), 12), [vec![(12, 0)], each(12)]);
+    assert_eq!(
+        observe!(load_all_in_a_loop(0), 12),
+        [vec![(12, 0)], each(12)]
+    );
+    assert_eq!(
+        observe!(swap(1, 2), 4),
+        [vec![(2, 2)], vec![(1, 0), (2, 0), (2, 1), (2, 2)]],
+    );
+    assert_eq!(
+        observe!(retry_batch(0), 4),
+        [vec![(4, 0), (5, 0), (6, 0), (7, 0), (8, 0)], vec![]],
+    );
+}

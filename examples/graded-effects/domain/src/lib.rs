@@ -2,6 +2,8 @@
 
 extern crate fx as efekt;
 
+pub mod strict;
+
 use effect_labels::Query;
 use fx::{Computation, Effect, effect, grade};
 use services::effects::Write as Change;

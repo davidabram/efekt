@@ -1,5 +1,7 @@
 //! Workflows that know the effects of the domain only through its contracts.
 
+pub mod strict;
+
 use domain::{
     BATCH, load_batch, load_pair, load_user, retry, save_user, save_with_retries, welcome,
 };

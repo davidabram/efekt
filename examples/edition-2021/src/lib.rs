@@ -111,6 +111,33 @@ pub async fn count_known_words(text: &str) -> Result<usize, String> {
     Ok(count)
 }
 
+/// Finds each known word. It fails at the first one that is missing.
+#[effect]
+#[requires(Index)]
+#[effects(on_ok(Search = exactly(3)), on_err(Search = between(1, 3)))]
+pub async fn find_known_words(text: &str) -> Result<Vec<usize>, &'static str> {
+    let mut positions = Vec::new();
+    for index in 0..3 {
+        let word = KNOWN[index];
+        match env.index().find(text, word).await {
+            Some(position) => positions.push(position),
+            None => return Err(word),
+        }
+    }
+    Ok(positions)
+}
+
+/// Finds each known word in one of two texts.
+#[effect]
+#[requires(Index)]
+#[effects(on_ok(Search = between(3, 6)), on_err(Search = between(2, 6)))]
+pub async fn find_in_either(first: &str, second: &str) -> Result<Vec<usize>, &'static str> {
+    if let Ok(positions) = find_known_words(first).await {
+        return Ok(positions);
+    }
+    find_known_words(second).await
+}
+
 /// Returns the longer text.
 #[effect]
 pub async fn longer(first: &str, second: &str) -> Result<usize, String> {
@@ -134,7 +161,8 @@ mod tests {
     use pollster::block_on;
 
     use super::{
-        Clock, Index, Measure, count_known_words, count_words, find_both, longer, measure_all, trim,
+        Clock, Index, Measure, count_known_words, count_words, find_both, find_in_either, longer,
+        measure_all, trim,
     };
 
     impl Measure for () {}
@@ -310,5 +338,8 @@ mod tests {
         assert_eq!(block_on(program("three")), Err("three".to_owned()));
         assert_eq!(block_on(count_words("one two").run_with(&app)), Ok(2));
         assert_eq!(block_on(count_known_words("one two").run_with(&app)), Ok(4));
+        let program = |first, second| find_in_either(first, second).run_with(&app);
+        assert_eq!(block_on(program("one", "one two three")), Ok(vec![0, 4, 8]));
+        assert_eq!(block_on(program("one", "one two")), Err("three"));
     }
 }

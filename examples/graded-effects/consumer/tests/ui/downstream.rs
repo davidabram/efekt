@@ -71,6 +71,34 @@ async fn repeated() -> Result<usize, ServiceError> {
     Ok(found)
 }
 
+type Batches = grade!(
+    on_ok(prelude::Fetch = exactly(16)),
+    on_err(prelude::Fetch = between(1, 16)),
+);
+
+/// Multiplies contracts of another crate that depend on the outcome, and stays generic.
+fn strict<R: HasUsers + Clone>()
+-> Effect<impl Computation<R, Output = usize, Error = ServiceError, Grade = Batches>> {
+    application::strict::load_all(0)
+        .and_then(|users| domain::strict::load_batch(12).map(move |more| users.len() + more.len()))
+        .check_grade()
+}
+
+/// Adds an effect of its own, which happens only after a success.
+#[effect]
+#[requires(services::Database)]
+#[effects(
+    on_ok(Lookup = exactly(16), prelude::Write = exactly(1)),
+    on_err(Lookup = between(1, 16), prelude::Write = at_most(1)),
+)]
+async fn strict_and_store(user: &User) -> Result<usize, ServiceError> {
+    let count = match strict().await {
+        Ok(count) => count,
+        Err(error) => return Err(error),
+    };
+    domain::save_user(user).await.map(|()| count)
+}
+
 /// Repeats a generic function of another crate.
 #[effect(env = "env: R")]
 #[requires(Users)]
@@ -88,6 +116,7 @@ fn main() {
         .and_then(|()| calls_generic_functions(1))
         .and_then(|_| repeated())
         .and_then(|_| generic_loop([1, 2, 3]))
+        .and_then(|_| strict_and_store(&User { id: 1, active: true }))
         .map(drop)
         .provide::<_, ()>(application::Env {
             database: Nothing,
