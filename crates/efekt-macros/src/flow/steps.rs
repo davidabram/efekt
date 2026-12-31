@@ -193,6 +193,16 @@ impl Condition {
         matches!(self, Self::Evaluate(steps) if steps.is_empty())
     }
 
+    /// The stored result whose outcome decides, if nothing else does.
+    pub fn stored(&self) -> Option<usize> {
+        match self {
+            Self::Stored { result, .. } => Some(*result),
+            Self::Not(condition) | Self::Matches(condition, _) => condition.stored(),
+            Self::After(steps, condition) if steps.is_empty() => condition.stored(),
+            _ => None,
+        }
+    }
+
     fn parts(&self) -> Vec<&Steps> {
         match self {
             Self::Evaluate(steps) | Self::Outcome { steps, .. } => vec![steps],
@@ -236,7 +246,7 @@ impl Kind {
         }
     }
 
-    fn any(&self, predicate: fn(&Self) -> bool) -> bool {
+    pub fn any(&self, predicate: fn(&Self) -> bool) -> bool {
         predicate(self) || self.parts().into_iter().any(|steps| any(steps, predicate))
     }
 }

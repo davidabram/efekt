@@ -184,21 +184,26 @@ impl Situation {
         quote!((#state, #(#pairs),*))
     }
 
+    /// Puts pairs with the same outcome together.
+    pub fn groups(&self, pairs: impl IntoIterator<Item = usize>) -> Vec<Vec<usize>> {
+        let mut groups = BTreeMap::<_, Vec<_>>::new();
+        for pair in pairs {
+            groups.entry(self.pairs.get(&pair)).or_default().push(pair);
+        }
+        groups.into_values().collect()
+    }
+
     /// The effects in pairs, as far as it is known which sides apply.
     ///
     /// Pairs with the same outcome are added up for each side, so that nobody mixes their sides.
     pub fn effects(&self, pairs: impl IntoIterator<Item = usize>) -> Vec<TokenStream> {
-        let mut groups = BTreeMap::<_, Vec<_>>::new();
-        for pair in pairs {
-            let outcome = self.pairs.get(&pair).copied();
-            groups.entry(outcome).or_default().push(pair);
-        }
-        let groups = groups.into_iter().flat_map(|(outcome, pairs)| {
+        let groups = self.groups(pairs).into_iter().flat_map(|pairs| {
             let sides = |is_success| {
                 let sides = pairs.iter().map(move |pair| side(*pair, is_success));
                 sides.map(ToTokens::into_token_stream).collect::<Vec<_>>()
             };
-            let known = outcome.and_then(|outcome| self.known.get(&outcome));
+            let outcome = pairs.first().and_then(|pair| self.pairs.get(pair));
+            let known = outcome.and_then(|outcome| self.known.get(outcome));
             if let Some(is_success) = known {
                 return sides(*is_success);
             }

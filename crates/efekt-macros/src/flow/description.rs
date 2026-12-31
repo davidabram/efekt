@@ -108,6 +108,8 @@ pub struct Describer<'a> {
     pub scope: usize,
     /// The position of the last use that has been described.
     position: usize,
+    /// The variables that hold the sum of the effects in some pairs.
+    sums: Vec<(Vec<usize>, Ident)>,
 }
 
 impl<'a> Describer<'a> {
@@ -126,6 +128,7 @@ impl<'a> Describer<'a> {
             branch: 0,
             scope: 0,
             position: 0,
+            sums: Vec::new(),
         }
     }
 
@@ -194,13 +197,94 @@ impl<'a> Describer<'a> {
     /// Describes steps as statements. Those that are never reached are left out.
     fn steps(&mut self, steps: &Steps) -> TokenStream {
         let mut text = TokenStream::new();
+        let sums = self.sums.len();
         for step in steps {
             if self.situation.is_unreachable {
                 break;
             }
             text.extend(self.step(step));
         }
+        self.sums.truncate(sums);
         text
+    }
+
+    /// The pairs whose outcome is not known, without those of a certain one.
+    fn open_pairs(&self, except: Option<usize>) -> Vec<usize> {
+        let Situation { pairs, known, .. } = &self.situation;
+        let is_open = |outcome| !known.contains_key(outcome) && except != Some(*outcome);
+        let pairs = pairs.iter().filter(|(_, outcome)| is_open(outcome));
+        pairs.map(|(pair, _)| *pair).collect()
+    }
+
+    /// Declares the sum of the effects in pairs whose outcome is not known, as statements.
+    ///
+    /// Every check adds up all pairs that are open at its place. Usually, these are the ones of the last
+    /// check and another one, or all but the first one. So the first check that leaves out a pair
+    /// declares the sums for the following ones, too. Without that, the size of the description would
+    /// grow with the square of the number of results.
+    fn prepare(&mut self, pairs: &[usize]) -> TokenStream {
+        if !self.is_checked || pairs.is_empty() || self.prepared(pairs).is_some() {
+            return TokenStream::new();
+        }
+        let mut groups = self.situation.groups(pairs.iter().copied());
+        let last = groups.last().cloned().unwrap_or_default();
+        let others: Vec<_> = pairs
+            .iter()
+            .filter(|pair| !last.contains(pair))
+            .copied()
+            .collect();
+        let mut text = TokenStream::new();
+        let mut sum = self.prepared(&others).cloned();
+        let mut included = Vec::new();
+        if sum.is_some() {
+            groups = vec![last];
+            included = others;
+        }
+        for group in groups.into_iter().rev() {
+            let effects = self.situation.effects(group.iter().copied());
+            let effects = add(sum
+                .map(ToTokens::into_token_stream)
+                .into_iter()
+                .chain(effects));
+            let variable = variable(&format!("sum{}", self.count));
+            self.count += 1;
+            text.extend(quote!(let #variable = #effects;));
+            included.extend(group);
+            included.sort_unstable();
+            self.sums.push((included.clone(), variable.clone()));
+            sum = Some(variable);
+        }
+        text
+    }
+
+    /// The variable with the sum of the effects in these pairs.
+    fn prepared(&self, pairs: &[usize]) -> Option<&Ident> {
+        let mut sums = self.sums.iter().rev();
+        let sum = sums.find(|(others, _)| others == pairs);
+        sum.map(|(_, variable)| variable)
+    }
+
+    /// Declares the sums that the branches after an inspection need.
+    fn prepare_branches(&mut self, kind: &Kind) -> TokenStream {
+        let (Kind::If(condition, ..) | Kind::Select(condition, _)) = kind else {
+            return TokenStream::new();
+        };
+        let link = condition
+            .stored()
+            .and_then(|result| self.situation.results.get(&result));
+        let Some(link) = link.copied() else {
+            return TokenStream::new();
+        };
+        let is_checked = |kind: &Kind| {
+            matches!(
+                kind,
+                Kind::CanEnd(..) | Kind::Perform { .. } | Kind::Store { .. }
+            )
+        };
+        if !kind.any(is_checked) {
+            return TokenStream::new();
+        }
+        self.prepare(&self.open_pairs(Some(link.outcome)))
     }
 
     fn step(&mut self, step: &Step) -> TokenStream {
@@ -276,10 +360,11 @@ impl<'a> Describer<'a> {
             }
             Kind::Forget(results) => self.forget(results),
             _ if conditions.is_empty() => {
+                let sums = self.prepare_branches(kind);
                 let first = self.pairs;
                 let next = self.expression(kind);
                 let variables = self.situation.variables(first);
-                quote!(let #variables = #next;)
+                quote!(#sums let #variables = #next;)
             }
             _ => self.conditional(kind, conditions),
         }
@@ -352,6 +437,7 @@ impl<'a> Describer<'a> {
     /// The current state becomes a part of the new pair, so that whoever learns the outcome right after
     /// the operation has nothing to add.
     fn store(&mut self, result: usize, slot: &Ident, place: Place) -> TokenStream {
+        let sums = self.prepare(&self.open_pairs(None));
         let (state, empty) = (state(), empty());
         let (pair, outcome) = (self.pair(), self.outcome());
         let (success, failure) = (side(pair, true), side(pair, false));
@@ -360,6 +446,7 @@ impl<'a> Describer<'a> {
         self.situation.pairs.insert(pair, outcome);
         self.change(true);
         quote! {
+            #sums
             let (#success, #failure) = #outcomes;
             #checks
             let #state = #empty;
@@ -396,14 +483,17 @@ impl<'a> Describer<'a> {
         slot: Option<&Ident>,
     ) -> TokenStream {
         let state = state();
-        let pairs = self.situation.pairs.keys().copied();
-        let total = match other {
-            None => self.situation.sum(pairs),
-            Some(other) => {
-                let effects = self.situation.effects(pairs);
-                add([other.to_token_stream()].into_iter().chain(effects))
-            }
+        let open = self.open_pairs(None);
+        let known = self.situation.pairs.keys().copied();
+        let known = known.filter(|pair| !open.contains(pair));
+        let known = self.situation.effects(known);
+        let open = match self.prepared(&open) {
+            Some(sum) => vec![sum.to_token_stream()],
+            None => self.situation.effects(open),
         };
+        let start = other.unwrap_or(&state);
+        let start = (other.is_some() || !self.situation.is_empty).then(|| start.to_token_stream());
+        let total = add(start.into_iter().chain(known).chain(open));
         let total = total.unwrap_or_else(|| state.to_token_stream());
         if let Ok(variable) = syn::parse2::<Ident>(total.clone()) {
             let variables: Vec<_> = [&variable].into_iter().chain(slot).collect();

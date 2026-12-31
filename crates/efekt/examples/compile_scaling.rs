@@ -182,12 +182,140 @@ fn services_with(count: usize, contract: &str, check: &str) -> String {
     text
 }
 
+/// How a function creates and inspects several results, which are in variables in between.
+struct Pending {
+    /// What the function does at first.
+    start: &'static str,
+    /// The operation, and what surrounds the statement that stores its result.
+    create: &'static str,
+    /// What the function does with each of the results, the last one first if the flag is set.
+    inspect: &'static str,
+    is_reversed: bool,
+    end: &'static str,
+    /// The bounds for a success and for an error, which are exact.
+    bounds: fn(usize) -> [[usize; 2]; 2],
+}
+
+const IN_ORDER: Pending = Pending {
+    start: "",
+    create: "let r{index} = twice().await; ",
+    inspect: "sum += r{index}?; ",
+    is_reversed: false,
+    end: "",
+    bounds: |count| [[2 * count, 2 * count], [count, 2 * count]],
+};
+
+const REVERSED: Pending = Pending {
+    is_reversed: true,
+    ..IN_ORDER
+};
+
+const INSPECTED_TWICE: Pending = Pending {
+    inspect: "if r{index}.is_ok() { sum += 1; } sum += r{index}?; ",
+    ..IN_ORDER
+};
+
+const MATCHED: Pending = Pending {
+    inspect: "sum += match r{index} { Ok(value) => value, Err(()) => 0 }; ",
+    end: "r0?;",
+    bounds: |count| [[count + 1, 2 * count], [count, 2 * count]],
+    ..IN_ORDER
+};
+
+const WITH_BRANCHES: Pending = Pending {
+    create: "let r{index} = twice().await; if sum > 9 { sum += 1; } else { sum += 2; } ",
+    ..IN_ORDER
+};
+
+const FROM_SCOPES: Pending = Pending {
+    create: "let r{index} = { let inner = twice().await; let moved = inner; moved }; ",
+    ..IN_ORDER
+};
+
+const IN_LOOPS: Pending = Pending {
+    start: "for _ in 0..2 { for _ in 0..2 { ",
+    end: "} }",
+    bounds: |count| [[8 * count, 8 * count], [count, 8 * count]],
+    ..IN_ORDER
+};
+
+const IGNORED: Pending = Pending {
+    inspect: "let _ = r{index}; ",
+    end: "twice().await?;",
+    bounds: |count| [[count + 2, 2 * count + 2], [count + 1, 2 * count + 2]],
+    ..IN_ORDER
+};
+
+/// Declares a function that stores a number of results, with a contract that is exact.
+fn pending(count: usize, shape: &Pending) -> String {
+    let text = |template: &str, index: usize| template.replace("{index}", &index.to_string());
+    let create = (0..count).map(|index| text(shape.create, index));
+    let mut inspect: Vec<_> = (0..count).map(|index| text(shape.inspect, index)).collect();
+    if shape.is_reversed {
+        inspect.reverse();
+    }
+    let [[least, most], [least_of_error, most_of_error]] = (shape.bounds)(count);
+    format!(
+        "#[effect] #[requires(Clock)] \
+         #[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))] \
+         async fn twice() -> Result<u32, ()> {{ level_0(1).await?; level_0(1).await }} \
+         #[effect] #[requires(Clock)] \
+         #[effects(on_ok(Read = between({least}, {most})), \
+                   on_err(Read = between({least_of_error}, {most_of_error})))] \
+         async fn pending() -> Result<u32, ()> {{ let mut sum = 0; {}{}{}{} Ok(sum) }}",
+        shape.start,
+        create.collect::<String>(),
+        inspect.concat(),
+        shape.end,
+    )
+}
+
+/// Like [`pending`], but each operation has an effect of its own.
+fn pending_labels(count: usize) -> String {
+    let mut text = String::new();
+    let list = |item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<String>();
+    for index in 0..count {
+        _ = write!(
+            text,
+            "struct Label{index}; \
+             fn once{index}<R: HasClock>() -> Effect<impl Computation<R, Output = u32, \
+             Error = (), Grade = efekt::grade!(Label{index} = exactly(1))>> {{ \
+             load(1).assume_grade() }} \
+             #[effect] #[requires(Clock)] \
+             #[effects(on_ok(Label{index} = exactly(2)), on_err(Label{index} = between(1, 2)))] \
+             async fn twice{index}() -> Result<u32, ()> {{ \
+             once{index}().await?; once{index}().await }} "
+        );
+    }
+    let contract = |bound: &str| list(&|index| format!("Label{index} = {bound}, "));
+    _ = write!(
+        text,
+        "#[effect] #[requires(Clock)] #[effects(on_ok({}), on_err({}))] \
+         async fn pending() -> Result<u32, ()> {{ let mut sum = 0; {}{} Ok(sum) }}",
+        contract("exactly(2)"),
+        contract("between(1, 2)"),
+        list(&|index| format!("let r{index} = twice{index}().await; ")),
+        list(&|index| format!("sum += r{index}?; ")),
+    );
+    text
+}
+
+/// The numbers of results that a function stores before it inspects the first one.
+const RESULTS: &[usize] = &[1, 2, 4, 8, 12, 16, 20, 32, 40];
+
+const PENDING: Shape = Shape {
+    prelude: GRADED,
+    innermost: "pending()",
+    depths: RESULTS,
+    ..EFFECT
+};
+
 const GRADED: &str = "pub struct Read; type Once = efekt::grade!(Read = exactly(1)); \
                       fn level_0<R: HasClock>(id: u32) \
                       -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Once>> { \
                       load(id).assume_grade() }";
 
-const SHAPES: [Shape; 29] = [
+const SHAPES: [Shape; 39] = [
     Shape {
         name: "async fn",
         prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
@@ -466,6 +594,61 @@ const SHAPES: [Shape; 29] = [
         depths: &[1, 5, 10, 20, 40],
         generate: services_by_outcome,
         ..EFFECT
+    },
+    Shape {
+        name: "pending async",
+        prelude: "async fn twice(app: &App) -> Result<u32, ()> { Ok(app.clock().now().await) }",
+        start: "async fn pending(app: &App) -> Result<u32, ()> { let mut sum = 0; ",
+        around: ("let result = twice(app).await; ", "sum += result?; "),
+        innermost: "",
+        run: "Ok(sum) } pending(app)",
+        depths: RESULTS,
+        ..EFFECT
+    },
+    Shape {
+        name: "pending",
+        generate: |count| pending(count, &IN_ORDER),
+        ..PENDING
+    },
+    Shape {
+        name: "p. reversed",
+        generate: |count| pending(count, &REVERSED),
+        ..PENDING
+    },
+    Shape {
+        name: "p. labels",
+        generate: pending_labels,
+        ..PENDING
+    },
+    Shape {
+        name: "p. twice",
+        generate: |count| pending(count, &INSPECTED_TWICE),
+        ..PENDING
+    },
+    Shape {
+        name: "p. match",
+        generate: |count| pending(count, &MATCHED),
+        ..PENDING
+    },
+    Shape {
+        name: "p. branches",
+        generate: |count| pending(count, &WITH_BRANCHES),
+        ..PENDING
+    },
+    Shape {
+        name: "p. scopes",
+        generate: |count| pending(count, &FROM_SCOPES),
+        ..PENDING
+    },
+    Shape {
+        name: "p. loops",
+        generate: |count| pending(count, &IN_LOOPS),
+        ..PENDING
+    },
+    Shape {
+        name: "p. ignored",
+        generate: |count| pending(count, &IGNORED),
+        ..PENDING
     },
 ];
 

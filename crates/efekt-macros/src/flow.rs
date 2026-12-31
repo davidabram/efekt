@@ -1160,6 +1160,7 @@ fn attributes(expression: &Expr) -> &[Attribute] {
 mod tests {
     use super::*;
     use crate::environment::compact;
+    use quote::format_ident;
 
     fn trace(body: Block) -> syn::Result<(Block, Flow)> {
         trace_with(parse_quote!(#[effects()]), body)
@@ -1315,6 +1316,47 @@ mod tests {
             }),
         ] {
             assert_eq!(outcome_calls(parse_quote!(#body)), expected, "{body}");
+        }
+    }
+
+    fn tokens(stream: TokenStream) -> usize {
+        let count = |token| match token {
+            TokenTree::Group(group) => 1 + tokens(group.stream()),
+            _ => 1,
+        };
+        stream.into_iter().map(count).sum()
+    }
+
+    /// The number of tokens is what the compiler has to check.
+    #[test]
+    fn a_description_grows_in_proportion_to_the_number_of_results_that_are_open() {
+        let size = |count: usize, is_reversed: bool, inspection: &dyn Fn(&Ident) -> TokenStream| {
+            let names: Vec<_> = (0..count).map(|index| format_ident!("r{index}")).collect();
+            let mut order = names.clone();
+            if is_reversed {
+                order.reverse();
+            }
+            let inspections = order.iter().map(inspection);
+            let body = parse_quote!({
+                #(let #names = load().await;)*
+                #(#inspections)*
+                Ok(1)
+            });
+            let (_, flow) = trace_outcomes(body).unwrap();
+            tokens(flow.checks)
+        };
+        let inspections: [&dyn Fn(&Ident) -> TokenStream; 3] = [
+            &|name| quote!(#name?;),
+            &|name| quote!(match #name { Ok(_) => {} Err(_) => save().await? }),
+            &|name| quote!(if #name.is_ok() { save().await?; }),
+        ];
+        for inspection in inspections {
+            for is_reversed in [false, true] {
+                let [ten, twenty, forty] =
+                    [10, 20, 40].map(|count| size(count, is_reversed, inspection));
+                let (first, second) = (twenty - ten, forty - twenty);
+                assert!(second * 10 < first * 23, "{ten}, {twenty}, {forty}");
+            }
         }
     }
 
