@@ -11,17 +11,15 @@
 //! are known, and which are not yet, is a [`Situation`]. It changes only while the description is
 //! written, so that it needs no types.
 
-use std::collections::BTreeSet;
-
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::Attribute;
 
 use super::Place;
-use super::situation::{Knowledge, Situation, failure, success};
+use super::joins::{Edge, enter, settle};
+use super::situation::{Link, Situation, View, add, side};
 use super::steps::{
     Branch, Condition, Ending, Extent, Head, Jump, Kind, Loop, Reach, Step, Steps, Uses, any,
-    inspected,
 };
 use crate::grade::Grade;
 use crate::names;
@@ -54,7 +52,7 @@ fn start() -> Ident {
 }
 
 /// The variable that holds a state without any effect.
-fn empty() -> Ident {
+pub fn empty() -> Ident {
     variable("empty")
 }
 
@@ -77,22 +75,15 @@ struct Exit {
     conditions: Vec<Attribute>,
 }
 
-/// A way to the same place as others.
-struct Edge {
-    conditions: Vec<Attribute>,
-    /// Statements after which the variables of the situation exist.
-    text: TokenStream,
-    situation: Situation,
-}
-
-/// A pair of values, and what is known if the condition is true and if it is false.
+/// What is known if a condition is true, and if it is false.
 struct Decision {
-    text: TokenStream,
+    /// The variables for both, or nothing if the current ones are right for both.
+    text: Option<TokenStream>,
     yes: Situation,
     no: Situation,
 }
 
-struct Describer<'a> {
+pub struct Describer<'a> {
     /// Whether the states are compared with the contract.
     is_checked: bool,
     /// Whether the contract makes a difference between a success and an error.
@@ -104,9 +95,17 @@ struct Describer<'a> {
     is_in_loop: bool,
     uses: &'a Uses,
     /// What is known at the current place.
-    situation: Situation,
-    /// The number of pairs so far.
+    pub situation: Situation,
+    /// The number of pairs, of outcomes and of states so far.
     pairs: usize,
+    outcomes: usize,
+    versions: usize,
+    /// The first pair that only the current branch knows. All others should remain, because the
+    /// other branches may not know their outcome.
+    pub branch: usize,
+    /// The first pair that only the current scope knows. All others have to remain, because the place
+    /// where the scope ends expects them.
+    pub scope: usize,
     /// The position of the last use that has been described.
     position: usize,
 }
@@ -122,14 +121,74 @@ impl<'a> Describer<'a> {
             uses,
             situation: Situation::default(),
             pairs: 0,
+            outcomes: 0,
+            versions: 0,
+            branch: 0,
+            scope: 0,
             position: 0,
         }
     }
 
     /// Where the outcome of a result matters next.
-    fn next_use(&self, result: usize) -> Option<usize> {
+    pub fn next_use(&self, result: usize) -> Option<usize> {
         let mut uses = self.uses.get(&result)?.iter();
         uses.find(|position| **position > self.position).copied()
+    }
+
+    /// Returns a number for a new pair.
+    pub fn pair(&mut self) -> usize {
+        self.pairs += 1;
+        self.pairs - 1
+    }
+
+    /// Returns a number for a new outcome.
+    pub fn outcome(&mut self) -> usize {
+        self.outcomes += 1;
+        self.outcomes - 1
+    }
+
+    /// Records that the current state is a new one.
+    pub fn change(&mut self, is_empty: bool) {
+        self.versions += 1;
+        self.situation.version = self.versions;
+        self.situation.is_empty = is_empty;
+    }
+
+    /// The current situation, if only the current state is a new one.
+    fn changed(&mut self, situation: Situation) -> Situation {
+        self.versions += 1;
+        Situation {
+            version: self.versions,
+            is_empty: false,
+            ..situation
+        }
+    }
+
+    /// Describes something that does not happen on every way to the place that follows.
+    fn within_branch<T>(&mut self, describe: impl FnOnce(&mut Self) -> T) -> T {
+        let branch = std::mem::replace(&mut self.branch, self.pairs);
+        let value = describe(self);
+        self.branch = branch;
+        value
+    }
+
+    /// Describes something that ends at a place which expects all pairs that exist now.
+    fn within_scope<T>(&mut self, describe: impl FnOnce(&mut Self) -> T) -> T {
+        let scope = std::mem::replace(&mut self.scope, self.pairs);
+        let value = self.within_branch(describe);
+        self.scope = scope;
+        value
+    }
+
+    /// Adds pairs to the current state.
+    pub fn include(&mut self, pairs: &[usize]) -> TokenStream {
+        let Some(total) = self.situation.sum(pairs.iter().copied()) else {
+            return TokenStream::new();
+        };
+        self.situation.pairs.retain(|pair, _| !pairs.contains(pair));
+        self.change(false);
+        let state = state();
+        quote!(let #state = #total;)
     }
 
     /// Describes steps as statements. Those that are never reached are left out.
@@ -158,7 +217,7 @@ impl<'a> Describer<'a> {
                     Ending::Either => &["can_succeed", "can_fail"],
                 };
                 let checks = functions.iter().map(|function| {
-                    let check = self.check(*place, function, &state, None);
+                    let check = self.check(*place, function, None, None);
                     quote!(#(#conditions)* #check;)
                 });
                 checks.collect()
@@ -182,6 +241,7 @@ impl<'a> Describer<'a> {
                 quote!(#(#conditions)* { #steps })
             }
             Kind::Diverge => {
+                self.change(false);
                 self.situation.is_unreachable = conditions.is_empty();
                 quote!(#(#conditions)* let #state = ::efekt::__private::unreachable();)
             }
@@ -193,35 +253,28 @@ impl<'a> Describer<'a> {
                 if conditions.is_empty() {
                     return self.store(*result, slot, *place);
                 }
-                self.situation.results.insert(*result, Knowledge::Nothing);
+                self.situation.results.remove(result);
                 self.perform(slot, *place, conditions)
             }
             Kind::Learn(result, outcome) => {
-                let outcome = outcome.filter(|_| conditions.is_empty());
-                let knowledge = outcome.map_or(Knowledge::Nothing, Knowledge::Outcome);
-                self.situation.results.insert(*result, knowledge);
+                self.situation.results.remove(result);
+                if let Some(is_success) = outcome.filter(|_| conditions.is_empty()) {
+                    let outcome = self.outcome();
+                    self.situation.results.insert(*result, Link::new(outcome));
+                    self.situation.known.insert(outcome, is_success);
+                }
                 TokenStream::new()
             }
             Kind::Copy { from, to, position } => {
                 self.position = self.position.max(*position);
-                let knowledge = if conditions.is_empty() {
-                    self.situation.knowledge(*from)
-                } else {
-                    Knowledge::Nothing
-                };
-                self.situation.results.insert(*to, knowledge);
+                self.situation.results.remove(to);
+                let link = self.situation.results.get(from).copied();
+                if let Some(link) = link.filter(|_| conditions.is_empty()) {
+                    self.situation.results.insert(*to, link);
+                }
                 TokenStream::new()
             }
-            Kind::Forget(results) => {
-                let mut target = self.situation.clone();
-                for result in results {
-                    target.results.remove(result);
-                }
-                let settlement = settle(&self.situation, &target);
-                target.is_empty &= settlement.is_empty();
-                self.situation = target;
-                settlement
-            }
+            Kind::Forget(results) => self.forget(results),
             _ if conditions.is_empty() => {
                 let first = self.pairs;
                 let next = self.expression(kind);
@@ -233,26 +286,19 @@ impl<'a> Describer<'a> {
     }
 
     /// Describes a step that not every compilation contains.
-    ///
-    /// What is known before has to remain true either way.
     fn conditional(&mut self, kind: &Kind, conditions: &[Attribute]) -> TokenStream {
         let state = state();
-        let mut results = BTreeSet::new();
-        kind.inspected(&mut results);
-        let settlement = self.include(&results);
-        let mut situation = self.situation.clone();
-        situation.is_empty = false;
-        let first = self.pairs;
-        let next = self.expression(kind);
+        let (situation, first) = (self.situation.clone(), self.pairs);
+        let next = self.within_scope(|describer| describer.expression(kind));
         let variables = self.situation.variables(first);
         let end = settle(&self.situation, &situation);
-        self.situation = situation;
+        self.situation = self.changed(situation);
         let next = if end.is_empty() {
             next
         } else {
             quote!({ let #variables = #next; #end #state })
         };
-        quote!(#settlement #(#conditions)* let #state = #next;)
+        quote!(#(#conditions)* let #state = #next;)
     }
 
     /// Describes a step that has a new state as its value.
@@ -293,9 +339,9 @@ impl<'a> Describer<'a> {
     fn perform(&mut self, slot: &Ident, place: Place, conditions: &[Attribute]) -> TokenStream {
         let state = state();
         let next = place.call("after", &[&state, slot]);
-        self.situation.is_empty = false;
+        self.change(false);
         let check = self.is_checked.then(|| {
-            let check = self.check(place, "within_budget", &state, Some(slot));
+            let check = self.check(place, "within_budget", None, Some(slot));
             quote!(#(#conditions)* #check;)
         });
         quote!(#(#conditions)* let #state = #next; #check)
@@ -307,17 +353,18 @@ impl<'a> Describer<'a> {
     /// the operation has nothing to add.
     fn store(&mut self, result: usize, slot: &Ident, place: Place) -> TokenStream {
         let (state, empty) = (state(), empty());
-        let pair = self.pairs;
-        self.pairs += 1;
-        let (success, failure) = (success(pair), failure(pair));
+        let (pair, outcome) = (self.pair(), self.outcome());
+        let (success, failure) = (side(pair, true), side(pair, false));
         let outcomes = place.call("outcomes", &[&state, slot]);
         let checks = self.is_checked.then(|| {
             let checks = [&success, &failure];
-            let checks = checks.map(|state| self.check(place, "within_budget", state, Some(slot)));
+            let checks =
+                checks.map(|state| self.check(place, "within_budget", Some(state), Some(slot)));
             quote!(#(#checks;)*)
         });
-        self.situation.results.insert(result, Knowledge::Pair(pair));
-        self.situation.is_empty = true;
+        self.situation.results.insert(result, Link::new(outcome));
+        self.situation.pairs.insert(pair, outcome);
+        self.change(true);
         quote! {
             let (#success, #failure) = #outcomes;
             #checks
@@ -325,37 +372,47 @@ impl<'a> Describer<'a> {
         }
     }
 
-    /// Compares a state with the contract, together with everything that the pairs contain.
+    /// Compares what has happened so far with the contract. If there is another state, it is compared
+    /// instead of the current one.
     fn check(
         &self,
         place: Place,
         function: &str,
-        state: &Ident,
+        other: Option<&Ident>,
         slot: Option<&Ident>,
     ) -> TokenStream {
-        let Some(total) = self.total(state) else {
-            let variables: Vec<_> = [state].into_iter().chain(slot).collect();
-            return place.call(function, &variables);
+        let state = state();
+        let pairs = self.situation.pairs.keys().copied();
+        let total = match other {
+            None => self.situation.sum(pairs),
+            Some(other) => {
+                let pairs = pairs.map(|pair| self.situation.effects(pair));
+                add([other.to_token_stream()].into_iter().chain(pairs))
+            }
         };
-        let state = self::state();
+        let total = total.unwrap_or_else(|| state.to_token_stream());
+        if let Ok(variable) = syn::parse2::<Ident>(total.clone()) {
+            let variables: Vec<_> = [&variable].into_iter().chain(slot).collect();
+            return place.call(function, &variables);
+        }
         let variables: Vec<_> = [&state].into_iter().chain(slot).collect();
         let check = place.call(function, &variables);
         quote!({ let #state = #total; #check })
     }
 
-    /// The sum of a state and all pairs, if there are any.
-    fn total(&self, state: &Ident) -> Option<TokenStream> {
-        let is_empty = self.situation.is_empty && *state == self::state();
-        sum((!is_empty).then_some(state), &self.situation.pairs())
-    }
-
-    /// Adds the effects of these results to the current state, whichever outcomes they have.
-    fn include(&mut self, results: &BTreeSet<usize>) -> TokenStream {
-        let pairs = self.situation.pairs_of(results);
-        let target = self.situation.without_pairs(&pairs);
-        let settlement = settle(&self.situation, &target);
-        self.situation = target;
-        settlement
+    /// Adds the effects of pairs to the current state if no result has their outcome any more.
+    fn forget(&mut self, results: &[usize]) -> TokenStream {
+        let Situation {
+            results: others,
+            pairs,
+            ..
+        } = &mut self.situation;
+        others.retain(|result, _| !results.contains(result));
+        let pairs = pairs.range(self.branch..);
+        let pairs =
+            pairs.filter(|(_, outcome)| !others.values().any(|link| link.outcome == **outcome));
+        let pairs: Vec<_> = pairs.map(|(pair, _)| *pair).collect();
+        self.include(&pairs)
     }
 
     /// Describes one of several ways to the same place.
@@ -363,159 +420,16 @@ impl<'a> Describer<'a> {
         &mut self,
         conditions: &[Attribute],
         situation: Situation,
-        before: TokenStream,
+        enter: TokenStream,
         steps: &Steps,
     ) -> Edge {
         self.situation = situation;
-        let steps = self.steps(steps);
+        let text = self.within_branch(|describer| describer.steps(steps));
         Edge {
             conditions: conditions.to_vec(),
-            text: before.into_iter().chain(steps).collect(),
+            enter,
+            text,
             situation: std::mem::take(&mut self.situation),
-        }
-    }
-
-    /// Joins ways to the same place, as statements and a value at the end of a block.
-    ///
-    /// The block creates pairs from `first` on. The edges themselves create those from `inner` on.
-    fn join(&mut self, edges: Vec<Edge>, first: usize, inner: usize) -> TokenStream {
-        let (reachable, others): (Vec<_>, Vec<_>) = edges
-            .into_iter()
-            .partition(|edge| !edge.situation.is_unreachable);
-        let others = others.into_iter().filter(|edge| !edge.text.is_empty());
-        let others = others.map(
-            |Edge {
-                 conditions, text, ..
-             }| quote!(#(#conditions)* { #text }),
-        );
-        let others: TokenStream = others.collect();
-        if reachable.is_empty() {
-            self.situation = Situation::unreachable();
-            return quote!(#others ::efekt::__private::unreachable());
-        }
-        if let [
-            Edge {
-                conditions,
-                text,
-                situation,
-            },
-        ] = &*reachable
-            && conditions.is_empty()
-        {
-            let variables = situation.variables(first);
-            self.situation = situation.clone();
-            return quote!(#others #text #variables);
-        }
-        let plan = self.plan(&reachable, inner);
-        let joined = match plan.pair {
-            Some(pair) => self.join_as_pair(&reachable, &plan, pair),
-            None => join_as_state(&reachable, &plan),
-        };
-        self.situation = plan.situation;
-        let (state, variables) = (state(), self.situation.variables(first));
-        if plan.pair.is_some() {
-            let empty = empty();
-            quote!(#others #joined let #state = #empty; #variables)
-        } else if self.situation.has_pairs(first) {
-            quote!(#others let #state = { #joined }; #variables)
-        } else {
-            quote!(#others #joined)
-        }
-    }
-
-    /// Decides what remains known where several ways meet.
-    ///
-    /// If they differ in what is known about several results, only one of these can have a pair, because
-    /// a sum of pairs cannot tell which outcomes belong together. This is the result whose outcome
-    /// matters first.
-    fn plan(&self, edges: &[Edge], inner: usize) -> Plan {
-        let results = edges.iter().flat_map(|edge| edge.situation.results.keys());
-        let results: BTreeSet<_> = results.copied().collect();
-        let known = |result| {
-            let edges = edges.iter();
-            edges.map(move |edge| edge.situation.knowledge(result))
-        };
-        let mut situation = Situation::default();
-        let mut differing = Vec::new();
-        for result in results {
-            let knowledge = known(result).next().unwrap_or(Knowledge::Nothing);
-            let is_local = matches!(knowledge, Knowledge::Pair(pair) if pair >= inner);
-            if known(result).all(|other| other == knowledge) && !is_local {
-                situation.results.insert(result, knowledge);
-            } else {
-                situation.results.insert(result, Knowledge::Nothing);
-                differing.push(result);
-            }
-        }
-        let uses = differing
-            .iter()
-            .filter_map(|result| Some((self.next_use(*result)?, *result)));
-        let source = uses.min().map(|(_, result)| result);
-        if let Some(source) = source {
-            for result in differing {
-                let mut pairs = known(result).zip(known(source));
-                let is_same =
-                    pairs.all(|(this, other)| this == other && this != Knowledge::Nothing);
-                if is_same || result == source {
-                    let pair = Knowledge::Pair(self.pairs);
-                    situation.results.insert(result, pair);
-                }
-            }
-            situation.is_empty = true;
-        }
-        Plan {
-            pair: source.map(|_| self.pairs),
-            sides: source.map_or_else(Vec::new, |source| known(source).collect()),
-            situation,
-        }
-    }
-
-    /// Joins several ways into the pair of a result, as statements that declare its variables.
-    fn join_as_pair(&mut self, edges: &[Edge], plan: &Plan, pair: usize) -> TokenStream {
-        self.pairs = pair + 1;
-        let (state, joined) = (state(), variable("joined"));
-        let (success, failure) = (success(pair), failure(pair));
-        let edges = edges.iter().zip(&plan.sides).map(|(edge, side)| {
-            let Edge {
-                conditions,
-                text,
-                situation,
-            } = edge;
-            let mut target = plan.situation.clone();
-            let mut sides = [Some(quote!(#state)), Some(quote!(#state))];
-            match side {
-                Knowledge::Nothing => {}
-                Knowledge::Outcome(is_success) => sides[usize::from(*is_success)] = None,
-                Knowledge::Pair(old) => {
-                    target.results.insert(usize::MAX, Knowledge::Pair(*old));
-                    let others = situation.pairs();
-                    let others = others.difference(&target.pairs()).count();
-                    let is_empty = situation.is_empty && others == 0;
-                    sides = [self::success(*old), self::failure(*old)].map(|side| {
-                        Some(if is_empty {
-                            quote!(#side)
-                        } else {
-                            quote!(::efekt::__private::plus(&#state, &#side))
-                        })
-                    });
-                }
-            }
-            let settlement = settle(situation, &target);
-            let sides = [&success, &failure].into_iter().zip(sides);
-            let sides = sides.map(|(before, side)| {
-                let side = side.map(|side| quote!(::efekt::__private::either(&#before, &#side)));
-                side.unwrap_or_else(|| quote!(#before))
-            });
-            quote! {
-                #(#conditions)*
-                let (#success, #failure) = { #text #settlement (#(#sides),*) };
-            }
-        });
-        let edges: TokenStream = edges.collect();
-        quote! {
-            let #joined = ::efekt::__private::unreachable();
-            let (#success, #failure) = (#joined, #joined);
-            #edges
         }
     }
 
@@ -528,43 +442,44 @@ impl<'a> Describer<'a> {
         let edges = branches.iter().map(|(reach, branch)| {
             let Reach { success, failure } = reach;
             let outcomes = [success, failure].map(|extent| *extent != Extent::Nothing);
-            let (text, situation) = self.part(&decision, outcomes, first);
-            let before = enter(&situation, first, &text);
-            self.edge(&branch.conditions, situation, before, &branch.steps)
+            let (value, situation) = self.part(&decision, outcomes, first);
+            let enter = declare(&situation, first, value.as_ref());
+            self.edge(&branch.conditions, situation, enter, &branch.steps)
         });
         let edges = edges.collect();
         let joined = self.join(edges, first, inner);
-        let text = decision.text;
-        quote!({ let (#yes, #no) = #text; #joined })
+        let text = decision.text.map(|text| quote!(let (#yes, #no) = #text;));
+        quote!({ #text #joined })
     }
 
-    /// The state after some of the outcomes of a condition, whose states are in variables.
+    /// The variables after some of the outcomes of a condition, whose own ones are in `yes` and `no`.
+    ///
+    /// Returns nothing for the variables if the current ones are right.
     fn part(
         &mut self,
         decision: &Decision,
-        [has_successes, has_failures]: [bool; 2],
+        outcomes: [bool; 2],
         first: usize,
-    ) -> (TokenStream, Situation) {
-        let Decision { yes, no, .. } = decision;
-        let variables = (variable("yes"), variable("no"));
-        match (has_successes, has_failures) {
-            (true, false) => (variables.0.into_token_stream(), yes.clone()),
-            (false, true) => (variables.1.into_token_stream(), no.clone()),
-            (false, false) => (
-                quote!(::efekt::__private::unreachable()),
-                Situation::unreachable(),
-            ),
-            (true, true) => {
+    ) -> (Option<TokenStream>, Situation) {
+        let Decision { text, yes, no } = decision;
+        let is_same = text.is_none();
+        let value = |variable: &str| (!is_same).then(|| self::variable(variable).to_token_stream());
+        match outcomes {
+            [true, false] => (value("yes"), yes.clone()),
+            [false, true] => (value("no"), no.clone()),
+            [false, false] => (None, Situation::unreachable()),
+            [true, true] => {
                 let inner = self.pairs;
-                let edges =
-                    [(variables.0, yes), (variables.1, no)].map(|(variable, situation)| Edge {
-                        conditions: Vec::new(),
-                        text: enter(situation, first, &variable),
-                        situation: situation.clone(),
-                    });
-                let joined = self.join(edges.into(), first, inner);
+                let edges = [("yes", yes), ("no", no)].map(|(name, situation)| Edge {
+                    conditions: Vec::new(),
+                    enter: declare(situation, first, value(name).as_ref()),
+                    text: TokenStream::new(),
+                    situation: situation.clone(),
+                });
+                let joined =
+                    self.within_branch(|describer| describer.join(edges.into(), first, inner));
                 let situation = std::mem::take(&mut self.situation);
-                (quote!({ #joined }), situation)
+                ((!is_same).then(|| quote!({ #joined })), situation)
             }
         }
     }
@@ -577,66 +492,63 @@ impl<'a> Describer<'a> {
             && then.is_empty()
             && only_ends(otherwise)
         {
-            self.situation.is_empty = false;
+            self.change(false);
             return place.call("succeeded", &[&state, slot]);
         }
         let first = self.pairs;
         let decision = self.condition(condition);
         let inner = self.pairs;
         let variables = decision.yes.variables(first);
-        let before = enter(&decision.no, first, &no);
+        let text = decision
+            .text
+            .map(|text| quote!(let (#variables, #no) = #text;));
+        let value = text.is_some().then(|| no.to_token_stream());
+        let enter = declare(&decision.no, first, value.as_ref());
         let then = self.edge(&[], decision.yes, TokenStream::new(), then);
-        let otherwise = self.edge(&[], decision.no, before, otherwise);
+        let otherwise = self.edge(&[], decision.no, enter, otherwise);
         let joined = self.join(vec![then, otherwise], first, inner);
-        let text = decision.text;
-        quote!({ let (#variables, #no) = #text; #joined })
+        quote!({ #text #joined })
     }
 
     /// Describes both orders of two parts.
     fn any_order(&mut self, left: &Steps, right: &Steps) -> TokenStream {
         let state = state();
-        let mut results = BTreeSet::new();
-        inspected(left, &mut results);
-        inspected(right, &mut results);
-        let settlement = self.include(&results);
         let situation = self.situation.clone();
         let mut is_reachable = false;
         let orders = [(left, right), (right, left)].map(|(first, second)| {
             self.situation = situation.clone();
-            let (first, second) = (self.steps(first), self.steps(second));
+            let steps = self.within_scope(|describer| {
+                let (first, second) = (describer.steps(first), describer.steps(second));
+                quote!(#first #second)
+            });
             is_reachable |= !self.situation.is_unreachable;
             let end = settle(&self.situation, &situation);
-            quote!(&{ #first #second #end #state })
+            quote!(&{ #steps #end #state })
         });
-        self.situation = situation;
-        self.situation.is_empty = false;
+        self.situation = self.changed(situation);
         self.situation.is_unreachable = !is_reachable;
-        quote!({ #settlement ::efekt::__private::either(#(#orders),*) })
+        quote!(::efekt::__private::either(#(#orders),*))
     }
 
     /// Describes a block with a label.
     fn block(&mut self, scope: usize, steps: &Steps) -> TokenStream {
         let state = state();
         let first = self.pairs;
-        let mut results = BTreeSet::new();
-        inspected(steps, &mut results);
-        let mut target = self.situation.clone();
-        target = target.without_pairs(&target.pairs_of(&results));
-        target.is_empty = false;
+        let target = self.situation.clone();
         self.exits.push(Exits {
             scope,
             target: target.clone(),
             breaks: Some(Vec::new()),
             continues: None,
         });
-        let steps = self.steps(steps);
+        let steps = self.within_scope(|describer| describer.steps(steps));
         let breaks = self.exits.pop().and_then(|exits| exits.breaks);
         if breaks.as_ref().is_none_or(Vec::is_empty) {
             let variables = self.situation.variables(first);
             return quote!({ #steps #variables });
         }
         let end = settle(&self.situation, &target);
-        self.situation = target;
+        self.situation = self.changed(target);
         let (slots, arrivals) = arrive(breaks);
         quote!({
             #slots
@@ -672,9 +584,8 @@ impl<'a> Describer<'a> {
     }
 
     /// Describes the states in which a condition is true and false.
-    #[expect(clippy::too_many_lines, reason = "there is one arm for each condition")]
     fn condition(&mut self, condition: &Condition) -> Decision {
-        let (state, yes, no, other) = (state(), variable("yes"), variable("no"), variable("other"));
+        let (state, yes, no) = (state(), variable("yes"), variable("no"));
         let first = self.pairs;
         match condition {
             Condition::Evaluate(steps) => {
@@ -682,7 +593,7 @@ impl<'a> Describer<'a> {
                 let situation = std::mem::take(&mut self.situation);
                 let variables = situation.variables(first);
                 Decision {
-                    text: quote!({ #steps (#variables, #variables) }),
+                    text: (!steps.is_empty()).then(|| quote!({ #steps (#variables, #variables) })),
                     yes: situation.clone(),
                     no: situation,
                 }
@@ -695,73 +606,31 @@ impl<'a> Describer<'a> {
                     no: is_false,
                 } = self.condition(condition);
                 Decision {
-                    text: quote!({ let (#yes, #no) = #text; (#no, #yes) }),
+                    text: text.map(|text| quote!({ let (#yes, #no) = #text; (#no, #yes) })),
                     yes: is_false,
                     no: is_true,
                 }
             }
-            Condition::And(left, right) => {
-                let left = self.condition(left);
-                let inner = self.pairs;
-                self.situation = left.yes.clone();
-                let right = self.condition(right);
-                let variables = left.yes.variables(first);
-                let is_true = repack(&yes, &right.yes, inner, first);
-                let edges = [(left.no, first, &no), (right.no, inner, &other)];
-                let (is_false, situation) = self.join_values(edges, first, inner);
-                let (left, right_text) = (left.text, right.text);
-                Decision {
-                    text: quote!({
-                        let (#variables, #no) = #left;
-                        let (#yes, #other) = #right_text;
-                        (#is_true, #is_false)
-                    }),
-                    yes: right.yes,
-                    no: situation,
-                }
-            }
-            Condition::Or(left, right) => {
-                let left = self.condition(left);
-                let inner = self.pairs;
-                self.situation = left.no.clone();
-                let right = self.condition(right);
-                let variables = left.no.variables(first);
-                let is_false = repack(&no, &right.no, inner, first);
-                let edges = [(left.yes, first, &yes), (right.yes, inner, &other)];
-                let (is_true, situation) = self.join_values(edges, first, inner);
-                let (left, right_text) = (left.text, right.text);
-                Decision {
-                    text: quote!({
-                        let (#yes, #variables) = #left;
-                        let (#other, #no) = #right_text;
-                        (#is_true, #is_false)
-                    }),
-                    yes: situation,
-                    no: right.no,
-                }
-            }
+            Condition::And(left, right) => self.chain(left, right, true),
+            Condition::Or(left, right) => self.chain(left, right, false),
             Condition::After(steps, condition) => {
                 let steps = self.steps(steps);
                 let inner = self.pairs;
                 let decision = self.condition(condition);
-                let text = decision.text;
-                let is_true = repack(&yes, &decision.yes, inner, first);
-                let is_false = repack(&no, &decision.no, inner, first);
+                let is_true = repack(&yes, &decision, true, inner, first);
+                let is_false = repack(&no, &decision, false, inner, first);
+                let text = decision.text.map(|text| quote!(let (#yes, #no) = #text;));
                 Decision {
-                    text: if inner == first {
-                        quote!({ #steps #text })
-                    } else {
-                        quote!({ #steps let (#yes, #no) = #text; (#is_true, #is_false) })
-                    },
+                    text: (text.is_some() || !steps.is_empty())
+                        .then(|| quote!({ #steps #text (#is_true, #is_false) })),
                     ..decision
                 }
             }
             Condition::Succeeds { slot, place } => {
-                self.situation.is_empty = false;
                 let outcomes = place.call("outcomes", &[&state, slot]);
                 let text = if self.is_checked {
                     let checks = [&yes, &no]
-                        .map(|state| self.check(*place, "within_budget", state, Some(slot)));
+                        .map(|state| self.check(*place, "within_budget", Some(state), Some(slot)));
                     quote!({
                         let (#yes, #no) = #outcomes;
                         #(#checks;)*
@@ -770,10 +639,11 @@ impl<'a> Describer<'a> {
                 } else {
                     outcomes
                 };
+                let situation = std::mem::take(&mut self.situation);
                 Decision {
-                    text,
-                    yes: self.situation.clone(),
-                    no: std::mem::take(&mut self.situation),
+                    text: Some(text),
+                    yes: self.changed(situation.clone()),
+                    no: self.changed(situation),
                 }
             }
             Condition::Stored { result, position } => {
@@ -784,45 +654,7 @@ impl<'a> Describer<'a> {
                 success,
                 failure,
                 steps,
-            } => {
-                let mut results = BTreeSet::new();
-                inspected(steps, &mut results);
-                let mut target = self.situation.clone();
-                target = target.without_pairs(&target.pairs_of(&results));
-                target.is_empty = false;
-                for scope in [success, failure] {
-                    self.exits.push(Exits {
-                        scope: *scope,
-                        target: target.clone(),
-                        breaks: Some(Vec::new()),
-                        continues: None,
-                    });
-                }
-                let steps = self.steps(steps);
-                let unreachable = quote!(let #state = ::efekt::__private::unreachable(););
-                let mut arrive = || {
-                    let breaks = self.exits.pop().and_then(|exits| exits.breaks);
-                    let situation = if breaks.as_ref().is_none_or(Vec::is_empty) {
-                        Situation::unreachable()
-                    } else {
-                        target.clone()
-                    };
-                    let (slots, arrivals) = arrive(breaks);
-                    (slots, quote!({ #unreachable #arrivals #state }), situation)
-                };
-                let (failure_slots, failures, no) = arrive();
-                let (success_slots, successes, yes) = arrive();
-                Decision {
-                    text: quote!({
-                        #success_slots
-                        #failure_slots
-                        { #steps }
-                        (#successes, #failures)
-                    }),
-                    yes,
-                    no,
-                }
-            }
+            } => self.outcome_of(*success, *failure, steps),
             Condition::Matches(condition, reach) => {
                 let decision = self.condition(condition);
                 let Reach { success, failure } = reach;
@@ -830,12 +662,13 @@ impl<'a> Describer<'a> {
                 let others = [success, failure].map(|extent| *extent != Extent::Everything);
                 let (is_true, matching) = self.part(&decision, matched, first);
                 let (is_false, other) = self.part(&decision, others, first);
-                let text = decision.text;
+                let unreachable = || quote!(::efekt::__private::unreachable());
+                let is_true = is_true.unwrap_or_else(unreachable);
+                let is_false = is_false.unwrap_or_else(unreachable);
                 Decision {
-                    text: quote!({
-                        let (#yes, #no) = #text;
-                        (#is_true, #is_false)
-                    }),
+                    text: decision
+                        .text
+                        .map(|text| quote!({ let (#yes, #no) = #text; (#is_true, #is_false) })),
                     yes: matching,
                     no: other,
                 }
@@ -843,63 +676,141 @@ impl<'a> Describer<'a> {
         }
     }
 
+    /// Describes two conditions, of which the second one is evaluated only if the first one has a
+    /// certain value. Then the whole condition has the value of the second one, and the other value
+    /// otherwise.
+    fn chain(&mut self, left: &Condition, right: &Condition, is_and: bool) -> Decision {
+        let names = [variable("yes"), variable("no")];
+        let [continued, ended] = if is_and { [0, 1] } else { [1, 0] };
+        let side = |decision: &Decision, index: usize| {
+            let sides = [&decision.yes, &decision.no];
+            sides[index].clone()
+        };
+        let first = self.pairs;
+        let left = self.condition(left);
+        let inner = self.pairs;
+        self.situation = side(&left, continued);
+        let right = self.within_branch(|describer| describer.condition(right));
+
+        let mut patterns = names.clone().map(ToTokens::into_token_stream);
+        patterns[continued] = side(&left, continued).variables(first);
+        let [yes, no] = patterns;
+        let before = left
+            .text
+            .as_ref()
+            .map(|text| quote!(let (#yes, #no) = #text;));
+        let other = variable("other");
+        let mut patterns = names.clone();
+        patterns[ended] = other.clone();
+        let [yes, no] = patterns;
+        let after = right
+            .text
+            .as_ref()
+            .map(|text| quote!(let (#yes, #no) = #text;));
+
+        let last = repack(&names[continued], &right, is_and, inner, first);
+        let last = if side(&right, continued).is_unreachable && right.text.is_none() {
+            quote!(::efekt::__private::unreachable())
+        } else {
+            last
+        };
+        let edges = [
+            (side(&left, ended), first, left.text.as_ref(), &names[ended]),
+            (side(&right, ended), inner, right.text.as_ref(), &other),
+        ];
+        let edges = edges.map(|(situation, first, text, name)| Edge {
+            conditions: Vec::new(),
+            enter: text.map_or_else(TokenStream::new, |_| enter(&situation, first, name)),
+            text: TokenStream::new(),
+            situation,
+        });
+        let joined = self.within_branch(|describer| describer.join(edges.into(), first, inner));
+        let situation = std::mem::take(&mut self.situation);
+        let is_same = left.text.is_none() && right.text.is_none();
+        let mut values = [last, quote!({ #joined })];
+        let mut sides = [side(&right, continued), situation];
+        if !is_and {
+            values.reverse();
+            sides.reverse();
+        }
+        let [is_true, is_false] = values;
+        let [yes, no] = sides;
+        Decision {
+            text: (!is_same).then(|| quote!({ #before #after (#is_true, #is_false) })),
+            yes,
+            no,
+        }
+    }
+
+    /// Describes steps that leave one scope with a success, and another one with an error.
+    fn outcome_of(&mut self, success: usize, failure: usize, steps: &Steps) -> Decision {
+        let state = state();
+        let target = self.situation.clone();
+        for scope in [success, failure] {
+            self.exits.push(Exits {
+                scope,
+                target: target.clone(),
+                breaks: Some(Vec::new()),
+                continues: None,
+            });
+        }
+        let steps = self.within_scope(|describer| describer.steps(steps));
+        let unreachable = quote!(let #state = ::efekt::__private::unreachable(););
+        let mut arrive = || {
+            let breaks = self.exits.pop().and_then(|exits| exits.breaks);
+            let situation = if breaks.as_ref().is_none_or(Vec::is_empty) {
+                Situation::unreachable()
+            } else {
+                self.changed(target.clone())
+            };
+            let (slots, arrivals) = arrive(breaks);
+            (slots, quote!({ #unreachable #arrivals #state }), situation)
+        };
+        let (failure_slots, failures, no) = arrive();
+        let (success_slots, successes, yes) = arrive();
+        Decision {
+            text: Some(quote!({
+                #success_slots
+                #failure_slots
+                { #steps }
+                (#successes, #failures)
+            })),
+            yes,
+            no,
+        }
+    }
+
     /// Describes a condition that always has the same result.
     fn known(&mut self, is_true: bool) -> Decision {
-        let state = state();
-        let situation = std::mem::take(&mut self.situation);
-        if is_true {
-            Decision {
-                text: quote!((#state, ::efekt::__private::unreachable())),
-                yes: situation,
-                no: Situation::unreachable(),
-            }
-        } else {
-            Decision {
-                text: quote!((::efekt::__private::unreachable(), #state)),
-                yes: Situation::unreachable(),
-                no: situation,
-            }
+        let mut sides = [
+            std::mem::take(&mut self.situation),
+            Situation::unreachable(),
+        ];
+        if !is_true {
+            sides.reverse();
+        }
+        let [yes, no] = sides;
+        Decision {
+            text: None,
+            yes,
+            no,
         }
     }
 
     /// Describes whether a stored result is a success. This itself has no effect.
     fn inspect(&mut self, result: usize) -> Decision {
-        let state = state();
-        let text = match self.situation.knowledge(result) {
-            Knowledge::Outcome(is_success) => return self.known(is_success),
-            Knowledge::Nothing => quote!((#state, #state)),
-            Knowledge::Pair(pair) => {
-                let (success, failure) = (success(pair), failure(pair));
-                if self.situation.is_empty {
-                    quote!((#success, #failure))
-                } else {
-                    let sides = [success, failure];
-                    quote!((#(::efekt::__private::plus(&#state, &#sides)),*))
-                }
-            }
-        };
-        let mut yes = std::mem::take(&mut self.situation);
-        yes.is_empty &= !matches!(yes.knowledge(result), Knowledge::Pair(_));
-        let mut no = yes.clone();
-        yes.learn(result, true);
-        no.learn(result, false);
-        Decision { text, yes, no }
-    }
-
-    /// Joins two values that are in variables, as an expression.
-    fn join_values(
-        &mut self,
-        values: [(Situation, usize, &Ident); 2],
-        first: usize,
-        inner: usize,
-    ) -> (TokenStream, Situation) {
-        let edges = values.map(|(situation, first, variable)| Edge {
-            conditions: Vec::new(),
-            text: enter(&situation, first, variable),
-            situation,
-        });
-        let joined = self.join(edges.into(), first, inner);
-        (quote!({ #joined }), std::mem::take(&mut self.situation))
+        let link = self.situation.results.get(&result).copied();
+        let link = link.unwrap_or_else(|| Link::new(self.outcome()));
+        if let View::Known(is_success) = self.situation.view(link) {
+            return self.known(is_success);
+        }
+        self.situation.results.insert(result, link);
+        let situation = std::mem::take(&mut self.situation);
+        Decision {
+            text: None,
+            yes: situation.with(result, true),
+            no: situation.with(result, false),
+        }
     }
 
     /// Describes what a single iteration does if another one can follow.
@@ -927,9 +838,9 @@ impl<'a> Describer<'a> {
             let Decision { text, yes, .. } = self.condition(condition);
             let variables = yes.variables(first);
             self.situation = yes;
-            quote!(let (#variables, _) = #text;)
+            text.map(|text| quote!(let (#variables, _) = #text;))
         } else {
-            TokenStream::new()
+            None
         };
         let body = self.steps(body);
         let end = settle(&self.situation, &target);
@@ -951,17 +862,10 @@ impl<'a> Describer<'a> {
     }
 
     /// Describes a whole loop.
-    ///
-    /// What the loop inspects can matter in every iteration, so that nothing is known about it at the
-    /// beginning of an iteration, unless it is known before the loop.
     fn repeat(&mut self, iteration: &Loop) -> TokenStream {
         let Loop {
             scope, head, body, ..
         } = iteration;
-        let mut results = BTreeSet::new();
-        iteration.inspected(&mut results);
-        let settlement = self.include(&results);
-        self.situation.is_empty = false;
         let situation = self.situation.clone();
         self.exits.push(Exits {
             scope: *scope,
@@ -969,6 +873,9 @@ impl<'a> Describer<'a> {
             breaks: Some(Vec::new()),
             continues: None,
         });
+        let (branch, outer) = (self.branch, self.scope);
+        (self.branch, self.scope) = (self.pairs, self.pairs);
+        self.change(false);
         let (state, before, after) = (state(), variable("before"), variable("after"));
         let iteration = name_of_iteration(*scope);
         let count = if let Head::For(Some(count)) = head {
@@ -998,6 +905,7 @@ impl<'a> Describer<'a> {
                     quote!({ #enter #settlement #state })
                 };
                 self.situation = yes;
+                let text = text.unwrap_or_else(|| quote!((#state, #state)));
                 let head = quote!(let (#variables, #after) = #text;);
                 (head, end, no.is_unreachable)
             }
@@ -1005,13 +913,13 @@ impl<'a> Describer<'a> {
         };
         let is_jump = |kind: &Kind| matches!(kind, Kind::Jump(_));
         let body = (self.is_checked || any(body, is_jump)).then(|| self.steps(body));
+        (self.branch, self.scope) = (branch, outer);
         let breaks = self.exits.pop().and_then(|exits| exits.breaks);
-        self.situation = situation;
+        self.situation = self.changed(situation);
         self.situation.is_unreachable = is_endless && breaks.as_ref().is_none_or(Vec::is_empty);
         let (slots, arrivals) = arrive(breaks);
         quote!({
             #slots
-            #settlement
             let #before = #state;
             let #state = ::efekt::__private::within(&#before, &#iteration, &#count);
             #head
@@ -1021,15 +929,6 @@ impl<'a> Describer<'a> {
             #state
         })
     }
-}
-
-/// What remains known where several ways meet.
-struct Plan {
-    /// The new pair that tells them apart.
-    pair: Option<usize>,
-    /// What each way knows about the result with this pair.
-    sides: Vec<Knowledge>,
-    situation: Situation,
 }
 
 /// Describes a single iteration of a loop and of every loop in it, beginning with the inner ones.
@@ -1042,78 +941,33 @@ fn describe_iterations(kind: &Kind, uses: &Uses, text: &mut TokenStream) {
     }
 }
 
-/// Joins the current states of several ways, as statements and a value.
-fn join_as_state(edges: &[Edge], plan: &Plan) -> TokenStream {
-    let (state, joined) = (state(), variable("joined"));
-    let values = edges.iter().map(|edge| {
-        let Edge {
-            text, situation, ..
-        } = edge;
-        let settlement = settle(situation, &plan.situation);
-        quote!({ #text #settlement #state })
-    });
-    let values: Vec<_> = values.collect();
-    if let [first, second] = &*values
-        && edges.iter().all(|edge| edge.conditions.is_empty())
-    {
-        return quote!(::efekt::__private::either(&#first, &#second));
-    }
-    let values = edges.iter().zip(&values).map(|(edge, value)| {
-        let conditions = &edge.conditions;
-        quote! {
-            #(#conditions)*
-            let #joined = ::efekt::__private::either(&#joined, &#value);
-        }
-    });
-    let values: TokenStream = values.collect();
-    quote! {
-        let #joined = ::efekt::__private::unreachable();
-        #values
-        #joined
-    }
-}
-
-/// The sum of a state and of some pairs, each of which can have either outcome.
-fn sum(state: Option<&Ident>, pairs: &BTreeSet<usize>) -> Option<TokenStream> {
-    let state = state.map(|state| quote!(#state));
-    let sum = pairs.iter().fold(state, |sum, pair| {
-        let (success, failure) = (success(*pair), failure(*pair));
-        let either = quote!(::efekt::__private::either(&#success, &#failure));
-        Some(match sum {
-            Some(sum) => quote!(::efekt::__private::plus(&#sum, &#either)),
-            None => either,
-        })
-    });
-    sum.filter(|_| !pairs.is_empty())
-}
-
-/// Adds the pairs to the current state that are not known at another place.
-fn settle(situation: &Situation, target: &Situation) -> TokenStream {
-    let state = state();
-    let pairs = situation.pairs();
-    let others = pairs.difference(&target.pairs()).copied().collect();
-    let total = sum((!situation.is_empty).then_some(&state), &others);
-    total.map_or_else(TokenStream::new, |total| quote!(let #state = #total;))
-}
-
-/// Takes a value apart that contains the variables of a situation.
-fn enter(situation: &Situation, first: usize, value: &impl ToTokens) -> TokenStream {
-    if situation.is_unreachable {
+/// Declares the variables of a situation, unless there is no value because the current ones are right.
+fn declare(situation: &Situation, first: usize, value: Option<&TokenStream>) -> TokenStream {
+    let Some(value) = value.filter(|_| !situation.is_unreachable) else {
         return TokenStream::new();
-    }
+    };
     let variables = situation.variables(first);
     quote!(let #variables = #value;)
 }
 
-/// Turns a value of an inner scope into one of an outer scope, which can contain more pairs.
-fn repack(variable: &Ident, situation: &Situation, inner: usize, outer: usize) -> TokenStream {
-    let (before, after) = (situation.variables(inner), situation.variables(outer));
-    let has_others = situation.pairs().range(outer..inner).next().is_some();
-    if has_others {
-        quote!({ let #before = #variable; #after })
-    } else {
-        quote!(#variable)
+/// Turns one side of an inner decision into a value for an outer scope, which can contain more pairs.
+fn repack(
+    variable: &Ident,
+    decision: &Decision,
+    is_true: bool,
+    inner: usize,
+    outer: usize,
+) -> TokenStream {
+    let situation = if is_true { &decision.yes } else { &decision.no };
+    let after = situation.variables(outer);
+    if decision.text.is_none() {
+        return after;
     }
+    if situation.pairs.range(outer..inner).next().is_none() {
+        return variable.to_token_stream();
+    }
+    let before = situation.variables(inner);
+    quote!({ let #before = #variable; #after })
 }
 
 /// Whether nothing follows these steps. If this returns `false`, nobody knows.

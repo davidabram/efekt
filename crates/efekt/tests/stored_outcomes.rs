@@ -305,6 +305,118 @@ fn a_moved_or_copied_result_has_one_outcome() {
     }
 }
 
+/// The outcome of one result decides that of another one, so whoever knows one knows both.
+#[test]
+fn results_that_depend_on_each_other_have_one_outcome() {
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 0..=0))];
+        both_are_used {
+            let result = batch().await;
+            let other: Result<u8, u8> = match result { Ok(_) => Ok(1), Err(()) => Err(1) };
+            if result.is_ok() { let _ = save(1).await; }
+            if other.is_err() { return Err(()); }
+            result
+        }
+        the_opposite {
+            let result = batch().await;
+            let other: Result<u8, u8> = if result.is_ok() { Err(1) } else { Ok(1) };
+            if other.is_err() { let _ = save(1).await; }
+            result
+        }
+        with_an_effect {
+            let result = batch().await;
+            let other: Result<u8, u8> = if result.is_ok() { let _ = save(1).await; Ok(1) } else { Err(1) };
+            result?;
+            if other.is_err() { return Ok(1); }
+            result
+        }
+    }
+    check! {
+        (on_ok(Read = between(1, 4)), on_err(Read = exactly(4)))
+        [Some((1..=4, 0..=0)), Some((4..=4, 0..=0))];
+        an_outcome_with_more_reasons {
+            let result = batch().await;
+            let other = match result { Ok(0) => Ok(2), Ok(_) => Err(()), Err(()) => Ok(1) };
+            let _ = result;
+            other
+        }
+        in_a_branch {
+            let result = batch().await;
+            if chosen().await == Ok(true) {
+                let other = match result { Ok(0) => Ok(2), Ok(_) => Err(()), Err(()) => Ok(1) };
+                return other;
+            }
+            if result.is_ok() { Err(()) } else { Ok(1) }
+        }
+    }
+}
+
+/// An operation follows only if another one has succeeded, or if it has failed.
+#[test]
+fn an_operation_depends_on_the_outcome_of_another_one() {
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4), Write = at_most(1)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 0..=1))];
+        written_after_a_success {
+            let read = batch().await;
+            let written = if read.is_ok() { save(1).await } else { Ok(()) };
+            written?;
+            read
+        }
+        inspected_in_the_other_order {
+            let read = batch().await;
+            let written = if let Ok(sum) = read { save(sum).await } else { Ok(()) };
+            let sum = read?;
+            written?;
+            Ok(sum)
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(2, 8)))
+        [Some((4..=4, 0..=0)), Some((2..=8, 0..=0))];
+        read_again_after_an_error {
+            let first = batch().await;
+            let second = if first.is_ok() { Ok(1) } else { batch().await };
+            second?;
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = between(1, 4), Write = between(1, 2)), on_err(Read = between(1, 4), Write = between(1, 2)))
+        [Some((1..=4, 1..=2)), Some((1..=4, 1..=2))];
+        with_an_effect_for_a_part_of_the_outcomes {
+            let flag = chosen().await == Ok(true);
+            let first = if flag { save(1).await } else { Ok(()) };
+            let read = batch().await;
+            if read.is_err() {
+                match first { Ok(()) => { let _ = save(1).await; } Err(()) => {} }
+            } else {
+                let _ = save(1).await;
+            }
+            if chosen().await == Ok(true) { Ok(1) } else { Err(()) }
+        }
+    }
+}
+
+/// Neither result decides the other one, but a condition is about both.
+#[test]
+fn a_condition_can_be_about_several_results() {
+    check! {
+        (on_ok(Read = exactly(8)), on_err(Read = between(2, 8)))
+        [Some((8..=8, 0..=0)), Some((2..=8, 0..=0))];
+        both { let first = batch().await; let second = batch().await; if first.is_ok() && second.is_ok() { return first; } second?; first }
+        either { let first = batch().await; let second = batch().await; if first.is_err() || second.is_err() { return Err(()); } first }
+        a_part_of_an_outcome {
+            let first = batch().await;
+            let second = batch().await;
+            if first.is_ok() && matches!(second, Ok(0..=2)) {}
+            second?;
+            first
+        }
+    }
+}
+
 #[test]
 fn a_name_refers_to_the_innermost_variable() {
     check! {
@@ -492,10 +604,13 @@ fn each_iteration_has_its_own_result() {
     check! {
         (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
         declared_before { let result = batch().await; for _ in 0..2 { let _ = result; } result }
+        inspected_within { let result = batch().await; for _ in 0..2 { result?; } result }
+        inspected_by_the_loop { let result = batch().await; while result.is_err() { return result; } result }
+        inspected_and_left { let result = batch().await; for _ in 0..2 { if result.is_ok() { break; } } result }
     }
     check! {
         (Read = between(1, 4)) FORWARDED;
-        inspected_within { let result = batch().await; for _ in 0..2 { result?; } result }
+        not_followed_by_a_question_mark { let result = batch().await; for _ in 0..2 { if result.is_err() { break; } } result.and_then(Ok) }
     }
     check! {
         (on_ok(Read = exactly(16)), on_err(Read = between(2, 16)))

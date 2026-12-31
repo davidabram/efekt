@@ -1,6 +1,6 @@
 //! What a function does, as far as its contract is concerned.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use proc_macro2::Ident;
 use syn::Attribute;
@@ -204,26 +204,6 @@ impl Condition {
             }
         }
     }
-
-    /// Adds the stored results whose outcome matters for this condition or within it.
-    fn inspected(&self, results: &mut BTreeSet<usize>) {
-        match self {
-            Self::Stored { result, .. } => {
-                results.insert(*result);
-            }
-            Self::Not(condition) | Self::Matches(condition, _) => condition.inspected(results),
-            Self::After(steps, condition) => {
-                inspected(steps, results);
-                condition.inspected(results);
-            }
-            Self::And(left, right) | Self::Or(left, right) => {
-                left.inspected(results);
-                right.inspected(results);
-            }
-            Self::Evaluate(steps) | Self::Outcome { steps, .. } => inspected(steps, results),
-            Self::Known(_) | Self::Succeeds { .. } => {}
-        }
-    }
 }
 
 impl Kind {
@@ -258,44 +238,6 @@ impl Kind {
 
     fn any(&self, predicate: fn(&Self) -> bool) -> bool {
         predicate(self) || self.parts().into_iter().any(|steps| any(steps, predicate))
-    }
-
-    /// Adds the stored results whose outcome matters anywhere within this step.
-    pub fn inspected(&self, results: &mut BTreeSet<usize>) {
-        match self {
-            Self::Copy { from, .. } => {
-                results.insert(*from);
-            }
-            Self::If(condition, ..) | Self::Select(condition, _) => condition.inspected(results),
-            Self::Loop(iteration) => iteration.head.inspected(results),
-            _ => {}
-        }
-        for steps in self.parts() {
-            inspected(steps, results);
-        }
-    }
-}
-
-impl Head {
-    fn inspected(&self, results: &mut BTreeSet<usize>) {
-        if let Self::While(condition) = self {
-            condition.inspected(results);
-        }
-    }
-}
-
-impl Loop {
-    /// Adds the stored results whose outcome matters anywhere within this loop.
-    pub fn inspected(&self, results: &mut BTreeSet<usize>) {
-        self.head.inspected(results);
-        inspected(&self.body, results);
-    }
-}
-
-/// Adds the stored results whose outcome matters anywhere within these steps.
-pub fn inspected(steps: &Steps, results: &mut BTreeSet<usize>) {
-    for Step { kind, .. } in steps {
-        kind.inspected(results);
     }
 }
 

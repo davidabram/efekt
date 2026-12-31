@@ -387,55 +387,29 @@ note: required by a bound in `efekt::__private::can_succeed`
     | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
-error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<4>>`, but may occur `Times<6>`
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<3>` and `Times<4>`
    --> tests/ui/graded_stored_outcomes.rs:152:5
     |
 152 |     result
     |     ^^^^^^ the function can return `Ok` here
     |
-    = help: the trait `grade::outcome::AllowedOnSuccess<Read, Exactly<Times<4>>, Times<6>>` is not implemented for `grade::count::Greater`
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<3>, Times<4>>` is not implemented for `grade::count::Greater`
     = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
     = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-    = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
-help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
    --> src/grade/outcome.rs
     |
-    | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
     |
-    | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<2>, Times<4>>>, Times<4>, Times<6>>, ())` to implement `grade::outcome::CanSucceed`
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<2>, Times<4>>>, Times<3>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
     | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
-
-error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<2>, Times<4>>`, but may occur `Times<6>`
-   --> tests/ui/graded_stored_outcomes.rs:152:5
-    |
-152 |     result
-    |     ^^^^^^ the function can return `Err` here
-    |
-    = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<2>, Times<4>>, Times<6>>` is not implemented for `grade::count::Greater`
-    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
-    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
-help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
-   --> src/grade/outcome.rs
-    |
-    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-    |
-    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<2>, Times<4>>>, Times<3>, Times<6>>, ())` to implement `grade::outcome::CanFail`
-note: required by a bound in `efekt::__private::can_fail`
-   --> src/grade/outcome.rs
-    |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
-    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
    --> tests/ui/graded_stored_outcomes.rs:162:16

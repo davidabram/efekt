@@ -16,6 +16,7 @@
 mod bindings;
 mod description;
 mod iterations;
+mod joins;
 mod outcomes;
 mod situation;
 mod steps;

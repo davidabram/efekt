@@ -64,27 +64,30 @@ async fn remembered() -> Result<u32, ()> {
     if is_ok { Ok(1) } else { Err(()) }
 }
 
-/// What a loop learns about a result from before the loop is forgotten at its end.
+/// The effects of a loop are the same for every outcome of a result from before the loop.
 #[effect]
 #[requires(Store)]
-#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+#[effects(on_ok(Read = exactly(6)), on_err(Read = between(1, 4)))]
 async fn inspected_in_a_loop() -> Result<u32, ()> {
     let result = batch().await;
     for _ in 0..2 {
-        result?;
+        if result.is_ok() {
+            let _ = env.store().read().await;
+        }
     }
     result
 }
 
-/// If several outcomes depend on each other, only the one that matters first is followed.
+/// The effects of a branch belong to the outcome that decides about it, but not to those of the
+/// operations in it as well.
 #[effect]
 #[requires(Store)]
-#[effects(on_ok(Read = exactly(4)), on_err(Read = between(2, 8)))]
+#[effects(on_ok(Read = exactly(8)), on_err(Read = between(1, 8)))]
 async fn dependent() -> Result<u32, ()> {
     let first = batch().await;
-    let second = if first.is_ok() { Ok(1) } else { batch().await };
-    second?;
-    first
+    let second = if first.is_ok() { batch().await } else { Err(()) };
+    first?;
+    second
 }
 
 /// Someone else introduces another variable with the same name.
