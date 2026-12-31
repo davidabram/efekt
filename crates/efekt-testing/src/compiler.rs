@@ -52,6 +52,19 @@ pub const REASONS: [&str; 14] = [
     "only allowed inside `async`",
 ];
 
+/// What the compiler reports about calls of a function whose contract it has rejected, because it does
+/// not know their types.
+const CONSEQUENCE: &str = "found for type `!`";
+
+/// Removes errors that only follow from a rejected contract. The rejection itself always remains.
+fn remove_consequences(errors: &mut Vec<(usize, String)>) {
+    let is_rejection =
+        |(_, message): &(usize, String)| REASONS.iter().any(|reason| message.contains(reason));
+    if errors.iter().any(is_rejection) {
+        errors.retain(|error| is_rejection(error) || !error.1.contains(CONSEQUENCE));
+    }
+}
+
 /// Why nothing is known about a program. This never counts as a rejection.
 #[derive(Debug)]
 pub enum Failure {
@@ -277,6 +290,7 @@ impl Compiler {
                 let (start, index) = starts[position];
                 errors[index].push((line - start, message.to_owned()));
             }
+            errors.iter_mut().for_each(remove_consequences);
         }
     }
 
@@ -517,4 +531,29 @@ fn error(message: &str) -> Option<(usize, &str)> {
     let (location, text) = message.split_once(": error")?;
     let line = location.rsplit(':').nth(1)?.parse().ok()?;
     Some((line, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONSEQUENCE, REASONS, remove_consequences};
+
+    #[test]
+    fn only_a_rejection_can_have_consequences() {
+        let consequence = (
+            7,
+            format!("[E0599]: no method named `unwrap_or` {CONSEQUENCE}"),
+        );
+        let other = (8, "[E0308]: mismatched types".to_owned());
+
+        let mut errors = vec![consequence.clone()];
+        remove_consequences(&mut errors);
+        assert_eq!(errors, std::slice::from_ref(&consequence));
+
+        for reason in REASONS {
+            let rejection = (3, reason.to_owned());
+            let mut errors = vec![consequence.clone(), other.clone(), rejection.clone()];
+            remove_consequences(&mut errors);
+            assert_eq!(errors, [other.clone(), rejection]);
+        }
+    }
 }
