@@ -109,6 +109,10 @@ fn a_stored_result_is_matched() {
         }
         by_wildcard { let result = batch().await; match result { Ok(value) => Ok(value), _ => Err(()) } }
         with_a_name { let result = batch().await; match result { failed @ Err(_) => failed, other => other } }
+        with_a_name_for_everything {
+            let result = batch().await;
+            match result { other => { if other.is_err() { return other; } Ok(other?) } }
+        }
         with_a_guard {
             let result = batch().await;
             match result { Ok(value) if value > 4 => Ok(value), Ok(_) => Ok(4), Err(()) => Err(()) }
@@ -130,6 +134,23 @@ fn a_stored_result_is_matched() {
         (on_ok(Read = between(1, 4)), on_err(Read = exactly(4)))
         [Some((1..=4, 0..=0)), Some((4..=4, 0..=0))];
         inverted { let result = batch().await; match result { Ok(_) => Err(()), Err(()) => Ok(0) } }
+    }
+}
+
+/// The compiler can check such a variable only in a statement after the one that introduces it.
+#[test]
+fn a_name_from_a_pattern_is_inspected_in_the_same_statement() {
+    check! {
+        (Read = between(1, 4)) FORWARDED;
+        by_a_match { let result = batch().await; match result { other => match other { Ok(_) => other, Err(()) => Err(()) } } }
+        by_a_method { let result = batch().await; match result { other => other.map(|sum| sum + 1) } }
+    }
+    check! {
+        (on_ok(Read = between(1, 4)), on_err(Read = between(1, 4))) FORWARDED;
+        by_a_condition { let result = batch().await; if let other = result && other.is_ok() { return other; } Err(()) }
+        by_a_match_with_outcomes { let result = batch().await; match result { other => match other { Ok(_) => other, Err(()) => Err(()) } } }
+        by_a_method_with_outcomes { let result = batch().await; match result { other => other.map(|sum| sum + 1) } }
+        by_a_macro { let result = batch().await; if let other = result && matches!(other, Ok(_)) { return other; } Err(()) }
     }
 }
 

@@ -34,7 +34,7 @@ use syn::{
     Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
-use self::bindings::{Bindings, Reliance, Stored};
+use self::bindings::{Bindings, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
@@ -282,8 +282,10 @@ struct Tracer {
     bindings: Bindings,
     /// The results that the current block has stored.
     stored: Vec<usize>,
-    /// The statement of the current block that is described.
-    statement: usize,
+    /// The block and the statement in it that is described.
+    position: Position,
+    /// The number of blocks so far.
+    blocks: usize,
     /// Statements that belong before others in the current block.
     insertions: Vec<(usize, Stmt)>,
     /// What the names in the current block have to refer to.
@@ -311,9 +313,6 @@ impl Tracer {
             self.block(body);
         }
         self.push(Kind::CanEnd(Ending::Either, end));
-        let companions = self.bindings.companions.iter();
-        let companions = companions.map(|name| bindings::no_companion(name));
-        body.stmts.splice(0..0, companions);
     }
 
     fn report(&mut self, error: Error) {
@@ -405,8 +404,10 @@ impl Tracer {
             std::mem::take(&mut self.proofs),
             std::mem::take(&mut self.insertions),
             std::mem::take(&mut self.stored),
-            self.statement,
+            self.position,
         );
+        self.blocks += 1;
+        self.position = (self.blocks, 0);
         let names = self.bindings.len();
         self.bindings.enter(block);
         describe(self, &mut block.stmts);
@@ -419,7 +420,7 @@ impl Tracer {
             block.stmts.insert(index, statement);
         }
         let proofs;
-        (proofs, self.insertions, self.stored, self.statement) = outer;
+        (proofs, self.insertions, self.stored, self.position) = outer;
         std::mem::replace(&mut self.proofs, proofs).insert(block);
     }
 
@@ -427,10 +428,10 @@ impl Tracer {
     fn statements(&mut self, statements: &mut [Stmt], has_end: bool) {
         let last = statements.len().saturating_sub(1);
         for (index, statement) in statements.iter_mut().enumerate() {
-            self.statement = index;
+            self.position.1 = index;
             self.statement(statement, has_end && index == last);
         }
-        self.statement = statements.len();
+        self.position.1 = statements.len();
     }
 
     fn statement(&mut self, statement: &mut Stmt, is_last: bool) {
@@ -519,6 +520,7 @@ impl Tracer {
             result: self.bindings.number(),
             is_reference: preview.is_reference,
             companion: None,
+            origin: None,
         };
         if self.bindings.relevant.contains(&stored.result) {
             self.result(value, Sink::Store(stored.result));
@@ -532,12 +534,12 @@ impl Tracer {
     /// Introduces the variable of the current statement, which holds this result.
     fn name(&mut self, name: &Ident, mut stored: Stored) {
         stored.companion = None;
+        stored.origin = None;
         if self.bindings.is_ambiguous(name) {
             let number = self.bindings.number();
             stored.companion = Some(number);
-            self.bindings.companions.insert(name.unraw().to_string());
             let companion = bindings::companion(name, number);
-            self.insertions.push((self.statement + 1, companion));
+            self.insertions.push((self.position.1 + 1, companion));
         }
         self.bindings.store(name, Some(stored));
     }
@@ -556,7 +558,36 @@ impl Tracer {
                 #[allow(clippy::all, clippy::pedantic, clippy::restriction, unreachable_code, unused)]
                 if false { #evidence }
             };
-            self.insertions.push((self.statement, statement));
+            self.insertions.push((self.position.1, statement));
+        }
+    }
+
+    /// The stored result that an expression refers to, if evidence about the variable is possible.
+    ///
+    /// Evidence comes in front of the statement, where a pattern in it has not introduced any
+    /// variable yet.
+    fn provable(&self, expression: &Expr) -> Option<Stored> {
+        let stored = self.bindings.find(expression)?;
+        (stored.origin != Some(self.position)).then_some(stored)
+    }
+
+    /// The stored result that a pattern can give another name to, with evidence for its own name.
+    fn source(&self, value: &Expr) -> Option<(Stored, TokenStream)> {
+        let stored = self.bindings.find(value)?;
+        let evidence = bindings::evidence(value, stored, Reliance::Name);
+        Some((stored, evidence))
+    }
+
+    /// Adds the variables of a pattern within a statement.
+    fn introduce(&mut self, pattern: &mut Pat, source: Option<&(Stored, TokenStream)>) {
+        let stored = source.map(|(stored, _)| Stored {
+            companion: None,
+            origin: Some(self.position),
+            ..*stored
+        });
+        let is_stored = self.bindings.introduce(pattern, stored);
+        if let Some((_, evidence)) = source.filter(|_| is_stored) {
+            self.require(evidence);
         }
     }
 
@@ -627,10 +658,10 @@ impl Tracer {
                 self.branch(condition, then, otherwise);
             }
             Expr::Let(condition) => {
-                let value = self.bindings.find(&condition.expr);
+                let value = self.source(&condition.expr);
                 self.expression(&mut condition.expr);
                 self.pattern(&mut condition.pat);
-                self.bindings.introduce(&mut condition.pat, value);
+                self.introduce(&mut condition.pat, value.as_ref());
             }
             Expr::Loop(iteration) => {
                 let label = iteration.label.as_ref();
@@ -810,10 +841,10 @@ impl Tracer {
             return Condition::Evaluate(self.part(|tracer| tracer.expression(expression)));
         }
         if let Expr::Let(ExprLet { pat, expr, .. }) = expression {
-            let value = self.bindings.find(expr);
+            let value = self.source(expr);
             if let Some(condition) = self.match_outcome(pat, expr) {
                 self.expressions += 1;
-                self.bindings.introduce(pat, value);
+                self.introduce(pat, value.as_ref());
                 return condition;
             }
         }
@@ -879,7 +910,7 @@ impl Tracer {
     /// Describes a `match`, whose value goes into the sink if there is one.
     fn selection(&mut self, selection: &mut ExprMatch, sink: Option<Sink>) {
         let ExprMatch { expr, arms, .. } = selection;
-        let value = self.bindings.find(expr);
+        let value = self.source(expr);
         let patterns = arms
             .iter()
             .map(|arm| (&arm.pat, arm.attrs.iter().any(capture::is_condition)));
@@ -899,7 +930,7 @@ impl Tracer {
             self.with_conditions(&*attrs, |tracer| {
                 steps = tracer.part(|tracer| {
                     tracer.with_names(|tracer| {
-                        tracer.bindings.introduce(pat, value);
+                        tracer.introduce(pat, value.as_ref());
                         if let Pat::Guard(PatGuard { pat, guard, .. }) = pat {
                             tracer.pattern(pat);
                             tracer.guard(guard);
@@ -1353,6 +1384,39 @@ mod tests {
             log!(r = 1);
             r
         })));
+    }
+
+    /// Such an attribute can add other items, which can have any name.
+    #[test]
+    fn an_unknown_attribute_hides_every_name() {
+        let known = |item: TokenStream| {
+            let body = parse_quote!({ let r = load().await; { #item r } });
+            outcome_calls(body).contains(&"outcomes".to_owned())
+        };
+        assert!(known(quote!(
+            #[allow(unused)]
+            #[cfg(test)]
+            fn helper() {}
+        )));
+        assert!(known(quote!(
+            #[doc = "text"]
+            mod helper {}
+        )));
+        assert!(!known(quote!(
+            #[derive(Debug)]
+            struct Helper;
+        )));
+        assert!(!known(quote!(
+            #[generate]
+            fn helper() {}
+        )));
+        assert!(!known(quote!(
+            #[cfg_attr(test, generate)]
+            use std::fmt;
+        )));
+        assert!(!known(quote!(
+            extern crate core;
+        )));
     }
 
     #[test]

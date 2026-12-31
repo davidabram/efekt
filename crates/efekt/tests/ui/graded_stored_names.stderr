@@ -1,43 +1,43 @@
 error[E0659]: `matches` is ambiguous
-   --> tests/ui/graded_stored_names.rs:283:12
+   --> tests/ui/graded_stored_names.rs:305:12
     |
-283 |         if matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+305 |         if matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^^^^^ ambiguous name
     |
     = note: ambiguous because of a conflict between a `macro_rules` name and a non-`macro_rules` name from another module
 note: `matches` could refer to the macro defined here
-   --> tests/ui/graded_stored_names.rs:272:5
+   --> tests/ui/graded_stored_names.rs:294:5
     |
-272 | /     macro_rules! matches {
-273 | |         ($value:expr, $pattern:pat) => {
-274 | |             !::core::matches!($value, $pattern)
-275 | |         };
-276 | |     }
+294 | /     macro_rules! matches {
+295 | |         ($value:expr, $pattern:pat) => {
+296 | |             !::core::matches!($value, $pattern)
+297 | |         };
+298 | |     }
     | |_____^
 note: `matches` could also refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:278:5
+   --> tests/ui/graded_stored_names.rs:300:5
     |
-278 |     #[effect]
+300 |     #[effect]
     |     ^^^^^^^^^
     = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0659]: `__efekt_matches` is ambiguous
-   --> tests/ui/graded_stored_names.rs:295:12
+   --> tests/ui/graded_stored_names.rs:317:12
     |
-295 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+317 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^ ambiguous name
     |
     = note: ambiguous because of a conflict between a name from a glob import and an outer scope during import or macro resolution
 note: `__efekt_matches` could refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:290:5
+   --> tests/ui/graded_stored_names.rs:312:5
     |
-290 |     #[effect]
+312 |     #[effect]
     |     ^^^^^^^^^
     = help: consider adding an explicit import of `__efekt_matches` to disambiguate
 note: `__efekt_matches` could also refer to the macro imported here
-   --> tests/ui/graded_stored_names.rs:295:12
+   --> tests/ui/graded_stored_names.rs:317:12
     |
-295 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
+317 |         if std::matches!(result, Ok(_)) { Ok(1) } else { Err(()) }
     |            ^^^^^^^^^^^^
     = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -684,156 +684,37 @@ note: required by a bound in `efekt::__private::can_fail`
     | pub fn can_fail<S: CanFail>(_: &State<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
-error[E0277]: cannot tell which variable this name refers to
-   --> tests/ui/graded_stored_names.rs:187:25
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
+   --> tests/ui/graded_stored_names.rs:188:25
     |
-187 |     function!(confused, result);
-    |                         ^^^^^^ a macro introduces another variable with the same name
+188 |     function!(confused, result);
+    |                         ^^^^^^ the function can return `Ok` here
     |
-    = help: the trait `efekt::stored::Belongs<2>` is not implemented for fn item `fn() {confused::{closure#0}::{closure#0}::__efekt_companion_result}`
-    = note: give one of the variables another name
-note: required by a bound in `efekt::__private::is_companion`
-   --> src/stored.rs
-    |
-    | pub fn is_companion<const NUMBER: usize, C: Belongs<NUMBER>>(_: &C) {}
-    |                                             ^^^^^^^^^^^^^^^ required by this bound in `is_companion`
-
-error[E0277]: cannot tell which variable this name refers to
-   --> tests/ui/graded_stored_names.rs:203:17
-    |
-189 |     macro_rules! inverted_function {
-...
-203 |                 result
-    |                 ^^^^^^ a macro introduces another variable with the same name
-...
-208 |     inverted_function!(moved, result);
-    |     --------------------------------- in this macro invocation
-    |
-    = note: give one of the variables another name
-help: the trait `Belongs<5>` is not implemented for `efekt::__private::Companion<3>`
-      but trait `Belongs<3>` is implemented for it
-   --> src/stored.rs
-    |
-    | impl<const NUMBER: usize> Belongs<NUMBER> for Companion<NUMBER> {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-note: required by a bound in `efekt::__private::is_companion`
-   --> src/stored.rs
-    |
-    | pub fn is_companion<const NUMBER: usize, C: Belongs<NUMBER>>(_: &C) {}
-    |                                             ^^^^^^^^^^^^^^^ required by this bound in `is_companion`
-
-error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>`, but may occur `Times<4>`
-   --> tests/ui/graded_stored_names.rs:201:33
-    |
-189 |     macro_rules! inverted_function {
-...
-201 |                 let $variable = load().await;
-    |                                 ^^^^^^^-----
-    |                                 |      |
-    |                                 |      required by a bound introduced by this call
-    |                                 exceeds the budget for `Read`
-...
-208 |     inverted_function!(moved, result);
-    |     --------------------------------- in this macro invocation
-    |
-    = help: the trait `grade::flow::AllowedBy<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<4>>` is not implemented for `grade::count::Greater`
-    = note: an operation in a loop counts for every iteration
-help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
-   --> src/grade/flow.rs
-    |
-    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-    |
-    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `Times<4>` to implement `grade::flow::Within<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>`
-    = note: required for `(Occurs<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<3>, Times<4>>, ()), (grade::flow::Here, ())>`
-    = note: required for `grade::flow::State<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<3>, Times<4>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-   --> src/grade/flow.rs
-    |
-    | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-    | where
-    |     State<S>: Allows<G, I>,
-    |               ^^^^^^^^^^^^ required by this bound in `within_budget`
-
-error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>`, but may occur `Times<3>`
-   --> tests/ui/graded_stored_names.rs:201:33
-    |
-189 |     macro_rules! inverted_function {
-...
-201 |                 let $variable = load().await;
-    |                                 ^^^^^^^-----
-    |                                 |      |
-    |                                 |      required by a bound introduced by this call
-    |                                 exceeds the budget for `Read`
-...
-208 |     inverted_function!(moved, result);
-    |     --------------------------------- in this macro invocation
-    |
-    = help: the trait `grade::flow::AllowedBy<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<3>>` is not implemented for `grade::count::Greater`
-    = note: an operation in a loop counts for every iteration
-help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
-   --> src/grade/flow.rs
-    |
-    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
-    |
-    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `Times<3>` to implement `grade::flow::Within<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>`
-    = note: required for `(Occurs<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<2>, Times<3>>, ()), (grade::flow::Here, ())>`
-    = note: required for `grade::flow::State<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<2>, Times<3>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-   --> src/grade/flow.rs
-    |
-    | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-    | where
-    |     State<S>: Allows<G, I>,
-    |               ^^^^^^^^^^^^ required by this bound in `within_budget`
-
-error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<4>`
-   --> tests/ui/graded_stored_names.rs:203:17
-    |
-189 |     macro_rules! inverted_function {
-...
-203 |                 result
-    |                 ^^^^^^ the function can return `Ok` here
-...
-208 |     inverted_function!(moved, result);
-    |     --------------------------------- in this macro invocation
-    |
-    = help: the trait `grade::outcome::AllowedOnSuccess<Read, Exactly<Times<2>>, Times<4>>` is not implemented for `grade::count::Greater`
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
     = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
-    = note: an effect that only `on_err(...)` lists is declared as `Exactly<Times<0>>` on success
-help: the following other types implement trait `grade::outcome::AllowedOnSuccess<L, B, Max>`
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
    --> src/grade/outcome.rs
     |
-    | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Less {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
     |
-    | impl<L: ?Sized, B, Max> AllowedOnSuccess<L, B, Max> for Equal {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<3>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanSucceed`
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
     | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
-error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<3>`
-   --> tests/ui/graded_stored_names.rs:203:17
+error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
+   --> tests/ui/graded_stored_names.rs:188:25
     |
-189 |     macro_rules! inverted_function {
-...
-203 |                 result
-    |                 ^^^^^^ the function can return `Err` here
-...
-208 |     inverted_function!(moved, result);
-    |     --------------------------------- in this macro invocation
+188 |     function!(confused, result);
+    |                         ^^^^^^ the function can return `Err` here
     |
-    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<3>>` is not implemented for `grade::count::Greater`
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
     = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
     = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
@@ -845,7 +726,125 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
     |
     | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<2>, Times<3>>, ())` to implement `grade::outcome::CanFail`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Exactly<Times<1>>>, Times<1>, Times<2>>, ())` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Between<Times<3>, Times<4>>`, but occurs between `Times<2>` and `Times<4>`
+   --> tests/ui/graded_stored_names.rs:204:17
+    |
+190 |     macro_rules! inverted_function {
+...
+204 |                 result
+    |                 ^^^^^^ the function can return `Ok` here
+...
+209 |     inverted_function!(moved, result);
+    |     --------------------------------- in this macro invocation
+    |
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Between<Times<3>, Times<4>>, Times<2>, Times<4>>` is not implemented for `grade::count::Greater`
+    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<3>, Times<4>>, Between<Times<2>, Times<3>>>, Times<2>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<2>, Times<3>>`, but may occur `Times<4>`
+   --> tests/ui/graded_stored_names.rs:204:17
+    |
+190 |     macro_rules! inverted_function {
+...
+204 |                 result
+    |                 ^^^^^^ the function can return `Err` here
+...
+209 |     inverted_function!(moved, result);
+    |     --------------------------------- in this macro invocation
+    |
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<2>, Times<3>>, Times<4>>` is not implemented for `grade::count::Greater`
+    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<3>, Times<4>>, Between<Times<2>, Times<3>>>, Times<2>, Times<4>>, ())` to implement `grade::outcome::CanFail`
+note: required by a bound in `efekt::__private::can_fail`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    |                    ^^^^^^^ required by this bound in `can_fail`
+
+error[E0277]: effect count mismatch on success: `Read` is declared as `Between<Times<3>, Times<4>>`, but occurs between `Times<2>` and `Times<4>`
+   --> tests/ui/graded_stored_names.rs:224:30
+    |
+211 |     macro_rules! matching_function {
+...
+224 |                     other => other,
+    |                              ^^^^^ the function can return `Ok` here
+...
+230 |     matching_function!(matched, result);
+    |     ----------------------------------- in this macro invocation
+    |
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Between<Times<3>, Times<4>>, Times<2>, Times<4>>` is not implemented for `grade::count::Greater`
+    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<3>, Times<4>>, Between<Times<2>, Times<3>>>, Times<2>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<2>, Times<3>>`, but may occur `Times<4>`
+   --> tests/ui/graded_stored_names.rs:224:30
+    |
+211 |     macro_rules! matching_function {
+...
+224 |                     other => other,
+    |                              ^^^^^ the function can return `Err` here
+...
+230 |     matching_function!(matched, result);
+    |     ----------------------------------- in this macro invocation
+    |
+    = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<2>, Times<3>>, Times<4>>` is not implemented for `grade::count::Greater`
+    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+    = note: an effect that only `on_ok(...)` lists is declared as `Exactly<Times<0>>` on error
+help: the following other types implement trait `grade::outcome::AllowedOnFailure<L, B, Max>`
+   --> src/grade/outcome.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedOnFailure<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Between<Times<3>, Times<4>>, Between<Times<2>, Times<3>>>, Times<2>, Times<4>>, ())` to implement `grade::outcome::CanFail`
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
@@ -853,55 +852,55 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0034]: multiple applicable items in scope
-   --> tests/ui/graded_stored_names.rs:245:19
+   --> tests/ui/graded_stored_names.rs:267:19
     |
-245 |         if result.is_ok() { Ok(1) } else { Err(()) }
+267 |         if result.is_ok() { Ok(1) } else { Err(()) }
     |                   ^^^^^ multiple `is_ok` found
     |
     = note: candidate #1 is defined in an impl of the trait `efekt::__private::Methods` for the type `Result<T, E>`
 note: candidate #2 is defined in an impl of the trait `Lie` for the type `Result<u32, ()>`
-   --> tests/ui/graded_stored_names.rs:221:9
+   --> tests/ui/graded_stored_names.rs:243:9
     |
-221 |         fn is_ok(self) -> bool {
+243 |         fn is_ok(self) -> bool {
     |         ^^^^^^^^^^^^^^^^^^^^^^
 help: disambiguate the method for candidate #1
     |
-240 -     #[effect]
-240 +     efekt::__private::Methods::is_ok(#[effect])
+262 -     #[effect]
+262 +     efekt::__private::Methods::is_ok(#[effect])
     |
 help: disambiguate the method for candidate #2
     |
-240 -     #[effect]
-240 +     Lie::is_ok(#[effect])
+262 -     #[effect]
+262 +     Lie::is_ok(#[effect])
     |
 
 error[E0034]: multiple applicable items in scope
-   --> tests/ui/graded_stored_names.rs:253:19
+   --> tests/ui/graded_stored_names.rs:275:19
     |
-253 |         if result.is_err() {
+275 |         if result.is_err() {
     |                   ^^^^^^ multiple `is_err` found
     |
     = note: candidate #1 is defined in an impl of the trait `efekt::__private::Methods` for the type `Result<T, E>`
 note: candidate #2 is defined in an impl of the trait `Lie` for the type `Result<u32, ()>`
-   --> tests/ui/graded_stored_names.rs:225:9
+   --> tests/ui/graded_stored_names.rs:247:9
     |
-225 |         fn is_err(self) -> bool {
+247 |         fn is_err(self) -> bool {
     |         ^^^^^^^^^^^^^^^^^^^^^^^
 help: disambiguate the method for candidate #1
     |
-248 -     #[effect]
-248 +     efekt::__private::Methods::is_err(#[effect])
+270 -     #[effect]
+270 +     efekt::__private::Methods::is_err(#[effect])
     |
 help: disambiguate the method for candidate #2
     |
-248 -     #[effect]
-248 +     Lie::is_err(#[effect])
+270 -     #[effect]
+270 +     Lie::is_err(#[effect])
     |
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
-   --> tests/ui/graded_stored_names.rs:264:9
+   --> tests/ui/graded_stored_names.rs:286:9
     |
-264 |         result.map(|value| value + 1)
+286 |         result.map(|value| value + 1)
     |         ^^^^^^^^^^-------------------
     |         |         |
     |         |         required by a bound introduced by this call
@@ -926,9 +925,9 @@ note: required by a bound in `efekt::__private::can_succeed`
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
-   --> tests/ui/graded_stored_names.rs:264:9
+   --> tests/ui/graded_stored_names.rs:286:9
     |
-264 |         result.map(|value| value + 1)
+286 |         result.map(|value| value + 1)
     |         ^^^^^^^^^^-------------------
     |         |         |
     |         |         required by a bound introduced by this call
@@ -954,7 +953,7 @@ note: required by a bound in `efekt::__private::can_fail`
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0080]: evaluation panicked: `Ok` is not the variant of `core::result::Result` here
-   --> tests/ui/graded_stored_names.rs:311:13
+   --> tests/ui/graded_stored_names.rs:333:13
     |
-311 |             Ok(_) => Result::Ok(1),
+333 |             Ok(_) => Result::Ok(1),
     |             ^^ evaluation of `variants::swapped::{closure#0}::{closure#0}::_` failed here

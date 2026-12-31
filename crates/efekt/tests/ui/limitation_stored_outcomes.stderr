@@ -173,21 +173,31 @@ note: required by a bound in `efekt::__private::can_succeed`
    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
-error[E0277]: cannot tell which variable this name refers to
+error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
    --> tests/ui/limitation_stored_outcomes.rs:99:13
     |
  91 | macro_rules! function {
 ...
  99 |             result
-    |             ^^^^^^ a macro introduces another variable with the same name
+    |             ^^^^^^ the function can return `Ok` here
 ...
 104 | function!(ambiguous, result);
     | ---------------------------- in this macro invocation
     |
-    = help: the trait `efekt::stored::Belongs<1>` is not implemented for fn item `fn() {__efekt_companion_result}`
-    = note: give one of the variables another name
-note: required by a bound in `efekt::__private::is_companion`
-   --> src/stored.rs
+    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<4>>, Times<1>, Times<4>>` is not implemented for `grade::count::Greater`
+    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+    = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+   --> src/grade/outcome.rs
     |
-    | pub fn is_companion<const NUMBER: usize, C: Belongs<NUMBER>>(_: &C) {}
-    |                                             ^^^^^^^^^^^^^^^ required by this bound in `is_companion`
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<4>>, Between<Times<1>, Times<4>>>, Times<1>, Times<4>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+   --> src/grade/outcome.rs
+    |
+    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    |                       ^^^^^^^^^^ required by this bound in `can_succeed`

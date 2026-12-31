@@ -215,10 +215,13 @@ impl Tracer {
         let is_inert = |argument: &Expr| {
             matches!(argument, Expr::Closure(_) | Expr::Path(_)) && attributes(argument).is_empty()
         };
+        let is_variable = self.bindings.find(&call.receiver).is_some();
+        let is_provable = self.provable(&call.receiver).is_some();
         if name == "as_ref" {
-            return call.args.is_empty() && self.bindings.find(&call.receiver).is_some();
+            return call.args.is_empty() && is_provable;
         }
         methods.contains(&&*name)
+            && is_variable == is_provable
             && call.args.iter().all(is_inert)
             && !self.preview(&call.receiver).is_reference
     }
@@ -298,6 +301,7 @@ impl Tracer {
                         result: usize::MAX,
                         is_reference: value.is_reference,
                         companion: None,
+                        origin: None,
                     });
                     tracer.bindings.store(name, stored);
                 }
@@ -316,14 +320,7 @@ impl Tracer {
             return;
         }
         if let Some(stored) = self.bindings.find(expression) {
-            let place = Place::of(expression);
-            let reliance = match sink {
-                Sink::Branch { .. } => Evidence::Pattern,
-                Sink::Return | Sink::Propagate(_) | Sink::Store(_) => Evidence::Name,
-            };
-            self.rely(expression, stored, reliance);
-            self.expression(expression);
-            self.inspect(stored.result, sink, place);
+            self.variable(expression, stored, sink);
             return;
         }
         match expression {
@@ -411,6 +408,23 @@ impl Tracer {
         }
     }
 
+    /// Describes a variable that holds a result, and what happens with it.
+    fn variable(&mut self, expression: &mut Expr, stored: Stored, sink: Sink) {
+        let place = Place::of(expression);
+        let reliance = match sink {
+            Sink::Branch { .. } if self.provable(expression).is_none() => {
+                self.expression(expression);
+                self.deliver(None, sink, place);
+                return;
+            }
+            Sink::Branch { .. } => Evidence::Pattern,
+            Sink::Return | Sink::Propagate(_) | Sink::Store(_) => Evidence::Name,
+        };
+        self.rely(expression, stored, reliance);
+        self.expression(expression);
+        self.inspect(stored.result, sink, place);
+    }
+
     /// Describes what follows from the outcome of a stored result.
     fn inspect(&mut self, result: usize, sink: Sink, place: Place) {
         let Some(position) = self.bindings.inspect(result) else {
@@ -447,7 +461,7 @@ impl Tracer {
             Expr::Macro(invocation) => {
                 let path = invocation.mac.path.clone();
                 let Matches { mut value, pattern } = Matches::of(&invocation.mac)?;
-                self.bindings.find(&value)?;
+                self.provable(&value)?;
                 let count = self.expressions;
                 let condition = self.match_outcome(&pattern, &mut value)?;
                 self.expressions = count;
@@ -463,7 +477,7 @@ impl Tracer {
             "is_err" => false,
             _ => return None,
         };
-        let stored = self.bindings.find(&call.receiver)?;
+        let stored = self.provable(&call.receiver)?;
         if !call.args.is_empty() {
             return None;
         }

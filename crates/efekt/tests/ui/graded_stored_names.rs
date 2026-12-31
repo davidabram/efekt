@@ -169,7 +169,8 @@ mod shadowed {
 mod macros {
     use super::{HasStore, Read, Store, effect, load};
 
-    /// `result` in the argument is not the variable of the macro.
+    /// `result` in the argument is not the variable of the macro. The functions that perform `load` twice
+    /// have the contract that would be right for the outcome of the second time.
     macro_rules! function {
         ($name:ident, $variable:ident) => {
             #[effect]
@@ -190,7 +191,7 @@ mod macros {
         ($name:ident, $variable:ident) => {
             #[effect]
             #[requires(Store)]
-            #[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(1)))]
+            #[effects(on_ok(Read = between(3, 4)), on_err(Read = between(2, 3)))]
             pub async fn $name() -> Result<u32, ()> {
                 let result = load().await;
                 let $variable = match result {
@@ -206,6 +207,27 @@ mod macros {
     }
 
     inverted_function!(moved, result);
+
+    macro_rules! matching_function {
+        ($name:ident, $variable:ident) => {
+            #[effect]
+            #[requires(Store)]
+            #[effects(on_ok(Read = between(3, 4)), on_err(Read = between(2, 3)))]
+            pub async fn $name() -> Result<u32, ()> {
+                let result = load().await;
+                let result = match result {
+                    Ok(_) => Err(()),
+                    Err(()) => Ok(1),
+                };
+                let $variable = load().await;
+                match result {
+                    other => other,
+                }
+            }
+        };
+    }
+
+    matching_function!(matched, result);
 }
 
 /// Methods of a trait that come before the ones of `Result`.

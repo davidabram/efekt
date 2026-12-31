@@ -18,13 +18,13 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Block, Expr, ExprPath, ExprReference, ExprUnary, FnArg, GenericParam, Item, Macro, Pat,
-    PatGuard, PatIdent, Path, Result, Signature, Stmt, Token, UnOp, UseTree, parse_quote,
+    Attribute, Block, Expr, ExprPath, ExprReference, ExprUnary, FnArg, GenericParam, Item, Macro,
+    Pat, PatGuard, PatIdent, Path, Result, Signature, Stmt, Token, UnOp, UseTree, parse_quote,
 };
 
 use super::attributes;
 use super::steps::Uses;
-use crate::names;
+use crate::{capture, names};
 
 /// A variable that holds a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,12 +35,18 @@ pub struct Stored {
     pub is_reference: bool,
     /// The number of the companion, if the name alone does not tell which variable it refers to.
     pub companion: Option<usize>,
+    /// The statement that introduces the variable by a pattern, and can use it itself.
+    pub origin: Option<Position>,
 }
+
+/// A statement, as the number of its block and its position there.
+pub type Position = (usize, usize);
 
 /// A name that can be used at the current place.
 struct Name {
     /// Nothing if only the compiler knows the name, which can then be any.
     text: Option<String>,
+    context: Option<String>,
     stored: Option<Stored>,
 }
 
@@ -58,8 +64,6 @@ pub struct Bindings {
     pub uses: Uses,
     /// The number of uses so far.
     position: usize,
-    /// The names of the variables that have a companion.
-    pub companions: BTreeSet<String>,
 }
 
 impl Bindings {
@@ -103,6 +107,7 @@ impl Bindings {
     fn hide(&mut self, name: Option<&Ident>) {
         self.names.push(Name {
             text: name.map(|name| name.unraw().to_string()),
+            context: name.and_then(context),
             stored: None,
         });
     }
@@ -113,6 +118,9 @@ impl Bindings {
             let Stmt::Item(item) = statement else {
                 continue;
             };
+            if !attributes_of(item).is_some_and(|attributes| attributes.iter().all(is_inert)) {
+                self.hide(None);
+            }
             match item {
                 Item::Const(item) => self.hide(Some(&item.ident)),
                 Item::Enum(_)
@@ -154,13 +162,16 @@ impl Bindings {
     }
 
     /// Adds the variables of a pattern. If it is only a name, it can stand for a stored result.
-    pub fn introduce(&mut self, pattern: &mut Pat, value: Option<Stored>) {
+    ///
+    /// Returns whether it does.
+    pub fn introduce(&mut self, pattern: &mut Pat, value: Option<Stored>) -> bool {
         let whole = whole_value(pattern).cloned();
         let stored = whole.filter(|name| value.is_some() && !self.is_ambiguous(name));
         self.visit_pat_mut(pattern);
-        if let Some(name) = stored {
-            self.store(&name, value);
+        if let Some(name) = &stored {
+            self.store(name, value);
         }
+        stored.is_some()
     }
 
     /// Adds a variable that holds a result.
@@ -180,10 +191,15 @@ impl Bindings {
             Expr::Group(group) => self.find(&group.expr),
             Expr::Paren(parentheses) => self.find(&parentheses.expr),
             Expr::Path(path) => {
-                let name = plain_name(path)?.unraw().to_string();
+                let name = plain_name(path)?;
+                let text = name.unraw().to_string();
                 let mut names = self.names.iter().rev();
-                let is_same = |other: &&Name| other.text.as_ref().is_none_or(|text| *text == name);
-                names.find(is_same)?.stored
+                let is_same =
+                    |other: &&Name| other.text.as_ref().is_none_or(|other| *other == text);
+                let innermost = names.find(is_same)?;
+                innermost
+                    .stored
+                    .filter(|_| innermost.context == context(name))
             }
             Expr::Reference(ExprReference {
                 mutability: None,
@@ -239,6 +255,54 @@ impl VisitMut for Bindings {
     }
 
     fn visit_expr_mut(&mut self, _: &mut Expr) {}
+}
+
+/// The attributes of an item that declares nothing but what it says.
+fn attributes_of(item: &Item) -> Option<&[Attribute]> {
+    Some(match item {
+        Item::Const(item) => &item.attrs,
+        Item::Enum(item) => &item.attrs,
+        Item::Fn(item) => &item.attrs,
+        Item::Impl(item) => &item.attrs,
+        Item::Macro(item) if item.ident.is_some() => &item.attrs,
+        Item::Mod(item) => &item.attrs,
+        Item::Static(item) => &item.attrs,
+        Item::Struct(item) => &item.attrs,
+        Item::Trait(item) => &item.attrs,
+        Item::Type(item) => &item.attrs,
+        Item::Union(item) => &item.attrs,
+        Item::Use(item) => &item.attrs,
+        _ => return None,
+    })
+}
+
+/// Whether an attribute certainly adds no other item next to its own one.
+fn is_inert(attribute: &Attribute) -> bool {
+    let names = [
+        "allow",
+        "cfg",
+        "deny",
+        "deprecated",
+        "doc",
+        "expect",
+        "forbid",
+        "inline",
+        "must_use",
+        "warn",
+    ];
+    names.iter().any(|name| capture::is_named(attribute, name))
+}
+
+/// A hint which macro has written a name, if any.
+///
+/// The compiler distinguishes names that look the same but come from different macros, and prints a
+/// number for that before the position of a name. It does not promise to do so. Therefore this only
+/// decides whether it is worth to follow a variable. The proof that a name refers to a certain variable
+/// is always the companion of the variable.
+fn context(name: &Ident) -> Option<String> {
+    let span = format!("{:?}", name.span());
+    let number = span.strip_prefix('#')?.split(' ').next()?;
+    Some(number.to_owned())
 }
 
 /// The name that a pattern gives to the whole value, if nothing can change the variable.
@@ -301,18 +365,6 @@ fn name_of(expression: &Expr) -> Option<&Ident> {
 fn companion_of(name: &Ident) -> Ident {
     let span = Span::call_site().resolved_at(name.span());
     format_ident!("__efekt_companion_{}", name.unraw(), span = span)
-}
-
-/// Introduces something with the name of a companion that is not one.
-///
-/// Unlike a variable, an item can be used wherever something has its name. So if no companion can be
-/// used, the compiler complains about this item, with a message that explains the reason.
-pub fn no_companion(name: &str) -> Stmt {
-    let companion = format_ident!("__efekt_companion_{name}");
-    parse_quote! {
-        #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
-        fn #companion() {}
-    }
 }
 
 /// Introduces the companion of a variable.
