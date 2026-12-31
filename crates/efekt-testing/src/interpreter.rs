@@ -6,10 +6,10 @@
 use std::fmt::Write as _;
 
 use crate::Program;
-use crate::contract::Contract;
+use crate::contract::{Contract, Notation};
 use crate::program::{
-    CONDITIONS, Combination, Condition, Expression, Handling, Hidden, LABELS, Operation, Pair,
-    Range, Spelling, Target, Wrapper,
+    Arm, CONDITIONS, Combination, Condition, Conversion, Expression, Fallible, Handling, Hidden,
+    LABELS, Operation, Pair, Part, Pattern, Range, Spelled, Spelling, Target, Wrapper,
 };
 
 /// How an execution ends.
@@ -30,6 +30,8 @@ pub struct Execution {
     pub outcome: Outcome,
     /// The effects that occur, as indices into [`LABEL_NAMES`](crate::program::LABEL_NAMES).
     pub trace: Vec<usize>,
+    /// The number of effects so far whenever the execution waits, and could be dropped.
+    pub suspensions: Vec<usize>,
     /// Whether it used all decisions of the script, and answered the others with no.
     pub is_cut_off: bool,
 }
@@ -55,6 +57,9 @@ impl Execution {
         };
         for label in &self.trace {
             let _ = write!(text, "{label}");
+        }
+        for length in &self.suspensions {
+            let _ = write!(text, " {length}");
         }
         text
     }
@@ -116,6 +121,9 @@ pub struct Ignorance {
     pub loops: bool,
     /// Either operand of a compound assignment can come first, whatever its type is.
     pub orders: bool,
+    /// A result that has been stored or changed can have either outcome. If the contract makes no
+    /// difference between the outcomes, this holds for every pattern and for `Ok` and `Err` as well.
+    pub outcomes: bool,
 }
 
 /// The number of executions that are imagined for each kind of ignorance.
@@ -185,8 +193,13 @@ struct Machine<'a> {
     script: &'a [bool],
     position: usize,
     trace: Vec<usize>,
+    suspensions: Vec<usize>,
     /// The variables of the loops around the current expression.
     variables: Vec<i64>,
+    /// The values that the patterns around the current expression bind.
+    values: Vec<i64>,
+    /// The results that are stored around the current expression.
+    results: Vec<Result<i64, i64>>,
     ignorance: Ignorance,
     /// The contracts of the functions, if [`Ignorance::calls`] is set.
     contracts: &'a [Contract],
@@ -199,7 +212,10 @@ impl<'a> Machine<'a> {
             script,
             position: 0,
             trace: Vec::new(),
+            suspensions: Vec::new(),
             variables: Vec::new(),
+            values: Vec::new(),
+            results: Vec::new(),
             ignorance: Ignorance::default(),
             contracts: &[],
         }
@@ -215,6 +231,7 @@ impl<'a> Machine<'a> {
         let execution = Execution {
             outcome,
             trace: self.trace,
+            suspensions: self.suspensions,
             is_cut_off: self.position > DECISIONS,
         };
         (execution, self.position)
@@ -251,6 +268,7 @@ impl<'a> Machine<'a> {
             Operation::Cached | Operation::Flush => (&[], false),
         };
         self.trace.extend(effects);
+        self.suspensions.push(self.trace.len());
         if (can_fail || self.ignorance.calls) && self.decide() {
             Err(self.progress())
         } else {
@@ -262,27 +280,41 @@ impl<'a> Machine<'a> {
         if !self.ignorance.calls {
             return self.start(function);
         }
-        for (label, bound) in self.contracts[function].0.into_iter().enumerate() {
+        let is_greatest: [bool; LABELS] = std::array::from_fn(|_| self.decide());
+        let value = i64::from(self.decide()) + i64::from(self.decide());
+        let result = if self.decide() { Err(value) } else { Ok(value) };
+        let contract = &self.contracts[function];
+        let bounds = match result {
+            Ok(_) => &contract.success,
+            Err(_) => &contract.failure,
+        };
+        for (label, (bound, is_greatest)) in bounds.iter().zip(is_greatest).enumerate() {
             let (least, greatest) = bound.range();
-            let count = if self.decide() {
+            let count = if is_greatest {
                 greatest.min(least + UNLIMITED)
             } else {
                 least
             };
             self.trace.extend(std::iter::repeat_n(label, count));
         }
-        let value = i64::from(self.decide()) + i64::from(self.decide());
-        Ok(if self.decide() { Err(value) } else { Ok(value) })
+        Ok(result)
     }
 
     fn start(&mut self, function: usize) -> Result<Result<i64, i64>, Panicked> {
         let mut total = 0;
         let variables = std::mem::take(&mut self.variables);
+        let values = std::mem::take(&mut self.values);
+        let results = std::mem::take(&mut self.results);
         let result = self.statements(&self.program.functions[function], &mut total);
+        let result = result.and_then(|()| match self.program.result(function) {
+            Some(result) => self.resolve(result, &mut total),
+            None => Ok(Ok(total)),
+        });
         self.variables = variables;
+        self.values = values;
+        self.results = results;
         match result {
-            Ok(()) => Ok(Ok(total)),
-            Err(Jump::Return(result)) => Ok(result),
+            Ok(result) | Err(Jump::Return(result)) => Ok(result),
             Err(Jump::Panic) => Err(Panicked),
             Err(Jump::Break(..) | Jump::Continue(_)) => {
                 unreachable!("the generator only refers to scopes that exist")
@@ -305,6 +337,163 @@ impl<'a> Machine<'a> {
             (Combination::Zip, Ok(value)) => self.call(second)?.map(|other| value * 2 + other),
             (_, result) => result,
         })
+    }
+
+    /// Whether the function knows what `Ok` and `Err` are.
+    fn knows_names(&self) -> bool {
+        let contract = self.contracts.last();
+        contract.is_none_or(|contract| contract.notation != Notation::Flat)
+    }
+
+    /// The outcome of a result, unless it could be any.
+    fn doubt(&mut self, result: Result<i64, i64>) -> Result<i64, i64> {
+        if self.ignorance.outcomes && self.decide() {
+            flip(result)
+        } else {
+            result
+        }
+    }
+
+    /// Evaluates an expression whose value is a `Result`.
+    fn resolve(
+        &mut self,
+        expression: &Fallible,
+        total: &mut i64,
+    ) -> Result<Result<i64, i64>, Jump> {
+        match expression {
+            Fallible::Operate(operation) => Ok(self.operate(*operation)),
+            Fallible::Call(function) | Fallible::Pass(function) => Ok(self.call(*function)?),
+            Fallible::Combine(combination, first, second) => {
+                Ok(self.combine(*combination, *first, *second)?)
+            }
+            Fallible::Construct(spelled, is_success, value) => {
+                let value = self.evaluate(value, total)?;
+                let result = if *is_success { Ok(value) } else { Err(value) };
+                Ok(match spelled {
+                    Spelled::Short | Spelled::Enum | Spelled::Core | Spelled::Std
+                        if self.knows_names() =>
+                    {
+                        result
+                    }
+                    _ => self.doubt(result),
+                })
+            }
+            Fallible::Match(value, arms) => {
+                let value = self.resolve(value, total)?;
+                self.select(value, arms, total, Self::resolve)
+            }
+            Fallible::If(condition, then, otherwise) => {
+                let is_met = self.is_met(condition, total)?;
+                self.resolve(if is_met { then } else { otherwise }, total)
+            }
+            Fallible::Block(statements, value) => {
+                self.statements(statements, total)?;
+                self.resolve(value, total)
+            }
+            Fallible::Store(result, statements, value) => {
+                let result = self.resolve(result, total)?;
+                let depth = self.results.len();
+                self.results.push(result);
+                let value = self
+                    .statements(statements, total)
+                    .and_then(|()| self.resolve(value, total));
+                self.results.truncate(depth);
+                value
+            }
+            Fallible::Stored => {
+                let result = self.results.last().copied();
+                Ok(self.doubt(result.unwrap_or(Ok(0))))
+            }
+            Fallible::Convert(conversion, value) => {
+                let result = self.resolve(value, total)?;
+                let check = |value: i64| {
+                    if value % 2 == 0 {
+                        Ok(value)
+                    } else {
+                        Err(value)
+                    }
+                };
+                Ok(match conversion {
+                    Conversion::Map => result.map(|value| value + 1),
+                    Conversion::MapErr => result.map_err(|error| error + 1),
+                    Conversion::Inspect => result,
+                    Conversion::AndThen => self.doubt(result.and_then(check)),
+                    Conversion::OrElse => self.doubt(result.or_else(check)),
+                    Conversion::Same | Conversion::Macro => self.doubt(result),
+                    Conversion::Flip => self.doubt(flip(result)),
+                })
+            }
+            Fallible::Leave(jump) => match self.evaluate(jump, total) {
+                Err(jump) => Err(jump),
+                Ok(_) => unreachable!("the generator only uses expressions without a value"),
+            },
+        }
+    }
+
+    /// Evaluates the first arm that matches a result.
+    fn select<T, V>(
+        &mut self,
+        result: Result<i64, i64>,
+        arms: &[Arm<T>],
+        total: &mut i64,
+        evaluate: impl Fn(&mut Self, &T, &mut i64) -> Result<V, Jump>,
+    ) -> Result<V, Jump> {
+        for (index, arm) in arms.iter().enumerate() {
+            let Arm {
+                pattern,
+                guard,
+                body,
+            } = arm;
+            let is_last = self.ignorance.outcomes && index + 1 == arms.len();
+            if !self.matches(*pattern, result) && !is_last {
+                continue;
+            }
+            let (values, results) = (self.values.len(), self.results.len());
+            self.values.push(result.unwrap_or_else(|error| error));
+            self.results.push(result);
+            if !matches!(
+                pattern,
+                Pattern::Variant(_, _, Part::Bound, _) | Pattern::Either
+            ) {
+                self.values.pop();
+            }
+            if !matches!(pattern, Pattern::Variant(_, _, _, true) | Pattern::Name) {
+                self.results.pop();
+            }
+            let is_met = match guard {
+                Some(guard) => self.is_positive(guard, total),
+                None => Ok(true),
+            };
+            let value = match is_met {
+                Ok(true) => Some(evaluate(self, body, total)),
+                Ok(false) => None,
+                Err(jump) => Some(Err(jump)),
+            };
+            self.values.truncate(values);
+            self.results.truncate(results);
+            if let Some(value) = value {
+                return value;
+            }
+        }
+        unreachable!("the generator only writes exhaustive arms")
+    }
+
+    /// Whether a pattern matches a result. Nobody has to know that who does not know the value.
+    fn matches(&mut self, pattern: Pattern, result: Result<i64, i64>) -> bool {
+        let Pattern::Variant(spelled, is_success, part, _) = pattern else {
+            return true;
+        };
+        let result = match spelled {
+            Spelled::Alias | Spelled::Renamed => self.doubt(result),
+            _ if self.knows_names() => result,
+            _ => self.doubt(result),
+        };
+        let value = match result {
+            Ok(value) if is_success => value,
+            Err(error) if !is_success => error,
+            _ => return false,
+        };
+        part != Part::Few || self.test((0..=2).contains(&value))
     }
 
     fn statements(&mut self, statements: &[Expression], total: &mut i64) -> Result<(), Jump> {
@@ -415,6 +604,41 @@ impl<'a> Machine<'a> {
             | Expression::Repeat(..)
             | Expression::Until(..) => self.repeat(expression, total),
             Expression::Variable => Ok(self.variables.last().copied().unwrap_or_default()),
+            Expression::Bound => Ok(self.values.last().copied().unwrap_or_default()),
+            Expression::Propagate(value) => match self.resolve(value, total)? {
+                Ok(value) => Ok(value),
+                Err(error) => Err(Jump::Return(Err(error))),
+            },
+            Expression::Ignore(value) => Ok(self.resolve(value, total)?.unwrap_or(0)),
+            Expression::Exit(value) => {
+                let result = self.resolve(value, total)?;
+                Err(Jump::Return(result))
+            }
+            Expression::Judge(value, arms) => {
+                let value = self.resolve(value, total)?;
+                self.select(value, arms, total, Self::evaluate)
+            }
+            Expression::Require(spelled, is_success, part, value, alternative) => {
+                let result = self.resolve(value, total)?;
+                if self.matches(
+                    Pattern::Variant(*spelled, *is_success, *part, false),
+                    result,
+                ) {
+                    return Ok(match part {
+                        Part::Bound => result.unwrap_or_else(|error| error),
+                        Part::Any | Part::Few => 0,
+                    });
+                }
+                let alternative = self.resolve(alternative, total)?;
+                Err(Jump::Return(alternative))
+            }
+            Expression::Replace(value) => {
+                let result = self.resolve(value, total)?;
+                if let Some(stored) = self.results.last_mut() {
+                    *stored = result;
+                }
+                Ok(0)
+            }
             Expression::Branch(condition, then, otherwise) => {
                 let is_met = self.is_met(condition, total)?;
                 self.evaluate(if is_met { then } else { otherwise }, total)
@@ -507,6 +731,14 @@ impl<'a> Machine<'a> {
             Condition::Decide => Ok(self.decide()),
             Condition::Known(value) => Ok(*value),
             Condition::Positive(value) | Condition::Let(value) => self.is_positive(value, total),
+            Condition::Matches(pattern, value) => {
+                let result = self.resolve(value, total)?;
+                Ok(self.matches(*pattern, result))
+            }
+            Condition::Succeeds(value) => {
+                let result = self.resolve(value, total)?;
+                Ok(self.test(result.is_ok()))
+            }
             Condition::Not(condition) => Ok(!self.is_met(condition, total)?),
             Condition::And(left, right) => {
                 Ok(self.is_met(left, total)? && self.is_met(right, total)?)
@@ -628,6 +860,13 @@ impl<'a> Machine<'a> {
             }
             _ => unreachable!("this expression is no loop"),
         }
+    }
+}
+
+fn flip(result: Result<i64, i64>) -> Result<i64, i64> {
+    match result {
+        Ok(value) => Err(value),
+        Err(error) => Ok(error),
     }
 }
 

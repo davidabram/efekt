@@ -46,6 +46,7 @@ pub struct Script {
     decisions: RefCell<Vec<bool>>,
     position: Cell<usize>,
     trace: RefCell<Vec<u8>>,
+    suspensions: RefCell<Vec<usize>>,
 }
 
 impl Script {
@@ -69,6 +70,7 @@ impl Script {
         decisions.resize(used, false);
         while decisions.pop_if(|decision| *decision).is_some() {}
         self.trace.take();
+        self.suspensions.take();
         decisions.last_mut().map(|last| *last = true).is_some()
     }
 }
@@ -110,6 +112,13 @@ pub fn array([left, right]: [i64; 2]) -> i64 { left * 2 + right }
 pub fn range(Range { start, end }: Range<i64>) -> i64 { start * 2 + end }
 pub fn table(value: i64) -> [i64; 2] { [value * 2, value * 2 + 1] }
 
+pub type Numbers = Result<i64, i64>;
+pub use core::result::Result::{Err as Bad, Ok as Good};
+pub mod swapped { pub use core::result::Result::{Err as Ok, Ok as Err}; }
+pub fn success(value: i64) -> Result<i64, i64> { Ok(value) }
+pub fn failure(error: i64) -> Result<i64, i64> { Err(error) }
+pub fn same(result: Result<i64, i64>) -> Result<i64, i64> { result }
+pub fn flip(result: Result<i64, i64>) -> Result<i64, i64> { match result { Ok(value) => Err(value), Err(error) => Ok(error) } }
 
 pub const END: i64 = 1;
 
@@ -171,11 +180,13 @@ overload! {
     ShrAssign shr_assign >>=
 }
 
-pub fn block_on<F: Future>(future: F) -> F::Output {
+pub fn block_on<F: Future>(world: &World, future: F) -> F::Output {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
     loop {
         if let Poll::Ready(output) = future.as_mut().poll(&mut context) { return output; }
+        let length = world.script.trace.borrow().len();
+        world.script.suspensions.borrow_mut().push(length);
     }
 }
 
@@ -192,6 +203,7 @@ pub fn explore(name: &str, executions: usize, decisions: usize, run: impl Fn(&Wo
             Err(_) => write!(text, " panic "),
         };
         for label in &*world.script.trace.borrow() { let _ = write!(text, "{label}"); }
+        for length in &*world.script.suspensions.borrow() { let _ = write!(text, " {length}"); }
         text.push('\n');
         if !world.script.advance(decisions) { break; }
     }

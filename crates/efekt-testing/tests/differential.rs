@@ -13,16 +13,28 @@ use hegel::{TestCase, generators as gs};
 /// The interpreter decides what the other tests expect, so it has to agree with programs that run.
 #[test]
 fn the_interpreter_agrees_with_compiled_programs() {
+    agree(|tc| {
+        let is_original = tc.draw_silent(gs::booleans());
+        if is_original {
+            Dialect::Original
+        } else {
+            Dialect::Extended
+        }
+    });
+}
+
+#[test]
+fn the_interpreter_agrees_about_results() {
+    agree(|_| Dialect::Outcomes);
+}
+
+/// Compares the outcome, the effects and the places where an execution waits.
+fn agree(dialect: impl Fn(&TestCase) -> Dialect) {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let forms = [Form::Plain, Form::Ungraded];
     let settings = || settings(480, 4_800, 24_000);
     let draw = |tc: &TestCase| {
-        let is_original = tc.draw_silent(gs::booleans());
-        let dialect = if is_original {
-            Dialect::Original
-        } else {
-            Dialect::Extended
-        };
+        let dialect = dialect(tc);
         Subject::new(program::draw(tc, dialect, 3, 3), UNLIMITED)
     };
     let examine = |subjects: &[Subject]| {

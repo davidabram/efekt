@@ -227,6 +227,193 @@ pub struct Range {
     pub spelling: Spelling,
 }
 
+/// How a variant of `Result` is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spelled {
+    /// `Ok`
+    Short,
+    /// `Result::Ok`
+    Enum,
+    /// `core::result::Result::Ok`
+    Core,
+    /// `::std::result::Result::Ok`
+    Std,
+    /// `Numbers::Ok`, with an alias for `Result<i64, i64>`.
+    Alias,
+    /// `Good`, which another module exports.
+    Renamed,
+    /// `success`, a function. This cannot be a pattern.
+    Function,
+    /// `Err`, where an import gives both variants the name of the other one. This cannot be a pattern.
+    Swapped,
+}
+
+/// Every spelling of a variant, the simplest one first.
+pub const SPELLED: [Spelled; 8] = [
+    Spelled::Short,
+    Spelled::Enum,
+    Spelled::Core,
+    Spelled::Std,
+    Spelled::Alias,
+    Spelled::Renamed,
+    Spelled::Function,
+    Spelled::Swapped,
+];
+
+/// The number of [`SPELLED`] variants that can be patterns.
+pub const PATTERNS: usize = 6;
+
+/// What a pattern does with the value in a `Result`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// `_`
+    Any,
+    /// `v`, which is then the [`Expression::Bound`] value.
+    Bound,
+    /// `0..=2`
+    Few,
+}
+
+/// A pattern for a `Result`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// A variant. The first flag tells whether it is `Ok`, and the second one whether `r` is a name for
+    /// the whole value.
+    Variant(Spelled, bool, Part, bool),
+    /// `Ok(v) | Err(v)`
+    Either,
+    /// `_`
+    Any,
+    /// `r`, which is then the [`Fallible::Stored`] result.
+    Name,
+}
+
+/// An arm of a `match`, which can have a guard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Arm<T> {
+    /// The pattern.
+    pub pattern: Pattern,
+    /// An expression that has to be greater than zero.
+    pub guard: Option<Expression>,
+    /// The value.
+    pub body: T,
+}
+
+/// A change of a `Result`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conversion {
+    /// `.map(|v| v + 1)`
+    Map,
+    /// `.map_err(|v| v + 1)`
+    MapErr,
+    /// `.inspect(|_| ())`
+    Inspect,
+    /// `.and_then(..)`, with a closure that fails for odd values.
+    AndThen,
+    /// `.or_else(..)`, with a closure that fails for odd errors.
+    OrElse,
+    /// `same(..)`, a function that returns its argument.
+    Same,
+    /// `flip(..)`, a function that turns a success into an error and the other way around.
+    Flip,
+    /// `identity!(..)`
+    Macro,
+}
+
+/// Every conversion, the simplest one first.
+pub const CONVERSIONS: [Conversion; 8] = [
+    Conversion::Map,
+    Conversion::MapErr,
+    Conversion::Inspect,
+    Conversion::AndThen,
+    Conversion::OrElse,
+    Conversion::Same,
+    Conversion::Flip,
+    Conversion::Macro,
+];
+
+/// An expression whose value is a `Result`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fallible {
+    /// Awaits an operation.
+    Operate(Operation),
+    /// Awaits an earlier function.
+    Call(usize),
+    /// Awaits a combination of two earlier functions.
+    Combine(Combination, usize, usize),
+    /// Passes an earlier function to one that awaits its argument.
+    Pass(usize),
+    /// `Ok(..)` if the flag is set, and `Err(..)` otherwise.
+    Construct(Spelled, bool, Box<Expression>),
+    /// `match`
+    Match(Box<Self>, Vec<Arm<Self>>),
+    /// `if`
+    If(Box<Condition>, Box<Self>, Box<Self>),
+    /// Statements and a value.
+    Block(Vec<Expression>, Box<Self>),
+    /// `let mut r = ..;`, statements and a value.
+    Store(Box<Self>, Vec<Expression>, Box<Self>),
+    /// `r`, the innermost result with this name.
+    Stored,
+    /// A change of a result.
+    Convert(Conversion, Box<Self>),
+    /// An expression that never has a value.
+    Leave(Box<Expression>),
+}
+
+impl Fallible {
+    /// The numbers in this expression.
+    pub fn parts(&mut self) -> Vec<&mut Expression> {
+        match self {
+            Self::Operate(_) | Self::Call(_) | Self::Combine(..) | Self::Pass(_) | Self::Stored => {
+                Vec::new()
+            }
+            Self::Construct(_, _, value) | Self::Leave(value) => vec![value],
+            Self::Match(value, arms) => {
+                let mut parts = value.parts();
+                for Arm { guard, body, .. } in arms {
+                    parts.extend(guard);
+                    parts.extend(body.parts());
+                }
+                parts
+            }
+            Self::If(condition, then, otherwise) => {
+                let parts = condition.parts().into_iter();
+                parts.chain(then.parts()).chain(otherwise.parts()).collect()
+            }
+            Self::Block(statements, value) => statements.iter_mut().chain(value.parts()).collect(),
+            Self::Store(result, statements, value) => {
+                let parts = result.parts().into_iter();
+                parts.chain(statements).chain(value.parts()).collect()
+            }
+            Self::Convert(_, value) => value.parts(),
+        }
+    }
+
+    /// The results in this expression, and itself.
+    fn results(&self) -> Vec<&Self> {
+        let mut results = vec![self];
+        match self {
+            Self::Match(value, arms) => {
+                results.extend(value.results());
+                results.extend(arms.iter().flat_map(|arm| arm.body.results()));
+            }
+            Self::If(condition, then, otherwise) => {
+                results.extend(condition.results());
+                results.extend(then.results());
+                results.extend(otherwise.results());
+            }
+            Self::Block(_, value) | Self::Convert(_, value) => results.extend(value.results()),
+            Self::Store(result, _, value) => {
+                results.extend(result.results());
+                results.extend(value.results());
+            }
+            _ => {}
+        }
+        results
+    }
+}
+
 /// What an `if` or a `while` depends on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Condition {
@@ -238,6 +425,10 @@ pub enum Condition {
     Positive(Expression),
     /// `let Some(_) = ..`, for the same question. This cannot appear within `!` and `||`.
     Let(Expression),
+    /// `let Ok(_) = ..`, or another pattern without a name. This cannot appear within `!` and `||`.
+    Matches(Pattern, Fallible),
+    /// `.is_ok()`
+    Succeeds(Fallible),
     /// `!`
     Not(Box<Self>),
     /// `&&`
@@ -252,9 +443,21 @@ impl Condition {
         match self {
             Self::Decide | Self::Known(_) => Vec::new(),
             Self::Positive(value) | Self::Let(value) => vec![value],
+            Self::Matches(_, value) | Self::Succeeds(value) => value.parts(),
             Self::Not(condition) => condition.parts(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.parts().into_iter().chain(right.parts()).collect()
+            }
+        }
+    }
+
+    fn results(&self) -> Vec<&Fallible> {
+        match self {
+            Self::Decide | Self::Known(_) | Self::Positive(_) | Self::Let(_) => Vec::new(),
+            Self::Matches(_, value) | Self::Succeeds(value) => value.results(),
+            Self::Not(condition) => condition.results(),
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.results().into_iter().chain(right.results()).collect()
             }
         }
     }
@@ -325,6 +528,20 @@ pub enum Expression {
     Until(Option<Label>, bool, Vec<Self>, Box<Self>),
     /// Passes an earlier function to one that awaits its argument.
     Pass(usize, Handling),
+    /// `?`, after a result.
+    Propagate(Box<Fallible>),
+    /// `.unwrap_or(0)`, after a result.
+    Ignore(Box<Fallible>),
+    /// `return`, with a result.
+    Exit(Box<Fallible>),
+    /// `match`, with a result.
+    Judge(Box<Fallible>, Vec<Arm<Self>>),
+    /// `let Ok(v) = .. else { return .. }`, or another variant.
+    Require(Spelled, bool, Part, Box<Fallible>, Box<Fallible>),
+    /// `r = ..`, for the innermost result with this name.
+    Replace(Box<Fallible>),
+    /// `v`, the value that the innermost pattern with this name binds.
+    Bound,
 }
 
 impl Expression {
@@ -341,7 +558,24 @@ impl Expression {
             | Self::Panic
             | Self::Hidden(_)
             | Self::Variable
+            | Self::Bound
             | Self::Pass(..) => Vec::new(),
+            Self::Propagate(value)
+            | Self::Ignore(value)
+            | Self::Exit(value)
+            | Self::Replace(value) => value.parts(),
+            Self::Judge(value, arms) => {
+                let mut parts = value.parts();
+                for Arm { guard, body, .. } in arms {
+                    parts.extend(guard);
+                    parts.push(body);
+                }
+                parts
+            }
+            Self::Require(_, _, _, value, alternative) => {
+                let parts = value.parts().into_iter();
+                parts.chain(alternative.parts()).collect()
+            }
             Self::If(first, second)
             | Self::Lazy(_, first, second)
             | Self::LetElse(first, second)
@@ -383,6 +617,23 @@ impl Expression {
         }
         visitor(self);
     }
+
+    /// The results that belong to this expression, but not to one of its parts.
+    fn results(&self) -> Vec<&Fallible> {
+        match self {
+            Self::Propagate(value)
+            | Self::Ignore(value)
+            | Self::Exit(value)
+            | Self::Replace(value)
+            | Self::Judge(value, _) => value.results(),
+            Self::Require(_, _, _, value, alternative) => {
+                let results = value.results().into_iter();
+                results.chain(alternative.results()).collect()
+            }
+            Self::Branch(condition, ..) | Self::Repeat(_, condition, _) => condition.results(),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// What a function receives. The value is always zero.
@@ -411,6 +662,8 @@ pub const PARAMETERS: [Parameters; 4] = [
 pub struct Program {
     /// The bodies of the functions. The last one is where the program starts.
     pub functions: Vec<Vec<Expression>>,
+    /// What the functions return. The others return the total of their statements.
+    pub results: Vec<Option<Fallible>>,
     /// What the functions receive. The others receive nothing.
     pub parameters: Vec<Parameters>,
     /// Whether the functions list their services and effects in reverse.
@@ -425,31 +678,62 @@ impl Program {
         parameters.copied().unwrap_or(Parameters::None)
     }
 
+    /// What a function returns, unless that is the total of its statements.
+    #[must_use]
+    pub fn result(&self, function: usize) -> Option<&Fallible> {
+        self.results.get(function)?.as_ref()
+    }
+
     /// Applies a function to all expressions.
     pub fn visit(&mut self, visitor: &mut impl FnMut(&mut Expression)) {
         for statement in self.functions.iter_mut().flatten() {
             statement.visit(visitor);
         }
+        for result in self.results.iter_mut().flatten() {
+            for part in result.parts() {
+                part.visit(visitor);
+            }
+        }
+    }
+
+    /// Every result in the program.
+    #[must_use]
+    pub fn all_results(&self) -> Vec<Fallible> {
+        let returned = self.results.iter().flatten();
+        let mut results: Vec<_> = returned.flat_map(Fallible::results).cloned().collect();
+        self.clone().visit(&mut |expression| {
+            results.extend(expression.results().into_iter().cloned());
+        });
+        results
     }
 
     /// The labels of all operations, including those that never run.
     #[must_use]
     pub fn labels(&self) -> Vec<usize> {
         let mut is_used = [false; LABELS];
-        self.clone().visit(&mut |expression| {
-            let labels: &[usize] = match expression {
-                Expression::Operate(Operation::Read | Operation::Cached, _)
-                | Expression::Hidden(Hidden::Read) => &[0],
-                Expression::Operate(Operation::Write, _) => &[1],
-                Expression::Operate(Operation::Fetch, _) => &[2],
-                Expression::Operate(Operation::Send, _) => &[3],
-                Expression::Operate(Operation::Synchronize, _) => &[0, 1],
-                _ => &[],
+        let mut add = |operation: Operation| {
+            let labels: &[usize] = match operation {
+                Operation::Read | Operation::Cached => &[0],
+                Operation::Write => &[1],
+                Operation::Fetch => &[2],
+                Operation::Send => &[3],
+                Operation::Synchronize => &[0, 1],
+                Operation::Flush => &[],
             };
             for label in labels {
                 is_used[*label] = true;
             }
+        };
+        self.clone().visit(&mut |expression| match expression {
+            Expression::Operate(operation, _) => add(*operation),
+            Expression::Hidden(Hidden::Read) => add(Operation::Read),
+            _ => {}
         });
+        for result in self.all_results() {
+            if let Fallible::Operate(operation) = result {
+                add(operation);
+            }
+        }
         (0..LABELS).filter(|label| is_used[*label]).collect()
     }
 }
@@ -493,12 +777,19 @@ pub enum Dialect {
     /// Those of the first version of the generator, which draws the same programs forever. This shows
     /// how the compiler changes.
     Original,
-    /// All of them.
+    /// The same, with all loops, conditions and parameters.
     Extended,
+    /// The same, with expressions that have a `Result` as their value. A function can return any of
+    /// them.
+    Outcomes,
 }
 
 /// Where an expression appears.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each of them allows one kind of expression"
+)]
 struct Context {
     /// The number of functions that can be called.
     functions: usize,
@@ -511,6 +802,10 @@ struct Context {
     dialect: Dialect,
     /// Whether there is a [`Expression::Range`] around the expression.
     has_variable: bool,
+    /// Whether a pattern around the expression binds a value.
+    has_value: bool,
+    /// Whether there is a stored result.
+    has_result: bool,
 }
 
 impl Context {
@@ -578,20 +873,25 @@ pub fn draw(tc: &TestCase, dialect: Dialect, largest: usize, depth: u8) -> Progr
             is_focused,
             dialect,
             has_variable: false,
+            has_value: false,
+            has_result: false,
         };
-        body(tc, &context, if is_focused { 2 } else { largest })
+        let statements = body(tc, &context, if is_focused { 2 } else { largest });
+        let has_result = dialect == Dialect::Outcomes && number(tc, 3) > 0;
+        (statements, has_result.then(|| fallible(tc, &context, true)))
     });
-    let functions: Vec<_> = functions.collect();
+    let (functions, results): (Vec<_>, Vec<_>) = functions.unzip();
     let is_reversed = flag(tc);
     let parameters = match dialect {
         Dialect::Original => Vec::new(),
-        Dialect::Extended => {
+        Dialect::Extended | Dialect::Outcomes => {
             let functions = functions.iter();
             functions.map(|_| choose(tc, &PARAMETERS)).collect()
         }
     };
     Program {
         functions,
+        results,
         parameters,
         is_reversed,
     }
@@ -635,9 +935,19 @@ fn expression(tc: &TestCase, context: &Context) -> Expression {
 }
 
 fn alternative(tc: &TestCase, context: &Context) -> Expression {
-    if context.dialect == Dialect::Extended && flag(tc) {
-        return extension(tc, context);
+    match context.dialect {
+        Dialect::Extended if flag(tc) => extension(tc, context),
+        Dialect::Outcomes => match number(tc, 4) {
+            0..=2 => consumer(tc, context),
+            3 => extension(tc, context),
+            _ => original(tc, context),
+        },
+        _ => original(tc, context),
     }
+}
+
+/// Generates an expression that every dialect has.
+fn original(tc: &TestCase, context: &Context) -> Expression {
     let targets = context.targets();
     let loops: Vec<_> = targets
         .iter()
@@ -735,6 +1045,198 @@ fn alternative(tc: &TestCase, context: &Context) -> Expression {
     }
 }
 
+/// Generates an expression that uses a result.
+fn consumer(tc: &TestCase, context: &Context) -> Expression {
+    let result = |can_leave| Box::new(fallible(tc, context, can_leave));
+    let part = || Box::new(operand(tc, context));
+    let choice = if context.depth == 0 {
+        number(tc, 6)
+    } else {
+        number(tc, 17)
+    };
+    match choice {
+        5 if context.has_value => Expression::Bound,
+        6 if context.has_result => Expression::Replace(result(false)),
+        0..=5 => Expression::Propagate(result(false)),
+        6 => Expression::Ignore(result(false)),
+        7 | 8 => Expression::Exit(result(false)),
+        9..=11 => {
+            let value = result(false);
+            Expression::Judge(value, arms(tc, context, operand))
+        }
+        12 => {
+            let value = result(false);
+            let alternative = result(false);
+            let spelled = SPELLED[number(tc, PATTERNS - 1)];
+            Expression::Require(spelled, !flag(tc), draw_part(tc), value, alternative)
+        }
+        13 | 14 => {
+            let condition = outcome_condition(tc, context, true);
+            Expression::Branch(Box::new(condition), part(), part())
+        }
+        _ => {
+            let label = label(tc);
+            let count = u8::try_from(1 + number(tc, 2)).unwrap_or_default();
+            let inner = context.within(label, Kind::Iteration);
+            Expression::For(label, count, nested(tc, &inner))
+        }
+    }
+}
+
+fn draw_part(tc: &TestCase) -> Part {
+    choose(tc, &[Part::Bound, Part::Any, Part::Bound, Part::Few])
+}
+
+/// Generates a condition that depends on the outcome of a result.
+fn outcome_condition(tc: &TestCase, context: &Context, allows_let: bool) -> Condition {
+    let value = fallible(tc, context, false);
+    if !allows_let || number(tc, 3) == 3 {
+        return Condition::Succeeds(value);
+    }
+    let part = choose(tc, &[Part::Any, Part::Any, Part::Few]);
+    let spelled = SPELLED[number(tc, PATTERNS - 1)];
+    Condition::Matches(Pattern::Variant(spelled, !flag(tc), part, false), value)
+}
+
+/// Generates the arms of a `match` for a result, which are always exhaustive.
+fn arms<T>(
+    tc: &TestCase,
+    context: &Context,
+    body: impl Fn(&TestCase, &Context) -> T,
+) -> Vec<Arm<T>> {
+    let spelled = || match number(tc, 9) {
+        spelled @ 0..PATTERNS => SPELLED[spelled],
+        _ => Spelled::Short,
+    };
+    let variant =
+        |is_success, part| Pattern::Variant(spelled(), is_success, part, number(tc, 7) == 7);
+    let any = || choose(tc, &[Part::Bound, Part::Any]);
+    let is_success = !flag(tc);
+    let mut patterns = Vec::new();
+    if number(tc, 3) == 3 {
+        patterns.push((variant(!flag(tc), draw_part(tc)), flag(tc)));
+    }
+    let last: &[Pattern] = match number(tc, 9) {
+        0..=5 => &[variant(is_success, any()), variant(!is_success, any())],
+        6 | 7 => &[variant(is_success, any()), Pattern::Any],
+        8 => &[variant(is_success, any()), Pattern::Name],
+        _ => &[choose(tc, &[Pattern::Either, Pattern::Any, Pattern::Name])],
+    };
+    patterns.extend(last.iter().map(|pattern| (*pattern, false)));
+    let arms = patterns.into_iter().map(|(pattern, has_guard)| {
+        let mut inner = context.clone();
+        inner.has_value |= matches!(
+            pattern,
+            Pattern::Variant(_, _, Part::Bound, _) | Pattern::Either
+        );
+        inner.has_result |= matches!(pattern, Pattern::Variant(_, _, _, true) | Pattern::Name);
+        let guard = has_guard.then(|| {
+            let mut inner = inner.clone();
+            inner.has_result = false;
+            if number(tc, 2) == 2 {
+                operand(tc, &inner)
+            } else {
+                Expression::Decide
+            }
+        });
+        Arm {
+            pattern,
+            guard,
+            body: body(tc, &inner),
+        }
+    });
+    arms.collect()
+}
+
+/// Generates an expression whose value is a `Result`.
+///
+/// Only the last part of a branch may have no value, because the others determine the type.
+fn fallible(tc: &TestCase, context: &Context, is_returned: bool) -> Fallible {
+    let context = context.clone();
+    tc.draw_silent(hegel::compose!(|tc| {
+        result(tc, &context, is_returned, false)
+    }))
+}
+
+fn result(tc: &TestCase, context: &Context, is_returned: bool, can_leave: bool) -> Fallible {
+    let has_functions = context.functions > 0;
+    let mut inner = context.clone();
+    inner.depth = inner.depth.saturating_sub(1);
+    let value = || Box::new(fallible(tc, &inner, false));
+    let function = || number(tc, context.functions - 1);
+    let choice = match context.depth {
+        0 => number(tc, 9),
+        _ if is_returned => 6 + number(tc, 15),
+        _ => number(tc, 21),
+    };
+    match choice {
+        3 | 4 if has_functions => Fallible::Call(function()),
+        5 if has_functions && flag(tc) => Fallible::Pass(function()),
+        5 if has_functions => Fallible::Combine(choose(tc, &COMBINATIONS), function(), function()),
+        6 if context.has_result => Fallible::Stored,
+        7..=9 => {
+            let spelled = match number(tc, 63) {
+                0 => Spelled::Swapped,
+                spelled @ 1..=28 => SPELLED[(spelled - 1) / 4],
+                _ => Spelled::Short,
+            };
+            Fallible::Construct(spelled, !flag(tc), Box::new(operand(tc, context)))
+        }
+        0..=9 => Fallible::Operate(choose(tc, &OPERATIONS)),
+        10 | 11 if can_leave => Fallible::Leave(Box::new(leave(tc, context))),
+        10..=14 => {
+            let value = value();
+            let is_last = std::cell::Cell::new(false);
+            let arms = arms(tc, context, |tc, context| {
+                let mut inner = context.clone();
+                inner.depth = inner.depth.saturating_sub(1);
+                result(tc, &inner, false, is_last.replace(true))
+            });
+            Fallible::Match(value, arms)
+        }
+        15 | 16 => {
+            let condition = Box::new(if flag(tc) {
+                outcome_condition(tc, &inner, true)
+            } else {
+                condition(tc, &inner, 1, true)
+            });
+            let then = value();
+            let otherwise = Box::new(result(tc, &inner, false, true));
+            Fallible::If(condition, then, otherwise)
+        }
+        17 => Fallible::Block(nested(tc, context), value()),
+        18 | 19 => {
+            let stored = value();
+            let mut inner = context.clone();
+            inner.has_result = true;
+            let statements = nested(tc, &inner);
+            inner.depth = inner.depth.saturating_sub(1);
+            let last = match number(tc, 3) {
+                0 | 1 => Fallible::Stored,
+                _ => fallible(tc, &inner, false),
+            };
+            Fallible::Store(stored, statements, Box::new(last))
+        }
+        _ => Fallible::Convert(choose(tc, &CONVERSIONS), value()),
+    }
+}
+
+/// Generates an expression that leaves a loop or the function.
+fn leave(tc: &TestCase, context: &Context) -> Expression {
+    let innermost = context.scopes.last();
+    match (number(tc, 3), innermost) {
+        (0 | 1, Some(scope)) if scope.kind == Kind::Iteration && !scope.needs_label => {
+            if flag(tc) {
+                Expression::Break(None, None)
+            } else {
+                Expression::Continue(None)
+            }
+        }
+        (3, _) => Expression::Panic,
+        _ => Expression::Exit(Box::new(fallible(tc, context, false))),
+    }
+}
+
 /// Generates an expression that only [`Dialect::Extended`] has.
 fn extension(tc: &TestCase, context: &Context) -> Expression {
     let part = || Box::new(operand(tc, context));
@@ -794,6 +1296,9 @@ fn range(tc: &TestCase, context: &Context) -> Range {
 
 fn condition(tc: &TestCase, context: &Context, depth: u8, allows_let: bool) -> Condition {
     let part = |allows_let| Box::new(condition(tc, context, depth - 1, allows_let));
+    if context.dialect == Dialect::Outcomes && number(tc, 3) == 0 {
+        return outcome_condition(tc, context, allows_let);
+    }
     match number(tc, if depth == 0 { 5 } else { 9 }) {
         0 => Condition::Decide,
         1 => Condition::Known(!flag(tc)),

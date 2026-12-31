@@ -1,15 +1,15 @@
 //! Programs with contracts, as most of the tests need them.
 
-use hegel::TestCase;
+use hegel::{TestCase, generators as gs};
 
 use crate::Program;
 use crate::compiler::{Compiler, Decision, Subject};
-use crate::contract::{Bound, Contract};
+use crate::contract::{Bound, Contract, Notation};
 use crate::interpreter::{Execution, Ignorance, explore, imagine};
 use crate::program::{self, Dialect, LABELS};
 
 /// A contract that allows everything.
-pub const UNLIMITED: Contract = Contract([Bound::Unlimited; LABELS]);
+pub const UNLIMITED: Contract = Contract::flat([Bound::Unlimited; LABELS]);
 
 /// Creates a compiler for the tests of this process.
 ///
@@ -25,13 +25,23 @@ impl Subject {
     /// Adds contracts that are never too narrow for the functions before the last one.
     #[must_use]
     pub fn new(program: Program, contract: Contract) -> Self {
+        Self::with_notation(program, contract, |_| Notation::Flat)
+    }
+
+    /// Like [`new`](Self::new), but writes the contract of each other function in a certain way.
+    #[must_use]
+    pub fn with_notation(
+        program: Program,
+        contract: Contract,
+        notation: impl Fn(usize) -> Notation,
+    ) -> Self {
         let helpers = 0..program.functions.len() - 1;
         let helpers = helpers.map(|function| {
             let executions = explore(&program, function);
-            if executions.is_exhaustive {
-                Contract::narrowest(&executions.all)
-            } else {
-                UNLIMITED
+            match notation(function) {
+                _ if !executions.is_exhaustive => UNLIMITED,
+                Notation::Flat => Contract::narrowest(&executions.all),
+                notation => Contract::narrowest_by_outcome(&executions.all, notation),
             }
         });
         let contracts = helpers.chain([contract]).collect();
@@ -39,12 +49,33 @@ impl Subject {
     }
 
     /// Generates a program, and a contract that is usually violated.
+    ///
+    /// In [`Dialect::Outcomes`], most contracts depend on the outcome.
     #[must_use]
     pub fn draw(tc: &TestCase, dialect: Dialect) -> Self {
         let program = program::draw(tc, dialect, 3, 2);
         let executions = explore(&program, program.functions.len() - 1);
-        let contract = Contract::draw(tc, &program, &executions.all);
-        Self::new(program, contract)
+        if dialect != Dialect::Outcomes {
+            let contract = Contract::draw(tc, &program, &executions.all);
+            return Self::new(program, contract);
+        }
+        let notations = [
+            Notation::Split,
+            Notation::Mixed,
+            Notation::Split,
+            Notation::Flat,
+        ];
+        let last = notations.len() - 1;
+        let draw = || {
+            let index = gs::integers::<usize>().min_value(0).max_value(last);
+            notations[tc.draw_silent(index)]
+        };
+        let contract = match draw() {
+            Notation::Flat => Contract::draw(tc, &program, &executions.all),
+            notation => Contract::draw_by_outcome(tc, &program, &executions.all, notation),
+        };
+        let helpers: Vec<_> = program.functions.iter().map(|_| draw()).collect();
+        Self::with_notation(program, contract, |function| helpers[function])
     }
 
     /// An execution of the last function that violates its contract.

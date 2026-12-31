@@ -5,8 +5,9 @@ use std::fmt::Write as _;
 use crate::Program;
 use crate::contract::Contract;
 use crate::program::{
-    CONDITIONS, Combination, Condition, Expression, Handling, Hidden, Label, OPERATORS, Operation,
-    Pair, Parameters, Range, Spelling, Target, Wrapper,
+    Arm, CONDITIONS, Combination, Condition, Conversion, Expression, Fallible, Handling, Hidden,
+    Label, OPERATORS, Operation, Pair, Parameters, Part, Pattern, Range, Spelled, Spelling, Target,
+    Wrapper,
 };
 
 /// The services and other declarations that every program uses.
@@ -94,6 +95,11 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
         for statement in body {
             renderer.statement(&mut statements, statement, 1);
         }
+        let result = match program.result(index) {
+            Some(result) => renderer.result(result, 1, true),
+            None => "Ok(total)".to_owned(),
+        };
+        let _ = writeln!(statements, "    {result}");
         for (name, rules) in MACROS {
             if statements.contains(name) {
                 let name = name.trim_end_matches('!');
@@ -101,7 +107,7 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
             }
         }
         text.push_str(&statements);
-        text.push_str("    Ok(total)\n}\n");
+        text.push_str("}\n");
         if is_passed(program, index) {
             let contract = (form == Form::Graded).then(|| list(contracts[index].entries()));
             text.push_str(&pass(index, contract.as_deref()));
@@ -146,7 +152,9 @@ fn declare(parameters: Parameters) -> (&'static str, &'static str, &'static str,
 
 /// Whether another function passes this one as an argument.
 fn is_passed(program: &Program, function: usize) -> bool {
-    let mut is_passed = false;
+    let mut results = program.all_results().into_iter();
+    let mut is_passed =
+        results.any(|result| matches!(result, Fallible::Pass(passed) if passed == function));
     program.clone().visit(&mut |expression| {
         is_passed |= matches!(expression, Expression::Pass(passed, _) if *passed == function);
     });
@@ -283,6 +291,24 @@ impl Renderer<'_> {
                 format!("{{ {definition}{label}for i in {range} {block} 0 }}")
             }
             Expression::Variable => "i".to_owned(),
+            Expression::Bound => "v".to_owned(),
+            Expression::Propagate(value) => format!("{}?", self.operand(value, depth)),
+            Expression::Ignore(value) => format!("{}.unwrap_or(0)", self.operand(value, depth)),
+            Expression::Exit(value) => format!("return {}", self.result(value, depth, true)),
+            Expression::Judge(value, arms) => self.arms(value, arms, depth, &write),
+            Expression::Require(spelled, is_success, part, value, alternative) => {
+                let pattern = Pattern::Variant(*spelled, *is_success, *part, false);
+                let output = if *part == Part::Bound { "v" } else { "0" };
+                format!(
+                    "{{ let {} = {} else {{ return {} }}; {output} }}",
+                    self::pattern(pattern),
+                    self.operand(value, depth),
+                    self.result(alternative, depth, true),
+                )
+            }
+            Expression::Replace(value) => {
+                format!("{{ r = {}; 0 }}", self.result(value, depth, true))
+            }
             Expression::Branch(condition, then, otherwise) => format!(
                 "if {} {{ {} }} else {{ {} }}",
                 self.condition(condition, depth),
@@ -306,11 +332,7 @@ impl Renderer<'_> {
                 format!("{}loop {block}", self::label(*label))
             }
             Expression::Pass(function, handling) => {
-                let function = match self.form {
-                    Form::Plain => self.function(*function),
-                    _ => format!("pass{function}({})", self.function(*function)),
-                };
-                self.run(&function) + suffix(*handling)
+                self.run(&self.pass(*function)) + suffix(*handling)
             }
             Expression::Break(label, value) => {
                 let value = value.as_deref().map(|value| format!(" ({})", write(value)));
@@ -400,6 +422,125 @@ impl Renderer<'_> {
         }
     }
 
+    /// Writes an expression whose value is a `Result`.
+    ///
+    /// If the type is not known from the context, the constructors state it.
+    fn result(&self, expression: &Fallible, depth: usize, is_typed: bool) -> String {
+        let write = |expression: &Fallible| self.result(expression, depth, is_typed);
+        match expression {
+            Fallible::Operate(operation) => format!("{}.await", call_of(*operation)),
+            Fallible::Call(function) => self.run(&self.function(*function)),
+            Fallible::Combine(combination, first, second) => {
+                self.combination(*combination, *first, *second)
+            }
+            Fallible::Pass(function) => self.run(&self.pass(*function)),
+            Fallible::Construct(spelled, is_success, value) => {
+                let value = self.expression(value, depth);
+                let types = if is_typed { "" } else { "::<i64, i64>" };
+                match spelled {
+                    Spelled::Swapped => {
+                        let name = if *is_success { "Err" } else { "Ok" };
+                        format!(
+                            "{{ let x: i64 = {value}; \
+                             {{ use swapped::{{Err, Ok}}; {name}{types}(x) }} }}"
+                        )
+                    }
+                    Spelled::Function => {
+                        let name = if *is_success { "success" } else { "failure" };
+                        format!("{name}({value})")
+                    }
+                    Spelled::Alias => format!("{}({value})", variant(*spelled, *is_success)),
+                    _ => format!("{}{types}({value})", variant(*spelled, *is_success)),
+                }
+            }
+            Fallible::Match(value, arms) => self.arms(value, arms, depth, &write),
+            Fallible::If(condition, then, otherwise) => format!(
+                "if {} {{ {} }} else {{ {} }}",
+                self.condition(condition, depth),
+                write(then),
+                write(otherwise),
+            ),
+            Fallible::Block(statements, value) => {
+                let value = self.result(value, depth + 1, is_typed);
+                self.block(statements, &value, depth)
+            }
+            Fallible::Store(result, statements, value) => {
+                let result = self.result(result, depth, true);
+                let value = self.result(value, depth + 1, is_typed);
+                let block = self.block(statements, &value, depth);
+                let start = format!("{{\n let mut r: Result<i64, i64> = {result};\n");
+                block.replacen("{\n", &start, 1)
+            }
+            Fallible::Stored => "r".to_owned(),
+            Fallible::Convert(conversion, value) => {
+                if *conversion == Conversion::Macro {
+                    let renderer = Self {
+                        is_argument: true,
+                        ..*self
+                    };
+                    return format!("identity!({})", renderer.result(value, depth, false));
+                }
+                let value = self.operand(value, depth);
+                let check = "if v % 2 == 0 { Ok(v) } else { Err(v) }";
+                match conversion {
+                    Conversion::Map => format!("{value}.map(|v| v + 1)"),
+                    Conversion::MapErr => format!("{value}.map_err(|v| v + 1)"),
+                    Conversion::Inspect => format!("{value}.inspect(|_| ())"),
+                    Conversion::AndThen => format!("{value}.and_then(|v| {check})"),
+                    Conversion::OrElse => format!("{value}.or_else(|v| {check})"),
+                    Conversion::Same | Conversion::Macro => format!("same({value})"),
+                    Conversion::Flip => format!("flip({value})"),
+                }
+            }
+            Fallible::Leave(jump) => self.expression(jump, depth),
+        }
+    }
+
+    /// Writes a result as an operand, whose type is not known from the context.
+    fn operand(&self, expression: &Fallible, depth: usize) -> String {
+        let text = self.result(expression, depth, false);
+        match expression {
+            Fallible::Match(..)
+            | Fallible::If(..)
+            | Fallible::Block(..)
+            | Fallible::Store(..)
+            | Fallible::Construct(Spelled::Swapped, ..) => format!("({text})"),
+            _ => text,
+        }
+    }
+
+    /// Writes a `match` for a result.
+    fn arms<T>(
+        &self,
+        value: &Fallible,
+        arms: &[Arm<T>],
+        depth: usize,
+        write: &dyn Fn(&T) -> String,
+    ) -> String {
+        let mut text = format!("match {} {{ ", self.operand(value, depth));
+        for Arm {
+            pattern,
+            guard,
+            body,
+        } in arms
+        {
+            text.push_str(&self::pattern(*pattern));
+            if let Some(guard) = guard {
+                let _ = write!(text, " if n({}) > 0", self.expression(guard, depth));
+            }
+            let _ = write!(text, " => {}, ", write(body));
+        }
+        text + "}"
+    }
+
+    /// Passes a function to another one that awaits it.
+    fn pass(&self, function: usize) -> String {
+        match self.form {
+            Form::Plain => self.function(function),
+            _ => format!("pass{function}({})", self.function(function)),
+        }
+    }
+
     fn condition(&self, condition: &Condition, depth: usize) -> String {
         match condition {
             Condition::Decide => "env.oracle().decide()".to_owned(),
@@ -408,6 +549,11 @@ impl Renderer<'_> {
             Condition::Let(value) => {
                 format!("let Some(_) = positive({})", self.expression(value, depth))
             }
+            Condition::Matches(pattern, value) => {
+                let value = self.operand(value, depth);
+                format!("let {} = {value}", self::pattern(*pattern))
+            }
+            Condition::Succeeds(value) => format!("{}.is_ok()", self.operand(value, depth)),
             Condition::Not(condition) => format!("!({})", self.condition(condition, depth)),
             Condition::And(left, right) => format!(
                 "{} && {}",
@@ -472,6 +618,37 @@ impl Renderer<'_> {
             Combination::Zip => format!("zip({second}).map(|(x, y)| x * 2 + y)"),
         };
         self.run(&format!("{first}.{combined}"))
+    }
+}
+
+/// Writes the name of a variant of `Result`.
+fn variant(spelled: Spelled, is_success: bool) -> String {
+    let name = if is_success { "Ok" } else { "Err" };
+    match spelled {
+        Spelled::Short | Spelled::Function | Spelled::Swapped => name.to_owned(),
+        Spelled::Enum => format!("Result::{name}"),
+        Spelled::Core => format!("core::result::Result::{name}"),
+        Spelled::Std => format!("::std::result::Result::{name}"),
+        Spelled::Alias => format!("Numbers::{name}"),
+        Spelled::Renamed if is_success => "Good".to_owned(),
+        Spelled::Renamed => "Bad".to_owned(),
+    }
+}
+
+fn pattern(pattern: Pattern) -> String {
+    match pattern {
+        Pattern::Variant(spelled, is_success, part, has_name) => {
+            let name = if has_name { "mut r @ " } else { "" };
+            let part = match part {
+                Part::Any => "_",
+                Part::Bound => "v",
+                Part::Few => "0..=2",
+            };
+            format!("{name}{}({part})", variant(spelled, is_success))
+        }
+        Pattern::Either => "Ok(v) | Err(v)".to_owned(),
+        Pattern::Any => "_".to_owned(),
+        Pattern::Name => "mut r".to_owned(),
     }
 }
 

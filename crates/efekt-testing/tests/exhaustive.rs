@@ -39,6 +39,7 @@ fn narrow_contracts(statements: Vec<Expression>) -> Vec<Subject> {
 fn narrow_contracts_of_last(functions: Vec<Vec<Expression>>) -> Vec<Subject> {
     let program = Program {
         functions,
+        results: Vec::new(),
         parameters: Vec::new(),
         is_reversed: false,
     };
@@ -54,7 +55,8 @@ fn narrow_contracts_of_last(functions: Vec<Vec<Expression>>) -> Vec<Subject> {
     ];
     let subjects = bounds.into_iter().flatten().map(|bound| {
         let mut contract = UNLIMITED;
-        contract.0[0] = bound;
+        contract.success[0] = bound;
+        contract.failure[0] = bound;
         Subject::new(program.clone(), contract)
     });
     subjects
@@ -299,16 +301,19 @@ fn count_exactly(programs: impl IntoIterator<Item = Vec<Expression>>) {
         let narrow = narrow_contracts(statements.clone());
         let program = Program {
             functions: vec![statements],
+            results: Vec::new(),
             parameters: Vec::new(),
             is_reversed: false,
         };
         let executions = explore(&program, 0);
         assert!(executions.is_exhaustive);
         let mut contract = UNLIMITED;
-        contract.0[0] = match Contract::narrowest(&executions.all).0[0] {
+        let bound = match Contract::narrowest(&executions.all).success[0] {
             Bound::Undeclared => Bound::AtMost(0),
             bound => bound,
         };
+        contract.success[0] = bound;
+        contract.failure[0] = bound;
         subjects.push((true, Subject::new(program, contract)));
         subjects.extend(narrow.into_iter().map(|subject| (false, subject)));
     }

@@ -109,12 +109,11 @@ impl Change {
                 }
             }
             Self::Weaken => {
-                for bound in contracts
-                    .iter_mut()
-                    .rev()
-                    .take(1)
-                    .flat_map(|last| &mut last.0)
-                {
+                let bounds =
+                    contracts.iter_mut().rev().take(1).flat_map(|contract| {
+                        contract.success.iter_mut().chain(&mut contract.failure)
+                    });
+                for bound in bounds {
                     let (least, greatest) = bound.range();
                     let least = least.saturating_sub(1);
                     *bound = match greatest.checked_add(1) {

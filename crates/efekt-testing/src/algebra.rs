@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use hegel::{TestCase, generators as gs};
 
-use crate::contract::{Bound, Contract};
+use crate::contract::{Bound, Contract, Notation};
 use crate::program::{LABEL_NAMES, LABELS};
 
 /// Stands for no limit.
@@ -176,12 +176,125 @@ pub fn render(number: Option<u128>) -> String {
 /// The effects of an operation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Grade {
-    /// A list of labels with their bounds.
-    List(Vec<(usize, Bound)>),
+    /// A list of labels with their bounds for a success and for an error.
+    List(Vec<(usize, [Bound; 2])>),
     /// One after the other.
     Then(Box<Self>, Box<Self>),
     /// Once or not at all.
     Optional(Box<Self>),
+    /// The second one follows if the first one succeeds.
+    AndThen(Box<Self>, Box<Self>),
+    /// The second one follows if the first one fails.
+    OrElse(Box<Self>, Box<Self>),
+}
+
+impl Grade {
+    /// Generates a grade. Only some grades depend on the outcome of the operation.
+    #[must_use]
+    pub fn draw(tc: &TestCase, kind: Kind, depth: u8) -> Self {
+        let part = || Box::new(Self::draw(tc, kind, depth - 1));
+        let choice = match (kind, depth) {
+            (_, 0) => 3,
+            (Kind::Flat, _) => 6,
+            (Kind::ByOutcome, _) => 10,
+        };
+        match number(tc, choice) {
+            0..=3 => {
+                let length = number(tc, 2);
+                let entries = (0..length).map(|_| {
+                    let label = number(tc, LABELS - 1);
+                    let bound = draw_bound(tc);
+                    let is_same = kind == Kind::Flat || number(tc, 1) == 0;
+                    (label, [bound, if is_same { bound } else { draw_bound(tc) }])
+                });
+                Self::List(entries.collect())
+            }
+            4 | 5 => Self::Then(part(), part()),
+            6 => Self::Optional(part()),
+            7 | 8 => Self::AndThen(part(), part()),
+            _ => Self::OrElse(part(), part()),
+        }
+    }
+
+    /// The type of the grade.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let pair = |name: &str, first: &Self, second: &Self| {
+            format!("{name}<{}, {}>", first.render(), second.render())
+        };
+        match self {
+            Self::List(entries) => list(entries),
+            Self::Then(first, second) => pair("Then", first, second),
+            Self::Optional(grade) => format!("Optional<{}>", grade.render()),
+            Self::AndThen(first, second) => pair("AndThen", first, second),
+            Self::OrElse(first, second) => pair("OrElse", first, second),
+        }
+    }
+
+    /// The labels in this grade, even if they never occur.
+    fn labels(&self) -> Vec<usize> {
+        match self {
+            Self::List(entries) => entries.iter().map(|(label, _)| *label).collect(),
+            Self::Optional(grade) => grade.labels(),
+            Self::Then(first, second)
+            | Self::AndThen(first, second)
+            | Self::OrElse(first, second) => [first.labels(), second.labels()].concat(),
+        }
+    }
+
+    /// The ranges after an operation with this grade, whatever its outcome is.
+    ///
+    /// If a list contains a label twice, the outcomes of each entry are joined before both are added.
+    /// This is less exact than necessary, but only another name for the label makes it possible.
+    #[must_use]
+    pub fn follow_once(&self, start: Ranges) -> Ranges {
+        if let Self::List(entries) = self {
+            return entries.iter().fold(start, |start, entry| {
+                let [success, failure] = Self::List(vec![*entry]).follow(start);
+                join(success, failure)
+            });
+        }
+        let [success, failure] = self.follow(start);
+        join(success, failure)
+    }
+
+    /// The ranges after an operation with this grade that succeeds, and after one that fails.
+    #[must_use]
+    pub fn follow(&self, start: Ranges) -> [Ranges; 2] {
+        match self {
+            Self::List(entries) => [0, 1].map(|outcome| {
+                let mut ranges = start?;
+                for (label, bounds) in entries {
+                    let (least, greatest) = bounds[outcome].range();
+                    let range = &mut ranges[*label];
+                    range.0 = range.0.saturating_add(least);
+                    range.1 = range.1.saturating_add(greatest);
+                }
+                Some(ranges)
+            }),
+            Self::Then(first, second) => [second.follow_once(first.follow_once(start)); 2],
+            Self::Optional(grade) => [join(start, grade.follow_once(start)); 2],
+            Self::AndThen(first, second) => {
+                let [first, early] = first.follow(start);
+                let [success, late] = second.follow(first);
+                [success, join(early, late)]
+            }
+            Self::OrElse(first, second) => {
+                let [early, first] = first.follow(start);
+                let [late, failure] = second.follow(first);
+                [join(early, late), failure]
+            }
+        }
+    }
+}
+
+/// Whether grades and contracts make a difference between the outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// None of them does.
+    Flat,
+    /// Some of them do.
+    ByOutcome,
 }
 
 /// A part of a function.
@@ -189,10 +302,14 @@ pub enum Grade {
 pub enum Step {
     /// An operation.
     Once(Grade),
+    /// An operation whose outcome decides which steps follow.
+    Decide(Grade, Vec<Self>, Vec<Self>),
     /// A `for` that completes this number of iterations, or an unknown one.
     Loop(Option<usize>, Vec<Self>),
     /// Two branches.
     Either(Vec<Self>, Vec<Self>),
+    /// A place where the function can return a value, an error, or either.
+    CanEnd(Option<bool>),
     /// The end of the function.
     Unreachable,
 }
@@ -209,38 +326,114 @@ pub struct Flow {
 }
 
 /// How often each effect can have occurred, or [`None`] in unreachable code.
-type Ranges = Option<[(usize, usize); LABELS]>;
+pub type Ranges = Option<[(usize, usize); LABELS]>;
+
+/// The ranges that include both.
+fn join(left: Ranges, right: Ranges) -> Ranges {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(std::array::from_fn(|label| {
+            let (left, right) = (left[label], right[label]);
+            (left.0.min(right.0), left.1.max(right.1))
+        })),
+        (left, right) => left.or(right),
+    }
+}
+
+/// Whether every range is within its bound.
+fn is_within(ranges: Ranges, bounds: &[Bound; LABELS]) -> bool {
+    ranges.is_none_or(|ranges| {
+        ranges.iter().zip(bounds).all(|((least, greatest), bound)| {
+            let (min, max) = bound.range();
+            min <= *least && *greatest <= max
+        })
+    })
+}
+
+/// Generates bounds that are as narrow as possible for these ranges.
+fn draw_narrow(tc: &TestCase, ranges: [(usize, usize); LABELS]) -> [Bound; LABELS] {
+    ranges.map(|(least, greatest)| match number(tc, 5) {
+        0 if greatest == 0 => Bound::Undeclared,
+        1 => Bound::Unlimited,
+        2 => Bound::AtLeast(least),
+        _ if greatest == WITHOUT_LIMIT => Bound::AtLeast(least),
+        3 => Bound::AtMost(greatest),
+        _ if least == greatest => Bound::Exactly(least),
+        _ => Bound::Between(least.min(greatest), greatest),
+    })
+}
+
+/// Makes one of the bounds too narrow, in half of the cases.
+fn spoil(tc: &TestCase, ranges: [(usize, usize); LABELS], bounds: &mut [Bound; LABELS]) {
+    let label = number(tc, LABELS - 1);
+    let (least, greatest) = ranges[label];
+    match number(tc, 3) {
+        0 if greatest == WITHOUT_LIMIT => bounds[label] = Bound::AtMost(number(tc, 120)),
+        0 if greatest > 0 => bounds[label] = Bound::AtMost(greatest - 1),
+        1 if least < WITHOUT_LIMIT => bounds[label] = Bound::AtLeast(least + 1),
+        _ => {}
+    }
+}
+
+/// Generates a contract that is as narrow as possible for a success and for an error.
+///
+/// In half of the cases, one of its bounds is too narrow.
+fn draw_contract(tc: &TestCase, ranges: [[(usize, usize); LABELS]; 2]) -> Contract {
+    let [mut success, mut failure] = ranges.map(|ranges| draw_narrow(tc, ranges));
+    if number(tc, 1) == 0 {
+        spoil(tc, ranges[0], &mut success);
+    } else {
+        spoil(tc, ranges[1], &mut failure);
+    }
+    Contract {
+        success,
+        failure,
+        notation: Notation::Split,
+    }
+}
+
+/// The list of labels that a contract stands for.
+fn declare(contract: &Contract, is_reversed: bool) -> String {
+    let entries = contract.success.iter().zip(&contract.failure).enumerate();
+    let entries = entries.filter(|(_, bounds)| *bounds != (&Bound::Undeclared, &Bound::Undeclared));
+    let mut entries: Vec<_> = entries
+        .map(|(label, (success, failure))| (label, [*success, *failure]))
+        .collect();
+    if is_reversed {
+        entries.reverse();
+    }
+    list(&entries)
+}
 
 impl Flow {
     /// Generates a flow.
     ///
     /// The contract is as narrow as possible. In half of the cases, one of its bounds is too narrow.
     #[must_use]
-    pub fn draw(tc: &TestCase) -> Self {
-        let steps = draw_steps(tc, 2);
-        let unlimited = Contract([Bound::Unlimited; LABELS]);
+    pub fn draw(tc: &TestCase, kind: Kind) -> Self {
+        let steps = draw_steps(tc, kind, 2);
+        let unlimited = Contract::flat([Bound::Unlimited; LABELS]);
         let walk = Walk::new(&unlimited, &steps);
-        let ranges = walk.ranges.unwrap_or_default();
-        let ranges: [_; LABELS] = std::array::from_fn(|label| (ranges[label].0, walk.peaks[label]));
-        let mut bounds = ranges.map(|(least, greatest)| match number(tc, 5) {
-            0 if greatest == 0 => Bound::Undeclared,
-            1 => Bound::Unlimited,
-            2 => Bound::AtLeast(least),
-            _ if greatest == WITHOUT_LIMIT => Bound::AtLeast(least),
-            3 => Bound::AtMost(greatest),
-            _ if least == greatest => Bound::Exactly(least),
-            _ => Bound::Between(least.min(greatest), greatest),
-        });
-        let label = number(tc, LABELS - 1);
-        let (least, greatest) = ranges[label];
-        match number(tc, 3) {
-            0 if greatest == WITHOUT_LIMIT => bounds[label] = Bound::AtMost(number(tc, 120)),
-            0 if greatest > 0 => bounds[label] = Bound::AtMost(greatest - 1),
-            1 if least < WITHOUT_LIMIT => bounds[label] = Bound::AtLeast(least + 1),
-            _ => {}
-        }
+        let contract = match kind {
+            Kind::Flat => {
+                let ranges = walk.ranges.unwrap_or_default();
+                let ranges = std::array::from_fn(|label| (ranges[label].0, walk.peaks[label]));
+                let mut bounds = draw_narrow(tc, ranges);
+                spoil(tc, ranges, &mut bounds);
+                Contract::flat(bounds)
+            }
+            Kind::ByOutcome => {
+                let mut ranges = walk
+                    .exits
+                    .map(|exit| join(exit, walk.ranges).unwrap_or_default());
+                let peak = number(tc, 1);
+                for (range, greatest) in ranges[peak].iter_mut().zip(walk.peaks) {
+                    range.1 = greatest;
+                }
+                draw_contract(tc, ranges)
+            }
+        };
         Self {
-            contract: Contract(bounds),
+            contract,
             is_reversed: number(tc, 1) == 1,
             steps,
         }
@@ -249,38 +442,86 @@ impl Flow {
     /// Whether every range is within the bound of its label.
     #[must_use]
     pub fn is_allowed(&self) -> bool {
-        let walk = Walk::new(&self.contract, &self.steps);
-        let has_enough = |ranges: [(usize, usize); LABELS]| {
-            let mut bounds = ranges.iter().zip(self.contract.0);
-            bounds.all(|((least, _), bound)| bound.range().0 <= *least)
-        };
-        !walk.is_exceeded && walk.ranges.is_none_or(has_enough)
+        let mut walk = Walk::new(&self.contract, &self.steps);
+        walk.follow(&[Step::CanEnd(None)]);
+        !walk.is_exceeded
     }
 
     /// A function that compiles if the flow is allowed.
     #[must_use]
     pub fn render(&self, name: &str) -> String {
-        let bounds = self.contract.0.iter().enumerate();
-        let mut entries: Vec<_> = bounds
-            .filter(|(_, bound)| **bound != Bound::Undeclared)
-            .map(|(label, bound)| (label, *bound))
-            .collect();
-        if self.is_reversed {
-            entries.reverse();
-        }
-        let mut text = format!(
-            "pub fn {name}() {{\nlet s = start::<{}>();\n",
-            list(&entries)
-        );
+        let contract = declare(&self.contract, self.is_reversed);
+        let mut text = format!("pub fn {name}() {{\nlet s = start::<{contract}>();\n");
+        let is_flat = self.contract.notation == Notation::Flat;
         render_steps(&self.steps, false, &mut text);
-        text + "can_end(&s);\n}\n"
+        text + if is_flat {
+            "can_end(&s);\n}\n"
+        } else {
+            "can_succeed(&s);\ncan_fail(&s);\n}\n"
+        }
     }
+}
+
+/// An effect with a grade, and a contract that it might satisfy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Weakening {
+    /// What the effect does.
+    pub grade: Grade,
+    /// What someone claims about it.
+    pub contract: Contract,
+}
+
+impl Weakening {
+    /// Generates a grade, and a contract for it that is too narrow in half of the cases.
+    #[must_use]
+    pub fn draw(tc: &TestCase) -> Self {
+        let grade = Grade::draw(tc, Kind::ByOutcome, 2);
+        let ranges = grade.follow(Some([(0, 0); LABELS]));
+        let contract = if number(tc, 2) == 0 {
+            let ranges = join(ranges[0], ranges[1]).unwrap_or_default();
+            let mut bounds = draw_narrow(tc, ranges);
+            spoil(tc, ranges, &mut bounds);
+            Contract::flat(bounds)
+        } else {
+            draw_contract(tc, ranges.map(Option::unwrap_or_default))
+        };
+        Self { grade, contract }
+    }
+
+    /// Whether the contract allows everything that the effect does.
+    #[must_use]
+    pub fn is_allowed(&self) -> bool {
+        let Self { grade, contract } = self;
+        let [success, failure] = grade.follow(Some([(0, 0); LABELS]));
+        let mut labels = grade.labels().into_iter();
+        labels.all(|label| is_declared(contract, label))
+            && is_within(success, &contract.success)
+            && is_within(failure, &contract.failure)
+    }
+
+    /// A function that compiles if the contract allows the grade.
+    #[must_use]
+    pub fn render(&self, name: &str) -> String {
+        format!(
+            "pub fn {name}(effect: Effect<impl Computation<(), Output = (), Error = (), \
+             Grade = {}>>) {{\nlet _ = effect.check_grade::<(), {}, _>();\n}}\n",
+            self.grade.render(),
+            declare(&self.contract, false),
+        )
+    }
+}
+
+/// Whether the contract lists a label, for any outcome.
+fn is_declared(contract: &Contract, label: usize) -> bool {
+    [contract.success[label], contract.failure[label]] != [Bound::Undeclared; 2]
 }
 
 /// Follows the steps of a flow.
 struct Walk<'a> {
     contract: &'a Contract,
     ranges: Ranges,
+    /// The ranges wherever the function can return a value, and wherever it can return an error.
+    exits: [Ranges; 2],
     /// The greatest numbers anywhere in the function.
     peaks: [usize; LABELS],
     /// Whether some effect exceeds its bound, or is not declared.
@@ -293,6 +534,7 @@ impl<'a> Walk<'a> {
         let mut walk = Self {
             contract,
             ranges: Some([(0, 0); LABELS]),
+            exits: [None; 2],
             peaks: [0; LABELS],
             is_exceeded: false,
             is_in_loop: false,
@@ -304,24 +546,41 @@ impl<'a> Walk<'a> {
     fn follow(&mut self, steps: &[Step]) {
         for step in steps {
             match step {
-                Step::Once(grade) => self.charge(grade, false),
+                Step::Once(grade) => {
+                    let ranges = grade.follow_once(self.ranges);
+                    self.charge(grade, ranges);
+                    self.ranges = ranges;
+                }
+                Step::Decide(grade, then, otherwise) => {
+                    let outcomes = grade.follow(self.ranges);
+                    for ranges in outcomes {
+                        self.charge(grade, ranges);
+                    }
+                    self.either(outcomes, [then, otherwise]);
+                }
                 Step::Loop(count, steps) => self.repeat(*count, steps),
-                Step::Either(left, right) => {
-                    let start = self.ranges;
-                    self.follow(left);
-                    let left = std::mem::replace(&mut self.ranges, start);
-                    self.follow(right);
-                    self.ranges = match (left, self.ranges) {
-                        (Some(left), Some(right)) => Some(std::array::from_fn(|label| {
-                            let (left, right) = (left[label], right[label]);
-                            (left.0.min(right.0), left.1.max(right.1))
-                        })),
-                        (left, right) => left.or(right),
-                    };
+                Step::Either(left, right) => self.either([self.ranges; 2], [left, right]),
+                Step::CanEnd(outcome) => {
+                    let bounds = [self.contract.success, self.contract.failure];
+                    for (index, bounds) in bounds.iter().enumerate() {
+                        if *outcome != Some(index == 1) {
+                            self.exits[index] = join(self.exits[index], self.ranges);
+                            self.is_exceeded |= !is_within(self.ranges, bounds);
+                        }
+                    }
                 }
                 Step::Unreachable => self.ranges = None,
             }
         }
+    }
+
+    fn either(&mut self, starts: [Ranges; 2], branches: [&[Step]; 2]) {
+        let ends = [0, 1].map(|index| {
+            self.ranges = starts[index];
+            self.follow(branches[index]);
+            self.ranges
+        });
+        self.ranges = join(ends[0], ends[1]);
     }
 
     /// Follows as many iterations as can differ from each other.
@@ -333,9 +592,12 @@ impl<'a> Walk<'a> {
         if !self.is_in_loop && self.ranges.is_none() {
             return;
         }
-        let unlimited = Contract(self.contract.0.map(|bound| match bound {
-            Bound::Undeclared => bound,
-            _ => Bound::Unlimited,
+        let unlimited = Contract::flat(std::array::from_fn(|label| {
+            if is_declared(self.contract, label) {
+                Bound::Unlimited
+            } else {
+                Bound::Undeclared
+            }
         }));
         let mut iteration = Walk::new(&unlimited, &[]);
         iteration.is_in_loop = true;
@@ -365,28 +627,18 @@ impl<'a> Walk<'a> {
         };
     }
 
-    fn charge(&mut self, grade: &Grade, is_optional: bool) {
-        match grade {
-            Grade::List(entries) => {
-                let Some(ranges) = &mut self.ranges else {
-                    return;
-                };
-                for (label, bound) in entries {
-                    let (least, greatest) = bound.range();
-                    let least = if is_optional { 0 } else { least };
-                    let range = &mut ranges[*label];
-                    range.0 = range.0.saturating_add(least);
-                    range.1 = range.1.saturating_add(greatest);
-                    self.peaks[*label] = self.peaks[*label].max(range.1);
-                    let bound = self.contract.0[*label];
-                    self.is_exceeded |= bound == Bound::Undeclared || range.1 > bound.range().1;
-                }
-            }
-            Grade::Then(first, second) => {
-                self.charge(first, is_optional);
-                self.charge(second, is_optional);
-            }
-            Grade::Optional(grade) => self.charge(grade, true),
+    /// Compares the ranges after an operation with the contract.
+    fn charge(&mut self, grade: &Grade, ranges: Ranges) {
+        let Some(ranges) = ranges else { return };
+        let mut labels = grade.labels().into_iter();
+        self.is_exceeded |= labels.any(|label| !is_declared(self.contract, label));
+        let limits = ranges
+            .iter()
+            .zip(self.contract.limits())
+            .zip(&mut self.peaks);
+        for (((_, greatest), limit), peak) in limits {
+            *peak = (*peak).max(*greatest);
+            self.is_exceeded |= *greatest > limit;
         }
     }
 }
@@ -441,31 +693,35 @@ fn count(tc: &TestCase) -> usize {
     })
 }
 
-fn draw_steps(tc: &TestCase, depth: u8) -> Vec<Step> {
+fn draw_steps(tc: &TestCase, kind: Kind, depth: u8) -> Vec<Step> {
     let length = number(tc, 3);
-    let steps = (0..length).map(|_| match number(tc, if depth == 0 { 6 } else { 9 }) {
-        0..=5 => Step::Once(draw_grade(tc, 2)),
+    let part = || draw_steps(tc, kind, depth - 1);
+    let choice = match (kind, depth) {
+        (_, 0) => 6,
+        (Kind::Flat, _) => 9,
+        (Kind::ByOutcome, _) => 15,
+    };
+    let steps = (0..length).map(|_| match number(tc, choice) {
+        0..=5 => Step::Once(Grade::draw(tc, kind, 2)),
         6 => Step::Unreachable,
-        7 => Step::Either(draw_steps(tc, depth - 1), draw_steps(tc, depth - 1)),
-        _ => {
+        7 => Step::Either(part(), part()),
+        8 | 9 => {
             let count = (number(tc, 3) > 0).then(|| iterations(tc));
-            Step::Loop(count, draw_steps(tc, depth - 1))
+            Step::Loop(count, part())
+        }
+        10 => Step::CanEnd([None, Some(true), Some(false)][number(tc, 2)]),
+        _ => {
+            let grade = Grade::draw(tc, kind, 2);
+            let [mut then, mut otherwise] = [part(), part()];
+            match number(tc, 5) {
+                0 | 1 => otherwise = vec![Step::CanEnd(Some(false)), Step::Unreachable],
+                2 => then.extend([Step::CanEnd(Some(true)), Step::Unreachable]),
+                _ => {}
+            }
+            Step::Decide(grade, then, otherwise)
         }
     });
     steps.collect()
-}
-
-fn draw_grade(tc: &TestCase, depth: u8) -> Grade {
-    let part = || Box::new(draw_grade(tc, depth - 1));
-    match number(tc, if depth == 0 { 3 } else { 6 }) {
-        0..=3 => {
-            let length = number(tc, 2);
-            let entries = (0..length).map(|_| (number(tc, LABELS - 1), draw_bound(tc)));
-            Grade::List(entries.collect())
-        }
-        4 | 5 => Grade::Then(part(), part()),
-        _ => Grade::Optional(part()),
-    }
 }
 
 fn draw_bound(tc: &TestCase) -> Bound {
@@ -480,36 +736,30 @@ fn draw_bound(tc: &TestCase) -> Bound {
     }
 }
 
-fn list(entries: &[(usize, Bound)]) -> String {
-    entries
-        .iter()
-        .rev()
-        .fold("()".to_owned(), |rest, (label, bound)| {
-            let bound = match *bound {
-                Bound::Undeclared => return rest,
-                Bound::Exactly(number) => format!("Exactly<{}>", render(value(number))),
-                Bound::AtMost(number) => format!("AtMost<{}>", render(value(number))),
-                Bound::AtLeast(number) => format!("AtLeast<{}>", render(value(number))),
-                Bound::Between(least, greatest) => {
-                    format!(
-                        "Between<{}, {}>",
-                        render(value(least)),
-                        render(value(greatest))
-                    )
-                }
-                Bound::Unlimited => "Unlimited".to_owned(),
-            };
-            format!("(Occurs<{}, {bound}>, {rest})", LABEL_NAMES[*label])
-        })
+fn list(entries: &[(usize, [Bound; 2])]) -> String {
+    let entries = entries.iter().rev();
+    entries.fold("()".to_owned(), |rest, (label, [success, failure])| {
+        let bound = if success == failure {
+            render_bound(*success)
+        } else {
+            let [success, failure] = [success, failure].map(|bound| render_bound(*bound));
+            format!("OnOutcome<{success}, {failure}>")
+        };
+        format!("(Occurs<{}, {bound}>, {rest})", LABEL_NAMES[*label])
+    })
 }
 
-fn render_grade(grade: &Grade) -> String {
-    match grade {
-        Grade::List(entries) => list(entries),
-        Grade::Then(first, second) => {
-            format!("Then<{}, {}>", render_grade(first), render_grade(second))
+fn render_bound(bound: Bound) -> String {
+    let render = |number| render(value(number));
+    match bound {
+        Bound::Undeclared => render_bound(Bound::Exactly(0)),
+        Bound::Exactly(number) => format!("Exactly<{}>", render(number)),
+        Bound::AtMost(number) => format!("AtMost<{}>", render(number)),
+        Bound::AtLeast(number) => format!("AtLeast<{}>", render(number)),
+        Bound::Between(least, greatest) => {
+            format!("Between<{}, {}>", render(least), render(greatest))
         }
-        Grade::Optional(grade) => format!("Optional<{}>", render_grade(grade)),
+        Bound::Unlimited => "Unlimited".to_owned(),
     }
 }
 
@@ -517,9 +767,8 @@ fn render_grade(grade: &Grade) -> String {
 fn render_unchecked(steps: &[Step], text: &mut String) {
     let mut checked = String::new();
     render_steps(steps, true, &mut checked);
-    let lines = checked
-        .lines()
-        .filter(|line| !line.starts_with("within_budget"));
+    let is_check = |line: &str| line.starts_with("within_budget") || line.starts_with("can_");
+    let lines = checked.lines().filter(|line| !is_check(line));
     text.extend(lines.flat_map(|line| [line, "\n"]));
 }
 
@@ -527,7 +776,7 @@ fn render_steps(steps: &[Step], is_in_loop: bool, text: &mut String) {
     for step in steps {
         let _ = match step {
             Step::Once(grade) => {
-                let grade = render_grade(grade);
+                let grade = grade.render();
                 writeln!(
                     text,
                     "let g = Slot::<{grade}>::NEW;\nlet s = after(&s, &g);\nwithin_budget(&s, &g);",
@@ -542,11 +791,11 @@ fn render_steps(steps: &[Step], is_in_loop: bool, text: &mut String) {
                 if !is_in_loop {
                     text.push_str("let f = fresh(&s);\n");
                 }
-                let _ = writeln!(text, "let n = {count};\nlet i = {{\nlet s = f;");
+                let _ = writeln!(text, "let k = {count};\nlet i = {{\nlet s = f;");
                 render_unchecked(steps, text);
-                text.push_str("s\n};\nlet b = s;\nlet s = within(&b, &i, &n);\n{\n");
+                text.push_str("s\n};\nlet b = s;\nlet s = within(&b, &i, &k);\n{\n");
                 render_steps(steps, true, text);
-                writeln!(text, "}}\nlet s = completed(&b, &i, &n);")
+                writeln!(text, "}}\nlet s = completed(&b, &i, &k);")
             }
             Step::Either(left, right) => {
                 text.push_str("let l = {\n");
@@ -554,6 +803,27 @@ fn render_steps(steps: &[Step], is_in_loop: bool, text: &mut String) {
                 text.push_str("s\n};\nlet r = {\n");
                 render_steps(right, is_in_loop, text);
                 writeln!(text, "s\n}};\nlet s = either(&l, &r);")
+            }
+            Step::Decide(grade, then, otherwise) => {
+                let grade = grade.render();
+                let _ = writeln!(
+                    text,
+                    "let g = Slot::<{grade}>::NEW;\nlet (y, n) = outcomes(&s, &g);\n\
+                     within_budget(&y, &g);\nwithin_budget(&n, &g);\nlet l = {{\nlet s = y;",
+                );
+                render_steps(then, is_in_loop, text);
+                text.push_str("s\n};\nlet r = {\nlet s = n;\n");
+                render_steps(otherwise, is_in_loop, text);
+                writeln!(text, "s\n}};\nlet s = either(&l, &r);")
+            }
+            Step::CanEnd(outcome) => {
+                let functions: &[_] = match outcome {
+                    Some(true) => &["can_succeed"],
+                    Some(false) => &["can_fail"],
+                    None => &["can_succeed", "can_fail"],
+                };
+                text.extend(functions.iter().map(|name| format!("{name}(&s);\n")));
+                Ok(())
             }
             Step::Unreachable => writeln!(text, "let s = unreachable();"),
         };

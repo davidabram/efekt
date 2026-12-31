@@ -26,6 +26,10 @@ pub enum Cause {
     Order,
     /// What a macro expands to.
     Macros,
+    /// Which outcome a result has that is stored, changed or written in an unusual way.
+    Outcomes,
+    /// That a name like `Ok` belongs to something else.
+    Names,
     /// None of these, in a program with a loop. The compiler does not follow the jumps in it exactly.
     LoopBody,
     /// None of these. The compiler could be more precise.
@@ -38,10 +42,18 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
     if message.contains("cannot establish the order of effects") {
         return Cause::Order;
     }
+    if message.contains("is not the variant") {
+        return Cause::Names;
+    }
     if !is_about_effects(message) {
         return Cause::Macros;
     }
-    let mut combinations: Vec<u32> = (1..16).collect();
+    let ends = if subject.program.all_results().is_empty() {
+        16
+    } else {
+        32
+    };
+    let mut combinations: Vec<u32> = (1..ends).collect();
     combinations.sort_by_key(|combination| combination.count_ones());
     let combination = combinations.into_iter().find(|combination| {
         let ignorance = Ignorance {
@@ -49,6 +61,7 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
             conditions: combination & 2 != 0,
             calls: combination & 4 != 0,
             orders: combination & 8 != 0,
+            outcomes: combination & 16 != 0,
         };
         is_violated(subject, ignorance)
     });
@@ -57,6 +70,7 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
         Some(2) => Cause::Conditions,
         Some(4) => Cause::Calls,
         Some(8) => Cause::Order,
+        Some(16) => Cause::Outcomes,
         Some(_) => Cause::Several,
         None if has_loop(subject) => Cause::LoopBody,
         None => Cause::Unknown,
