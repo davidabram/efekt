@@ -1,5 +1,7 @@
 //! Changes programs in ways that must not change the decision of the compiler.
 
+use std::collections::HashSet;
+
 use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::contract::{Bound, Contract, Notation};
@@ -376,8 +378,27 @@ fn alias(program: &mut Program) {
     });
 }
 
+/// Whether a macro has an argument with the name of one of its own variables.
+///
+/// The compiler follows neither of them then, because `#[effect]` cannot tell them apart. It knows more
+/// if they have different names.
+fn mixes_names(subject: &Subject) -> bool {
+    let mut names = HashSet::new();
+    bindings(&mut subject.program.clone(), |binding| {
+        names.insert((binding.name, binding.is_argument));
+    });
+    names
+        .iter()
+        .any(|(name, is_argument)| names.contains(&(*name, !is_argument)))
+}
+
 /// Whether the decision about the changed program is right.
-fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool {
+fn is_preserved(
+    subject: &Subject,
+    changes: &[Change],
+    before: &Decision,
+    after: &Decision,
+) -> bool {
     let is_accepted = *after == Decision::Accepted;
     let relies_on_names = changes.contains(&Change::Split);
     match (before, after) {
@@ -389,11 +410,10 @@ fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool
         (Decision::Accepted, _) => return is_accepted,
         _ => {}
     }
-    let is_easier = |change: &_| {
-        matches!(
-            change,
-            Change::Weaken | Change::Unroll | Change::Split | Change::Rebuild
-        )
+    let is_easier = |change: &_| match change {
+        Change::Weaken | Change::Unroll | Change::Split | Change::Rebuild => true,
+        Change::Name | Change::Scope => mixes_names(subject),
+        _ => false,
     };
     changes.iter().any(is_easier) || !is_accepted
 }
@@ -499,7 +519,7 @@ fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<
             let (source, changed) = (subject.source(), subjects[other].source());
             format!("{source}// {before:?}\n\n// {changes:?}\n{changed}// {after:?}")
         };
-        let is_right = is_preserved(changes, before, after)
+        let is_right = is_preserved(subject, changes, before, after)
             && is_unrolled(&subject.program)
             && has_same_executions(subject, &subjects[other], changes);
         (!is_right).then(failure)
