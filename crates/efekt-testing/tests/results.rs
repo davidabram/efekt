@@ -114,17 +114,18 @@ fn contracts(program: &Program) -> (Subject, Vec<Subject>) {
 /// Checks that contracts that are too narrow are rejected. If the outcomes are always known, the right
 /// contract also has to be accepted.
 fn check(programs: impl IntoIterator<Item = (bool, Program)>) {
-    let mut subjects = Vec::new();
-    let mut expected = Vec::new();
-    for (is_known, program) in programs {
+    let subjects = programs.into_iter().flat_map(|(is_known, program)| {
         let (right, narrow) = contracts(&program);
-        if is_known {
-            subjects.push(right);
-            expected.push(true);
-        }
-        expected.extend(narrow.iter().map(|_| false));
-        subjects.extend(narrow);
-    }
+        let right = is_known.then_some((right, true));
+        let narrow = narrow.into_iter().map(|subject| (subject, false));
+        right.into_iter().chain(narrow)
+    });
+    compare(subjects);
+}
+
+/// Compiles functions, and compares the decisions with the expected ones.
+fn compare(subjects: impl IntoIterator<Item = (Subject, bool)>) {
+    let (subjects, expected): (Vec<_>, Vec<_>) = subjects.into_iter().unzip();
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let decisions = compiler.check(&subjects);
     let decisions = decisions.unwrap_or_else(|failure| panic!("{failure}"));
@@ -360,6 +361,36 @@ fn every_conversion_is_safe() {
         }
     }
     check(programs);
+}
+
+/// If the compiler cannot tell the outcomes apart, each of them needs to allow what the other one does,
+/// and nothing else. The arguments of a macro cannot contain an operation.
+#[test]
+fn a_result_without_a_known_outcome_can_have_both() {
+    let mut results = Vec::new();
+    for value in simple() {
+        for conversion in &CONVERSIONS[3..] {
+            let is_macro = matches!(conversion, Conversion::Macro | Conversion::Braces);
+            if !is_macro || [ok(), err()].contains(&value) {
+                results.push(Fallible::Convert(*conversion, Box::new(value.clone())));
+            }
+        }
+        for second in simple() {
+            let [first, second] = [value.clone(), second].map(Box::new);
+            results.push(Fallible::Early(Box::new(DECIDE), first, second));
+        }
+    }
+    for spelled in [Spelled::Alias, Spelled::Renamed, Spelled::Function] {
+        results.extend([true, false].map(|is_success| construct(spelled, is_success, READ)));
+    }
+    compare(results.iter().flat_map(returned).map(|program| {
+        let contract = Contract {
+            notation: Notation::Split,
+            ..Contract::narrowest(&explore(&program, 1).all)
+        };
+        let subject = Subject::with_notation(program, contract, |_| Notation::Split);
+        (subject, true)
+    }));
 }
 
 /// A variable can change before it is returned.
