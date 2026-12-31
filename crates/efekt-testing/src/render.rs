@@ -248,6 +248,9 @@ impl Renderer<'_> {
             Declaration::Arm => {
                 format!("{indentation}match {value} {{ {name} => {{\n{text}{indentation}}} }}\n")
             }
+            Declaration::MutableArm => format!(
+                "{indentation}match {value} {{ mut {name} => {{\n{text}{indentation}}} }}\n"
+            ),
             Declaration::Condition => format!(
                 "{indentation}if let {name} = {value} {{\n{text}{indentation}}} \
                  else {{ unreachable!() }}\n"
@@ -749,6 +752,11 @@ impl Renderer<'_> {
                 let path = if *is_absolute { "::core::" } else { "" };
                 let pattern = self::pattern(*pattern, value);
                 format!("{path}matches!({}, {pattern})", self.operand(value, depth))
+            }
+            Condition::Guarded(pattern, value, guard) => {
+                let pattern = self::pattern(*pattern, value);
+                let (value, guard) = (self.operand(value, depth), self.condition(guard, depth));
+                format!("matches!({value}, {pattern} if {guard})")
             }
             Condition::Not(condition) => format!("!({})", self.condition(condition, depth)),
             Condition::And(left, right) => format!(

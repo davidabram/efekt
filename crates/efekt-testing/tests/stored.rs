@@ -4,6 +4,8 @@
 //! instead. So a contract that is as narrow as possible tells the results and their outcomes apart, and
 //! the compiler has to know both.
 
+use std::slice;
+
 use efekt_testing::Program;
 use efekt_testing::compiler::{Decision, Subject};
 use efekt_testing::contract::{Bound, Contract, Notation};
@@ -11,7 +13,7 @@ use efekt_testing::interpreter::explore;
 use efekt_testing::profile::Profile;
 use efekt_testing::program::{
     self, Access, Arm, Binding, Condition, Conversion, Declaration, Expression, Fallible, Handling,
-    LABELS, Operation, Pattern, Spelled,
+    LABELS, Label, Operation, Pattern, Setting, Spelled,
 };
 use efekt_testing::subject::compiler;
 
@@ -76,6 +78,18 @@ fn decide(value: Fallible, [success, failure]: [Fallible; 2]) -> Fallible {
     Fallible::Match(Box::new(value), arms.into())
 }
 
+/// The opposite of a result. The compiler does not know what the function does.
+fn flip(value: Fallible) -> Fallible {
+    Fallible::Convert(Conversion::Flip, Box::new(value))
+}
+
+/// `if matches!(.., Ok(_) if ..) {} else { .. }`
+fn unless_guarded(id: usize, then: Expression) -> Expression {
+    let pattern = Pattern::Variant(Spelled::Short, true, program::Part::Any, false);
+    let condition = Condition::Guarded(pattern, local(id), Box::new(Condition::Decide));
+    when(Condition::Not(Box::new(condition)), then)
+}
+
 /// A part of a program, and whether the compiler follows every outcome in it.
 ///
 /// It does not if the effects depend on more than one outcome, because it counts them for only one of
@@ -102,6 +116,95 @@ fn sources() -> Vec<Part<Fallible>> {
         (false, choose(Condition::Fails(first()), first(), write())),
         (false, choose(Condition::Decide, first(), write())),
     ]
+}
+
+/// Sources that have several values, or that change the variable for the first result.
+fn mixed_sources() -> Vec<Fallible> {
+    let own = Fallible::Let(
+        binding(INNER, 2),
+        Box::new(Fallible::Call(WRITES)),
+        vec![SEND],
+        Box::new(local(INNER)),
+    );
+    let changed = Fallible::Let(
+        Binding {
+            declaration: Declaration::MutableArm,
+            ..binding(INNER, 2)
+        },
+        Box::new(local(FIRST)),
+        vec![Expression::Set(
+            INNER,
+            Setting::Assignment,
+            Box::new(flip(local(INNER))),
+        )],
+        Box::new(local(INNER)),
+    );
+    let opposite = decide(local(FIRST), [end(false), end(true)]);
+    vec![
+        choose(Condition::Decide, opposite.clone(), end(false)),
+        choose(Condition::Decide, end(true), opposite),
+        choose(Condition::Decide, own, end(false)),
+        choose(Condition::Decide, end(true), flip(end(true))),
+        changed,
+    ]
+}
+
+/// Puts a statement into another one.
+type Place = fn(Expression) -> Expression;
+
+/// Places that the function passes on some ways only, or whose knowledge does not hold after them.
+fn places() -> Vec<Part<Place>> {
+    const LABEL: Label = Label {
+        name: 0,
+        is_raw: false,
+    };
+
+    fn block(label: Option<Label>, statements: Vec<Expression>) -> Expression {
+        Expression::Block(label, statements, Box::new(NUMBER))
+    }
+
+    fn leave() -> Expression {
+        Expression::Break(Some(LABEL), Some(Box::new(NUMBER)))
+    }
+
+    vec![
+        (false, |statement| {
+            let before = when(Condition::Decide, leave());
+            block(Some(LABEL), vec![before, statement])
+        }),
+        (false, |statement| {
+            let then = block(None, vec![statement, leave()]);
+            block(Some(LABEL), vec![when(Condition::Decide, then)])
+        }),
+        (true, |statement| when(Condition::Decide, statement)),
+        (false, |statement| Expression::For(None, 0, vec![statement])),
+        (false, |statement| Expression::For(None, 2, vec![statement])),
+        (true, |statement| {
+            Expression::Conditional(1, Box::new(statement))
+        }),
+        (true, |statement| {
+            Expression::LetElse(Box::new(Expression::Decide), Box::new(statement))
+        }),
+    ]
+}
+
+/// What happens in such a place, and after it.
+fn uses() -> [Vec<Part<Expression>>; 2] {
+    let is_err = |id| Box::new(Condition::Fails(local(id)));
+    let neither = || Condition::And(is_err(FIRST), is_err(SECOND));
+    let effects = vec![
+        (true, SEND),
+        (true, when(Condition::Succeeds(local(FIRST)), SEND)),
+        (true, when(*is_err(FIRST), SEND)),
+        (false, when(neither(), SEND)),
+    ];
+    let exits = [
+        (true, propagate(FIRST)),
+        (true, when(*is_err(FIRST), exit(local(FIRST)))),
+        (false, when(neither(), exit(local(FIRST)))),
+    ];
+    let within = effects.iter().cloned().chain(exits).collect();
+    [within, effects]
 }
 
 /// What can happen before the function ends.
@@ -223,6 +326,58 @@ fn too_narrow(contract: &Contract) -> Vec<Contract> {
     contracts
 }
 
+/// Programs, each of them with whether the compiler follows every outcome in it.
+#[derive(Default)]
+struct Cases {
+    programs: usize,
+    /// Nothing instead of the flag means that the contract is wrong.
+    subjects: Vec<(Option<bool>, Subject)>,
+}
+
+impl Cases {
+    /// Adds a program with its narrowest contract, and with every one that is too narrow by one.
+    fn add(&mut self, is_followed: bool, program: &Program) {
+        let executions = explore(program, program.functions.len() - 1);
+        assert!(executions.is_exhaustive);
+        let contract = Contract::narrowest_by_outcome(&executions.all, Notation::Split);
+        let subject =
+            |contract| Subject::with_notation(program.clone(), contract, |_| Notation::Split);
+        self.programs += 1;
+        self.subjects
+            .push((Some(is_followed), subject(contract.clone())));
+        let invalid = too_narrow(&contract).into_iter().map(subject);
+        let invalid = invalid.filter(|subject| subject.violation().is_some());
+        self.subjects.extend(invalid.map(|subject| (None, subject)));
+    }
+
+    fn check(self) {
+        let (is_valid, subjects): (Vec<_>, Vec<_>) = self.subjects.into_iter().unzip();
+        let decisions = compiler(env!("CARGO_TARGET_TMPDIR")).check(&subjects);
+        let decisions = decisions.unwrap_or_else(|failure| panic!("{failure}"));
+        let results = is_valid.iter().zip(subjects.iter().zip(&decisions));
+        let mistakes = results.filter(|(is_valid, (_, decision))| match decision {
+            Decision::Accepted => is_valid.is_none(),
+            Decision::Rejected(_) => **is_valid == Some(true),
+            Decision::Undecided(_) | Decision::Invalid(_) => true,
+        });
+        let mistakes: Vec<_> = mistakes
+            .map(|(_, (subject, decision))| format!("{}// {decision:?}\n", subject.source()))
+            .collect();
+        let results = is_valid.iter().zip(&decisions);
+        let rejected = results.filter(|(is_valid, decision)| {
+            is_valid.is_some() && matches!(decision, Decision::Rejected(_))
+        });
+        println!(
+            "{} programs, {} contracts, {} exact ones rejected",
+            self.programs,
+            subjects.len(),
+            rejected.count()
+        );
+        let count = mistakes.len();
+        assert!(mistakes.is_empty(), "{count} mistakes\n{}", mistakes[0]);
+    }
+}
+
 /// Checks that the compiler accepts no contract that is too narrow, and that it knows every bound of
 /// each program whose outcomes it follows.
 #[test]
@@ -236,48 +391,54 @@ fn stored_results_are_counted_exactly() {
         one.iter().map(both).collect::<Vec<_>>()
     });
     let statements = Profile::current().choose(one.clone(), two.clone().collect(), two.collect());
-    let mut subjects = Vec::new();
-    let mut programs = 0;
+    let mut cases = Cases::default();
     for (is_source_followed, source) in sources() {
         for (is_followed, statements) in &statements {
-            let is_followed = *is_followed && is_source_followed;
             for end in ends() {
                 let program = assemble(&source, statements, &end);
-                let executions = explore(&program, program.functions.len() - 1);
-                assert!(executions.is_exhaustive);
-                let contract = Contract::narrowest_by_outcome(&executions.all, Notation::Split);
-                let subject = |contract| {
-                    Subject::with_notation(program.clone(), contract, |_| Notation::Split)
-                };
-                programs += 1;
-                subjects.push((Some(is_followed), subject(contract.clone())));
-                let invalid = too_narrow(&contract).into_iter().map(subject);
-                let invalid = invalid.filter(|subject| subject.violation().is_some());
-                subjects.extend(invalid.map(|subject| (None, subject)));
+                cases.add(*is_followed && is_source_followed, &program);
             }
         }
     }
-    let (is_valid, subjects): (Vec<_>, Vec<_>) = subjects.into_iter().unzip();
-    let decisions = compiler(env!("CARGO_TARGET_TMPDIR")).check(&subjects);
-    let decisions = decisions.unwrap_or_else(|failure| panic!("{failure}"));
-    let results = is_valid.iter().zip(subjects.iter().zip(&decisions));
-    let mistakes = results.filter(|(is_valid, (_, decision))| match decision {
-        Decision::Accepted => is_valid.is_none(),
-        Decision::Rejected(_) => **is_valid == Some(true),
-        Decision::Undecided(_) | Decision::Invalid(_) => true,
-    });
-    let mistakes: Vec<_> = mistakes
-        .map(|(_, (subject, decision))| format!("{}// {decision:?}\n", subject.source()))
-        .collect();
-    let results = is_valid.iter().zip(&decisions);
-    let rejected = results.filter(|(is_valid, decision)| {
-        is_valid.is_some() && matches!(decision, Decision::Rejected(_))
-    });
-    println!(
-        "{programs} programs, {} contracts, {} exact ones rejected",
-        subjects.len(),
-        rejected.count()
-    );
-    let count = mistakes.len();
-    assert!(mistakes.is_empty(), "{count} mistakes\n{}", mistakes[0]);
+    cases.check();
+}
+
+/// Checks that the compiler does not rely on an outcome where it does not apply, and that no effect gets
+/// lost where several ways meet.
+#[test]
+fn knowledge_ends_with_the_place_where_it_applies() {
+    let mut cases = Cases::default();
+    let [within, after] = uses();
+    for (is_followed, place) in places() {
+        for (is_first_followed, first) in &within {
+            for (is_second_followed, second) in &after {
+                for end in [local(FIRST), end(true)] {
+                    let statements = [place(first.clone()), second.clone()];
+                    let program = assemble(&Fallible::Call(WRITES), &statements, &end);
+                    let is_followed = is_followed && *is_first_followed && *is_second_followed;
+                    cases.add(is_followed, &program);
+                }
+            }
+        }
+    }
+    for source in mixed_sources() {
+        for after in [SECOND, FIRST].into_iter().flat_map(|id| {
+            [
+                when(Condition::Succeeds(local(id)), SEND),
+                when(Condition::Fails(local(id)), SEND),
+            ]
+        }) {
+            for end in ends() {
+                cases.add(false, &assemble(&source, slice::from_ref(&after), &end));
+            }
+        }
+    }
+    for id in [FIRST, SECOND] {
+        for end in ends() {
+            let statements = [unless_guarded(id, SEND)];
+            let program = assemble(&Fallible::Call(WRITES), &statements, &end);
+            cases.add(false, &program);
+        }
+    }
+    cases.check();
 }

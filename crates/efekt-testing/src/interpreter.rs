@@ -841,6 +841,11 @@ impl<'a> Machine<'a> {
                 let result = self.resolve(value, total)?;
                 Ok(self.matches(*pattern, result))
             }
+            Condition::Guarded(pattern, value, guard) => {
+                let result = self.resolve(value, total)?;
+                let is_met = self.matches(*pattern, result) && self.is_met(guard, total)?;
+                Ok(self.test(is_met))
+            }
             Condition::Succeeds(value) => {
                 let result = self.resolve(value, total)?;
                 Ok(self.inspect(value, result.is_ok()))

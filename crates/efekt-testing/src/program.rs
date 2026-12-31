@@ -368,6 +368,8 @@ pub enum Declaration {
     Tuple,
     /// `match .. { name => .. }`
     Arm,
+    /// `match .. { mut name => .. }`. The generator does not create it.
+    MutableArm,
     /// `if let name = .. { .. } else { unreachable!() }`
     Condition,
 }
@@ -579,6 +581,8 @@ pub enum Condition {
     Fails(Fallible),
     /// `matches!(..)`, with the path of the macro if the flag is set.
     Test(bool, Pattern, Fallible),
+    /// `matches!(.., .. if ..)`. The generator does not create it.
+    Guarded(Pattern, Fallible, Box<Self>),
     /// `!`
     Not(Box<Self>),
     /// `&&`
@@ -597,6 +601,9 @@ impl Condition {
             | Self::Succeeds(value)
             | Self::Fails(value)
             | Self::Test(_, _, value) => value.parts(),
+            Self::Guarded(_, value, guard) => {
+                value.parts().into_iter().chain(guard.parts()).collect()
+            }
             Self::Not(condition) => condition.parts(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.parts().into_iter().chain(right.parts()).collect()
@@ -611,6 +618,7 @@ impl Condition {
             | Self::Succeeds(value)
             | Self::Fails(value)
             | Self::Test(_, _, value) => vec![value],
+            Self::Guarded(_, value, guard) => [value].into_iter().chain(guard.inner()).collect(),
             Self::Not(condition) => condition.inner(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.inner().into_iter().chain(right.inner()).collect()
@@ -625,6 +633,9 @@ impl Condition {
             | Self::Succeeds(value)
             | Self::Fails(value)
             | Self::Test(_, _, value) => value.results(),
+            Self::Guarded(_, value, guard) => {
+                value.results().into_iter().chain(guard.results()).collect()
+            }
             Self::Not(condition) => condition.results(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.results().into_iter().chain(right.results()).collect()

@@ -78,6 +78,23 @@ async fn inspected_in_a_loop() -> Result<u32, ()> {
     result
 }
 
+/// A `break` can leave the block before, so that the effects in it count for every outcome.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = between(4, 5)), on_err(Read = between(1, 4)))]
+async fn inspected_in_a_labeled_block(flag: bool) -> Result<u32, ()> {
+    let result = batch().await;
+    'block: {
+        if flag {
+            break 'block;
+        }
+        if result.is_ok() {
+            let _ = env.store().read().await;
+        }
+    }
+    result
+}
+
 /// The effects of a branch belong to the outcome that decides about it, but not to those of the
 /// operations in it as well.
 #[effect]
@@ -88,6 +105,38 @@ async fn dependent() -> Result<u32, ()> {
     let second = if first.is_ok() { batch().await } else { Err(()) };
     first?;
     second
+}
+
+/// Reads once if it fails.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(), on_err(Read = exactly(1)))]
+async fn attempt() -> Result<u32, ()> {
+    let _ = env.store().read().await;
+    Err(())
+}
+
+/// The contract is accepted if it lists both outcomes, even though they are equal.
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(1))]
+async fn without_outcomes_in_the_contract() -> Result<u32, ()> {
+    let result = attempt().await;
+    if result.is_ok() {
+        let _ = env.store().read().await;
+    }
+    result
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+async fn with_equal_outcomes_in_the_contract() -> Result<u32, ()> {
+    let result = attempt().await;
+    if result.is_ok() {
+        let _ = env.store().read().await;
+    }
+    result
 }
 
 /// Someone else introduces another variable with the same name.
