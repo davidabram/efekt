@@ -3,7 +3,7 @@ use crate::computation::{
     AndThen, Immediate, Map, MapErr, OrElse, Planned, Provide, Regraded, Run, Suspended, Zip,
 };
 use crate::grade::flow::Satisfies;
-use crate::grade::{ThenOptional, Ungraded};
+use crate::grade::{self, Ungraded};
 
 #[cfg(test)]
 mod tests;
@@ -283,7 +283,7 @@ impl<C: Planned> Effect<C> {
             Output = D::Output,
             Error = C::Error,
             Plan = impl Sized,
-            Grade = ThenOptional<C::Grade, D::Grade>,
+            Grade = grade::AndThen<C::Grade, D::Grade>,
         >,
     >
     where
@@ -314,7 +314,7 @@ impl<C: Planned> Effect<C> {
             Output = C::Output,
             Error = D::Error,
             Plan = impl Sized,
-            Grade = ThenOptional<C::Grade, D::Grade>,
+            Grade = grade::OrElse<C::Grade, D::Grade>,
         >,
     >
     where
@@ -345,7 +345,7 @@ impl<C: Planned> Effect<C> {
             Output = (C::Output, D::Output),
             Error = C::Error,
             Plan = impl Sized,
-            Grade = ThenOptional<C::Grade, D::Grade>,
+            Grade = grade::AndThen<C::Grade, D::Grade>,
         >,
     >
     where

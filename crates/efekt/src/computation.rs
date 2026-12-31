@@ -5,7 +5,7 @@ use core::task::{Context, Poll, ready};
 use pin_project_lite::pin_project;
 
 use crate::Effect;
-use crate::grade::{ThenOptional, Ungraded};
+use crate::grade::{self, Ungraded};
 
 const COMPLETED: &str = "an effect was polled after it completed";
 
@@ -283,7 +283,7 @@ pin_project! {
 
 impl<C: Planned, F, D: Planned> Planned for AndThen<C, F, D> {
     type Plan = (C::Plan, F);
-    type Grade = ThenOptional<C::Grade, D::Grade>;
+    type Grade = grade::AndThen<C::Grade, D::Grade>;
 }
 
 impl<R, C, F, D> Computation<R> for AndThen<C, F, D>
@@ -330,7 +330,7 @@ pin_project! {
 
 impl<C: Planned, F, D: Planned> Planned for OrElse<C, F, D> {
     type Plan = (C::Plan, F);
-    type Grade = ThenOptional<C::Grade, D::Grade>;
+    type Grade = grade::OrElse<C::Grade, D::Grade>;
 }
 
 impl<R, C, F, D> Computation<R> for OrElse<C, F, D>
@@ -380,7 +380,7 @@ pin_project! {
 
 impl<C: Planned, D: Planned, A> Planned for Zip<C, D, A> {
     type Plan = (C::Plan, D::Plan);
-    type Grade = ThenOptional<C::Grade, D::Grade>;
+    type Grade = grade::AndThen<C::Grade, D::Grade>;
 }
 
 impl<R, C, D> Computation<R> for Zip<C, D, C::Output>
