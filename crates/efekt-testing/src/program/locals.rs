@@ -24,6 +24,8 @@ pub enum Topic {
     Intervening,
     /// Variables within loops and around them.
     Loops,
+    /// Conditions that depend on several results, some of them from outside of a loop.
+    Combined,
     /// Variables that change, and other ways to use them that the compiler does not follow.
     Invalid,
     /// Everything at any place.
@@ -31,12 +33,13 @@ pub enum Topic {
 }
 
 /// Every topic, the simplest one first.
-pub const TOPICS: [Topic; 7] = [
+pub const TOPICS: [Topic; 8] = [
     Topic::Forwarding,
     Topic::Pending,
     Topic::Names,
     Topic::Intervening,
     Topic::Loops,
+    Topic::Combined,
     Topic::Invalid,
     Topic::Mixed,
 ];
@@ -432,6 +435,101 @@ fn repetition(tc: &TestCase, context: &Context) -> Expression {
     Expression::For(label, count, body)
 }
 
+/// Generates a condition that depends on several outcomes.
+fn combination(tc: &TestCase, context: &Context, depth: u8, allows_let: bool) -> Condition {
+    let part = |allows_let: bool| {
+        Box::new(match number(tc, 5) {
+            5 if depth > 0 => combination(tc, context, depth - 1, allows_let),
+            4 if allows_let => {
+                let pattern = Pattern::Variant(Spelled::Short, !flag(tc), Part::Any, false);
+                Condition::Matches(pattern, scrutinee(tc, context))
+            }
+            _ => outcome(tc, context),
+        })
+    };
+    match number(tc, 6) {
+        0..=2 => Condition::And(part(allows_let), part(allows_let)),
+        3..=5 => Condition::Or(part(false), part(false)),
+        _ => Condition::Not(Box::new(Condition::And(part(false), part(false)))),
+    }
+}
+
+/// Generates a statement that does something only for certain outcomes of several results.
+fn decision(tc: &TestCase, context: &Context) -> Expression {
+    let mut targets = context.targets().into_iter();
+    let innermost = targets.find_map(|(label, kind)| label.is_none().then_some(kind));
+    let action = || {
+        Box::new(match number(tc, 9) {
+            4 | 5 => Expression::Exit(Box::new(local(tc, context))),
+            6 | 7 if let Some(kind) = innermost => {
+                if kind.needs_decision() || flag(tc) {
+                    let value = kind.has_value().then(|| Box::new(Expression::Number(0)));
+                    Expression::Break(None, value)
+                } else {
+                    Expression::Continue(None)
+                }
+            }
+            8 => Expression::Propagate(Box::new(local(tc, context))),
+            9 => consumer(tc, context),
+            1..=3 => Expression::Operate(choose(tc, &OPERATIONS), handling(tc)),
+            _ => Expression::Number(0),
+        })
+    };
+    let condition = Box::new(combination(tc, context, 1, true));
+    Expression::Branch(condition, action(), action())
+}
+
+/// Generates a loop whose iterations depend on their own results and on others.
+fn decisions(tc: &TestCase, context: &Context, depth: u8) -> Expression {
+    let label = label(tc);
+    let choice = number(tc, 7);
+    let kind = if choice == 7 {
+        Kind::Endless
+    } else {
+        Kind::Iteration
+    };
+    let inner = context.within(label, kind);
+    let value = source(tc, &inner);
+    let (binding, scope) = inner.bind(tc, &value);
+    let mut statements = vec![decision(tc, &scope)];
+    if depth > 0 && number(tc, 3) == 3 {
+        statements.push(decisions(tc, &scope, depth - 1));
+    }
+    let end = Box::new(if flag(tc) {
+        consumer(tc, &scope)
+    } else {
+        Expression::Number(0)
+    });
+    let iteration = vec![Expression::Let(binding, Box::new(value), statements, end)];
+    match choice {
+        7 => Expression::Until(label, true, iteration, Box::new(Expression::Number(0))),
+        6 => {
+            let condition = combination(tc, context, 1, true);
+            Expression::Repeat(label, Box::new(condition), iteration)
+        }
+        _ => {
+            let count = u8::try_from(1 + number(tc, 2)).unwrap_or_default();
+            Expression::For(label, count, iteration)
+        }
+    }
+}
+
+/// Generates several variables, a loop that depends on them, and what follows it.
+fn combined(tc: &TestCase, context: &Context, length: usize) -> Fallible {
+    let value = source(tc, context);
+    let (binding, inner) = context.bind(tc, &value);
+    let (statements, end) = if length > 1 {
+        (Vec::new(), combined(tc, &inner, length - 1))
+    } else {
+        let mut statements = vec![decisions(tc, &inner, 1)];
+        if flag(tc) {
+            statements.push(decision(tc, &inner));
+        }
+        (statements, finish(tc, &inner))
+    };
+    Fallible::Let(binding, Box::new(value), statements, Box::new(end))
+}
+
 /// Generates the statements of a function, and what it returns.
 pub(super) fn function(
     tc: &TestCase,
@@ -456,6 +554,7 @@ pub(super) fn function(
             vec![repetition(tc, &context)],
             Box::new(source(tc, &context)),
         ),
+        Topic::Combined => combined(tc, &context, length(1, 3)),
         Topic::Mixed => {
             let statements = super::body(tc, &context, 1);
             return (statements, Some(fallible(tc, &context, true)));

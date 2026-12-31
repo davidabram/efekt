@@ -15,7 +15,7 @@ use efekt_testing::program::{
     self, Access, Arm, Binding, Condition, Conversion, Declaration, Expression, Fallible, Handling,
     LABELS, Label, Operation, Pattern, Setting, Spelled,
 };
-use efekt_testing::subject::compiler;
+use efekt_testing::subject::{UNLIMITED, compiler};
 
 /// The functions that each program can call.
 const READS: usize = 0;
@@ -293,27 +293,27 @@ fn assemble(source: &Fallible, statements: &[Expression], end: &Fallible) -> Pro
     }
 }
 
-/// Contracts in which one bound is too narrow by one, and all others are as narrow as possible.
+/// Contracts in which one bound is too narrow by one, and that allow everything else.
+///
+/// If the compiler accepted any wrong contract, it would also accept one of these. They give it no
+/// other reason to reject the program, so that a mistake about one effect cannot hide another one.
 fn too_narrow(contract: &Contract) -> Vec<Contract> {
     let mut contracts = Vec::new();
     for label in 0..LABELS {
         for is_success in [true, false] {
-            let bounds = |contract: &Contract| {
-                if is_success {
-                    contract.success
-                } else {
-                    contract.failure
-                }
+            let bounds = if is_success {
+                contract.success
+            } else {
+                contract.failure
             };
-            let (least, greatest) = bounds(contract)[label].range();
-            let narrower = [
-                Some(Bound::Between(least + 1, greatest.max(least + 1))),
-                greatest
-                    .checked_sub(1)
-                    .map(|greatest| Bound::Between(least.min(greatest), greatest)),
-            ];
+            let (least, greatest) = bounds[label].range();
+            let less = greatest.checked_sub(1).map(Bound::AtMost);
+            let narrower = [Some(Bound::AtLeast(least + 1)), less];
             contracts.extend(narrower.into_iter().flatten().map(|bound| {
-                let mut contract = contract.clone();
+                let mut contract = Contract {
+                    notation: contract.notation,
+                    ..UNLIMITED
+                };
                 if is_success {
                     contract.success[label] = bound;
                 } else {
@@ -335,7 +335,7 @@ struct Cases {
 }
 
 impl Cases {
-    /// Adds a program with its narrowest contract, and with every one that is too narrow by one.
+    /// Adds a program with its narrowest contract, and with those that are wrong by one.
     fn add(&mut self, is_followed: bool, program: &Program) {
         let executions = explore(program, program.functions.len() - 1);
         assert!(executions.is_exhaustive);
@@ -373,8 +373,16 @@ impl Cases {
             subjects.len(),
             rejected.count()
         );
-        let count = mistakes.len();
-        assert!(mistakes.is_empty(), "{count} mistakes\n{}", mistakes[0]);
+        let accepted = is_valid.iter().zip(&decisions);
+        let accepted = accepted.filter(|(is_valid, decision)| {
+            is_valid.is_none() && matches!(decision, Decision::Accepted)
+        });
+        let (count, accepted) = (mistakes.len(), accepted.count());
+        assert!(
+            mistakes.is_empty(),
+            "{count} mistakes, {accepted} of them are wrong contracts that were accepted\n{}",
+            mistakes[0]
+        );
     }
 }
 
@@ -438,6 +446,90 @@ fn knowledge_ends_with_the_place_where_it_applies() {
             let statements = [unless_guarded(id, SEND)];
             let program = assemble(&Fallible::Call(WRITES), &statements, &end);
             cases.add(false, &program);
+        }
+    }
+    cases.check();
+}
+
+/// Conditions that depend on a result from outside of a loop and on one of the current iteration.
+fn conditions_in_loops() -> Vec<Condition> {
+    let mut conditions = Vec::new();
+    for ids in [[FIRST, INNER], [INNER, FIRST], [INNER, SECOND]] {
+        for outcomes in [[true, true], [true, false], [false, true], [false, false]] {
+            let sides = || {
+                let [left, right] = [0, 1].map(|index| {
+                    let result = local(ids[index]);
+                    Box::new(if outcomes[index] {
+                        Condition::Succeeds(result)
+                    } else {
+                        Condition::Fails(result)
+                    })
+                });
+                (left, right)
+            };
+            let (left, right) = sides();
+            conditions.push(Condition::And(left, right));
+            let (left, right) = sides();
+            conditions.push(Condition::Or(left, right));
+        }
+    }
+    conditions
+}
+
+/// Checks that no effect of an iteration gets lost if its conditions depend on several results.
+///
+/// An iteration is described on its own, so it knows nothing about the results from outside. It must
+/// not take their effects for its own ones either.
+#[test]
+fn iterations_are_counted_with_all_of_their_effects() {
+    let number = || Box::new(NUMBER);
+    let uses = [None, Some(propagate(FIRST))];
+    let actions = [SEND, exit(local(FIRST)), exit(end(true))];
+    let others = [
+        Expression::Break(None, None),
+        Expression::Continue(None),
+        propagate(INNER),
+    ];
+    let actions = actions.into_iter().chain(others);
+    let actions: Vec<_> = actions
+        .flat_map(|action| {
+            let is_exchanged = [false, true];
+            is_exchanged.map(|is_exchanged| (action.clone(), is_exchanged))
+        })
+        .collect();
+    let both = || decide(local(FIRST), [local(SECOND), end(false)]);
+    let contexts = [
+        (Fallible::Call(READS), both()),
+        (Fallible::Call(READS), local(SECOND)),
+        (end(true), both()),
+        (end(true), local(SECOND)),
+    ];
+    let count = Profile::current().choose(1, 4, 4);
+    let programs = contexts[..count].iter().flat_map(|context| {
+        let conditions = conditions_in_loops().into_iter();
+        conditions.map(move |condition| (context, condition))
+    });
+    let mut cases = Cases::default();
+    for ((source, end), condition) in programs {
+        for (action, is_exchanged) in &actions {
+            for after in &uses {
+                let [then, otherwise] = if *is_exchanged {
+                    [number(), Box::new(action.clone())]
+                } else {
+                    [Box::new(action.clone()), number()]
+                };
+                let decision = Expression::Branch(Box::new(condition.clone()), then, otherwise);
+                let statements = [decision].into_iter().chain(after.clone()).collect();
+                let inner = Expression::Let(
+                    binding(INNER, 2),
+                    Box::new(Fallible::Call(WRITES)),
+                    statements,
+                    number(),
+                );
+                let repeated = Expression::For(None, 3, vec![inner]);
+                let program = assemble(source, &[repeated], end);
+                cases.add(false, &program);
+            }
         }
     }
     cases.check();

@@ -211,6 +211,11 @@ mod no_contract_is_accepted_by_mistake {
     }
 
     #[test]
+    fn if_conditions_combine_results() {
+        verify(Dialect::Locals(Topic::Combined), 500);
+    }
+
+    #[test]
     fn if_variables_change() {
         verify(Dialect::Locals(Topic::Invalid), 500);
     }
