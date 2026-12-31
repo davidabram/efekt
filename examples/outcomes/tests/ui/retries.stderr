@@ -2,10 +2,7 @@ error[E0277]: effect budget exceeded on success: `Network` is declared as `Exact
   --> tests/ui/retries.rs:13:36
    |
 13 |             Ok(response) => return Ok(response),
-   |                                    ^^----------
-   |                                    | |
-   |                                    | required by a bound introduced by this call
-   |                                    the function can return `Ok` here
+   |                                    ^^^^^^^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::AllowedOnSuccess<Network, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -30,10 +27,7 @@ error[E0277]: effect budget exceeded on success: `Network` is declared as `Exact
   --> tests/ui/retries.rs:17:5
    |
 17 |     request(key).await
-   |     ^^^^^^^^^^^^^-----
-   |     |            |
-   |     |            required by a bound introduced by this call
-   |     the function can return `Ok` here
+   |     ^^^^^^^^^^^^^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::AllowedOnSuccess<Network, Exactly<Times<1>>, Times<3>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -58,10 +52,7 @@ error[E0277]: effect budget exceeded on error: `Network` is declared as `AtMost<
   --> tests/ui/retries.rs:31:5
    |
 31 |     request(key).await
-   |     ^^^^^^^^^^^^^-----
-   |     |            |
-   |     |            required by a bound introduced by this call
-   |     the function can return `Err` here
+   |     ^^^^^^^^^^^^^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Network, AtMost<Times<2>>, Times<3>>` is not implemented for `grade::count::Greater`
    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
@@ -86,10 +77,7 @@ error[E0277]: effect count mismatch on error: `Network` is declared as `Exactly<
   --> tests/ui/retries.rs:45:5
    |
 45 |     Err(Unavailable)
-   |     ^^^-------------
-   |     |  |
-   |     |  required by a bound introduced by this call
-   |     the function can return `Err` here
+   |     ^^^^^^^^^^^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::FulfillsFailure<Network, Exactly<Times<3>>, Times<2>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
@@ -113,10 +101,7 @@ error[E0277]: effect budget exceeded on success: `Network` is declared as `Exact
   --> tests/ui/retries.rs:53:5
    |
 53 |     request_with_retries(key).await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                         |
-   |     |                         required by a bound introduced by this call
-   |     the function can return `Ok` here
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::AllowedOnSuccess<Network, Exactly<Times<1>>, Times<3>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does

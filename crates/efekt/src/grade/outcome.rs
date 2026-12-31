@@ -2,33 +2,31 @@
 
 use super::count::{Compare, Equal, Less, Ordering};
 use super::flow::{
-    CanEnd, Charge, Either, Failed, Once, Respects, Skippable, Slot, State, Succeeded, Tally,
-    Unreachable, WithinBudget,
+    Allows, CanEnd, Charge, Either, Failed, Once, Respects, Skippable, Slot, State, Succeeded,
+    Tally, Unreachable, WithinBudget,
 };
 use super::{AndThen, Bound, Different, Occurs, Optional, OrElse, Same, Then};
 
-/// The states after an operation that succeeds and after one that fails.
-type Outcomes<S, G, I> = (
-    <State<S> as Split<G, I>>::Success,
-    <State<S> as Split<G, I>>::Failure,
-);
-
 /// The states after an operation, if it succeeds and if it fails.
 #[must_use]
-pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> Outcomes<S, G, I>
+pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
 where
     State<S>: Split<G, I>,
 {
     state.split()
 }
 
-/// The state after an operation that succeeds.
+/// Like [`outcomes`], and requires that the labels of the operation have not occurred more often than the
+/// contract allows, whatever the outcome is.
+///
+/// This is faster to check than separate calls, because the compiler has to find the labels only once.
 #[must_use]
-pub fn succeeded<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Success
+pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
 where
     State<S>: Split<G, I>,
+    <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
 {
-    state.split().0
+    state.split()
 }
 
 /// Requires that the counts are those that the contract promises for a success.
@@ -41,46 +39,61 @@ pub fn can_fail<S: CanFail>(_: &State<S>) {}
 ///
 /// The compiler infers `I`, which lists where the labels of the operation are in the contract.
 pub trait Split<G, I> {
-    type Success;
-    type Failure;
+    /// A pair of states. A single type is faster to infer than one for each outcome.
+    type Output;
 
-    fn split(&self) -> (Self::Success, Self::Failure);
+    fn split(&self) -> Self::Output;
 }
 
 impl<G> Split<G, ()> for State<Unreachable> {
-    type Success = Self;
-    type Failure = Self;
+    type Output = (Self, Self);
 
-    fn split(&self) -> (Self, Self) {
+    fn split(&self) -> Self::Output {
         (Self::NEW, Self::NEW)
     }
 }
 
-impl<G, I, Success, Failure> Split<G, I> for State<()>
+impl<G, I> Split<G, I> for State<()>
 where
-    G: Divide<(), I, Success = Success, Failure = Failure>,
+    G: Divide<(), I>,
+    G::Output: Pair,
 {
-    type Success = State<Success>;
-    type Failure = State<Failure>;
+    type Output = <G::Output as Pair>::States;
 
-    fn split(&self) -> (Self::Success, Self::Failure) {
-        (State::NEW, State::NEW)
+    fn split(&self) -> Self::Output {
+        G::Output::NEW
     }
 }
 
-impl<G, I, H, T, Success, Failure> Split<G, I> for State<(H, T)>
+impl<G, I, H, T> Split<G, I> for State<(H, T)>
 where
-    G: Divide<(H, T), I, Success = Success, Failure = Failure>,
+    G: Divide<(H, T), I>,
+    G::Output: Pair,
 {
-    type Success = State<Success>;
-    type Failure = State<Failure>;
+    type Output = <G::Output as Pair>::States;
 
-    fn split(&self) -> (Self::Success, Self::Failure) {
-        (State::NEW, State::NEW)
+    fn split(&self) -> Self::Output {
+        G::Output::NEW
     }
+}
+
+/// What the states of a success and an error are about.
+pub trait Pair {
+    type States;
+
+    const NEW: Self::States;
+}
+
+impl<Success, Failure> Pair for (Success, Failure) {
+    type States = (State<Success>, State<Failure>);
+
+    const NEW: Self::States = (State::NEW, State::NEW);
 }
 
 /// A grade that can be added to the state `S`, with a state for each outcome.
+///
+/// The implementations pass types on as associated types. Parameters that the compiler infers would
+/// lead to further messages if an operation has no grade or an effect is not declared.
 #[diagnostic::on_unimplemented(
     message = "cannot establish the effect count: ungraded operation inside a graded function",
     label = "nothing is known about the effects of this operation",
@@ -90,88 +103,151 @@ where
     note = "`efekt::untracked(future)` states that a future performs no tracked effects"
 )]
 pub trait Divide<S, I> {
-    type Success;
-    type Failure;
+    /// The state after a success, and the one after an error.
+    type Output;
 }
 
 impl<S> Divide<S, ()> for () {
-    type Success = S;
-    type Failure = S;
+    type Output = (S, S);
 }
 
 impl<S, I, L, B, G> Divide<S, I> for (Occurs<L, B>, G)
 where
     L: ?Sized,
-    Self: Charge<S, Succeeded, I> + Charge<S, Failed, I>,
+    Self: Dependent,
+    <Self as Dependent>::Outcomes: Attempt<Self, S, I>,
 {
-    type Success = <Self as Charge<S, Succeeded, I>>::Output;
-    type Failure = <Self as Charge<S, Failed, I>>::Output;
+    type Output = <<Self as Dependent>::Outcomes as Attempt<Self, S, I>>::Output;
+}
+
+/// How the grade `G` is added to the state `S` for each outcome.
+///
+/// If its bounds do not depend on the outcome, both states are the same, and the compiler computes only
+/// one.
+pub trait Attempt<G, S, I> {
+    /// The state after a success, and the one after an error.
+    type Output;
+}
+
+impl<G: Charge<S, Once, I>, S, I> Attempt<G, S, I> for Same {
+    type Output = (G::Output, G::Output);
+}
+
+impl<G, S, I> Attempt<G, S, I> for Different
+where
+    G: Charge<S, Succeeded, I> + Charge<S, Failed, I>,
+{
+    type Output = (
+        <G as Charge<S, Succeeded, I>>::Output,
+        <G as Charge<S, Failed, I>>::Output,
+    );
+}
+
+/// A pair of states whose contract allows what the operation with the grade `G` has added to them.
+pub trait BothAllow<G, I> {}
+
+impl<G, I, Success, Failure> BothAllow<G, I> for (State<Success>, State<Failure>)
+where
+    Success: Allows<G, I>,
+    Failure: Allows<G, I>,
+{
 }
 
 impl<S, I, G, H> Divide<S, I> for Then<G, H>
 where
-    Self: Charge<S, Once, I>,
+    Same: Attempt<Self, S, I>,
 {
-    type Success = <Self as Charge<S, Once, I>>::Output;
-    type Failure = <Self as Charge<S, Once, I>>::Output;
+    type Output = <Same as Attempt<Self, S, I>>::Output;
 }
 
 impl<S, I, G> Divide<S, I> for Optional<G>
 where
-    Self: Charge<S, Once, I>,
+    Same: Attempt<Self, S, I>,
 {
-    type Success = <Self as Charge<S, Once, I>>::Output;
-    type Failure = <Self as Charge<S, Once, I>>::Output;
+    type Output = <Same as Attempt<Self, S, I>>::Output;
 }
 
 impl<S, I, J, G, H> Divide<S, (I, J)> for AndThen<G, H>
 where
     G: Divide<S, I>,
-    H: Divide<G::Success, J>,
-    G::Failure: Either<H::Failure>,
+    G::Output: Continue<Succeeded, H, J>,
 {
-    type Success = H::Success;
-    type Failure = <G::Failure as Either<H::Failure>>::Output;
+    type Output = <G::Output as Continue<Succeeded, H, J>>::Output;
 }
 
 impl<S, I, J, G, H> Divide<S, (I, J)> for OrElse<G, H>
 where
     G: Divide<S, I>,
-    H: Divide<G::Failure, J>,
-    G::Success: Either<H::Success>,
+    G::Output: Continue<Failed, H, J>,
 {
-    type Success = <G::Success as Either<H::Success>>::Output;
-    type Failure = H::Failure;
+    type Output = <G::Output as Continue<Failed, H, J>>::Output;
 }
 
-/// The part of the outcomes that remains if an operation is executed in a certain way.
-pub trait Combine<S, Success, Failure> {
+/// The states after two operations, of which the second one follows only if the outcome of the first
+/// one is `M`.
+pub trait Continue<M, H, J> {
     type Output;
 }
 
-impl<S, Success: Either<Failure>, Failure> Combine<S, Success, Failure> for Once {
+impl<H, J, First, Skipped> Continue<Succeeded, H, J> for (First, Skipped)
+where
+    H: Divide<First, J>,
+    H::Output: Join<Succeeded, Skipped>,
+{
+    type Output = <H::Output as Join<Succeeded, Skipped>>::Output;
+}
+
+impl<H, J, First, Skipped> Continue<Failed, H, J> for (Skipped, First)
+where
+    H: Divide<First, J>,
+    H::Output: Join<Failed, Skipped>,
+{
+    type Output = <H::Output as Join<Failed, Skipped>>::Output;
+}
+
+/// Adds the state in which a second operation is skipped, because the outcome of the first one is not
+/// `M`, to the states after the second one.
+pub trait Join<M, Skipped> {
+    type Output;
+}
+
+impl<Success, Failure, Skipped: Either<Failure>> Join<Succeeded, Skipped> for (Success, Failure) {
+    type Output = (Success, Skipped::Output);
+}
+
+impl<Success, Failure, Skipped: Either<Success>> Join<Failed, Skipped> for (Success, Failure) {
+    type Output = (Skipped::Output, Failure);
+}
+
+/// The part of the outcomes that remains if an operation is executed in a certain way. `States` is a
+/// pair of them.
+pub trait Combine<S, States> {
+    type Output;
+}
+
+impl<S, Success: Either<Failure>, Failure> Combine<S, (Success, Failure)> for Once {
     type Output = Success::Output;
 }
 
-impl<S, Success: Either<Failure>, Failure> Combine<S, Success, Failure> for Skippable
+impl<S, Success: Either<Failure>, Failure> Combine<S, (Success, Failure)> for Skippable
 where
     Success::Output: Either<S>,
 {
     type Output = <Success::Output as Either<S>>::Output;
 }
 
-impl<S, Success, Failure> Combine<S, Success, Failure> for Succeeded {
+impl<S, Success, Failure> Combine<S, (Success, Failure)> for Succeeded {
     type Output = Success;
 }
 
-impl<S, Success, Failure> Combine<S, Success, Failure> for Failed {
+impl<S, Success, Failure> Combine<S, (Success, Failure)> for Failed {
     type Output = Failure;
 }
 
 impl<S, M, I, G, H> Charge<S, M, I> for AndThen<G, H>
 where
     Self: Divide<S, I>,
-    M: Combine<S, <Self as Divide<S, I>>::Success, <Self as Divide<S, I>>::Failure>,
+    M: Combine<S, <Self as Divide<S, I>>::Output>,
 {
     type Output = M::Output;
 }
@@ -179,7 +255,7 @@ where
 impl<S, M, I, G, H> Charge<S, M, I> for OrElse<G, H>
 where
     Self: Divide<S, I>,
-    M: Combine<S, <Self as Divide<S, I>>::Success, <Self as Divide<S, I>>::Failure>,
+    M: Combine<S, <Self as Divide<S, I>>::Output>,
 {
     type Output = M::Output;
 }
@@ -188,9 +264,38 @@ impl<S, I, J, G: Respects<S, I>, H: Respects<S, J>> Respects<S, (I, J)> for AndT
 
 impl<S, I, J, G: Respects<S, I>, H: Respects<S, J>> Respects<S, (I, J)> for OrElse<G, H> {}
 
-/// Whether the bounds of a contract depend on the outcome.
+/// Tells whether the bounds of a grade depend on the outcome.
+pub trait Dependent {
+    type Outcomes: Judge;
+}
+
+impl Dependent for () {
+    type Outcomes = Same;
+}
+
+impl<L: ?Sized, B: Bound, G: Dependent> Dependent for (Occurs<L, B>, G) {
+    type Outcomes = <B::Outcomes as Judge>::With<G::Outcomes>;
+}
+
+impl<G, H> Dependent for Then<G, H> {
+    type Outcomes = Same;
+}
+
+impl<G> Dependent for Optional<G> {
+    type Outcomes = Same;
+}
+
+impl<G, H> Dependent for AndThen<G, H> {
+    type Outcomes = Different;
+}
+
+impl<G, H> Dependent for OrElse<G, H> {
+    type Outcomes = Different;
+}
+
+/// Whether the bounds of a grade depend on the outcome.
 pub trait Judge {
-    /// The same for a contract that also has other bounds.
+    /// The same for a grade that also has other bounds.
     type With<Others: Judge>: Judge;
 }
 
@@ -202,17 +307,17 @@ impl Judge for Different {
     type With<Others: Judge> = Self;
 }
 
-/// Whether the states after both outcomes fulfill a contract.
+/// Whether the states after both outcomes fulfill a contract. `States` is a pair of them.
 ///
 /// If the contract makes no difference between the outcomes, the messages do not mention them.
-pub trait Accepts<Success, Failure> {}
+pub trait Accepts<States> {}
 
-impl<Success: Either<Failure>, Failure> Accepts<Success, Failure> for Same where
+impl<Success: Either<Failure>, Failure> Accepts<(Success, Failure)> for Same where
     Success::Output: WithinBudget + CanEnd
 {
 }
 
-impl<Success: CanSucceed, Failure: CanFail> Accepts<Success, Failure> for Different {}
+impl<Success: CanSucceed, Failure: CanFail> Accepts<(Success, Failure)> for Different {}
 
 /// A state in which the function can return `Ok`.
 pub trait CanSucceed {}

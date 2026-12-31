@@ -41,6 +41,19 @@ async fn nothing(id: u64) -> Result<u64, String> {
     env.database().find_user(id).await
 }
 
+/// The branches have nothing else to complain about.
+#[effect]
+#[requires(Database)]
+#[effects()]
+async fn sometimes(id: u64) -> Result<u64, String> {
+    let user = if id > 0 {
+        env.database().find_user(id).await?
+    } else {
+        0
+    };
+    Ok(user)
+}
+
 #[effect]
 #[requires(Database)]
 #[effects(Read = exactly(1))]

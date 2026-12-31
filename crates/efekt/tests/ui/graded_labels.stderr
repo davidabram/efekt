@@ -2,10 +2,7 @@ error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, 
   --> tests/ui/graded_labels.rs:25:5
    |
 25 |     Ok(0)
-   |     ^^---
-   |     | |
-   |     | required by a bound introduced by this call
-   |     the function can end here
+   |     ^^^^^ the function can end here
    |
    = help: the trait `grade::flow::Fulfills<Read, Exactly<Times<1>>, Times<0>, Times<1>>` is not implemented for `grade::count::Greater`
    = note: a contract applies wherever a function returns, including errors that `?` returns early
@@ -28,10 +25,7 @@ error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, 
   --> tests/ui/graded_labels.rs:38:5
    |
 38 |     Ok(value)
-   |     ^^-------
-   |     | |
-   |     | required by a bound introduced by this call
-   |     the function can end here
+   |     ^^^^^^^^^ the function can end here
    |
    = help: the trait `grade::flow::Fulfills<Read, Exactly<Times<1>>, Times<0>, Times<1>>` is not implemented for `grade::count::Greater`
    = note: a contract applies wherever a function returns, including errors that `?` returns early
@@ -56,10 +50,7 @@ error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, 
 41 | macro_rules! leaves_the_outer_block {
 ...
 56 |             Ok(0)
-   |             ^^---
-   |             | |
-   |             | required by a bound introduced by this call
-   |             the function can end here
+   |             ^^^^^ the function can end here
 ...
 77 | leaves_the_outer_block!('end);
    | ----------------------------- in this macro invocation
@@ -87,10 +78,7 @@ error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, 
 41 | macro_rules! leaves_the_outer_block {
 ...
 72 |             Ok(0)
-   |             ^^---
-   |             | |
-   |             | required by a bound introduced by this call
-   |             the function can end here
+   |             ^^^^^ the function can end here
 ...
 77 | leaves_the_outer_block!('end);
    | ----------------------------- in this macro invocation

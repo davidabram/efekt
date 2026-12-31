@@ -143,10 +143,7 @@ error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<T
   --> tests/ui/graded_stored_names.rs:57:9
    |
 57 |         *result
-   |         ^------
-   |         ||
-   |         |required by a bound introduced by this call
-   |         the function can return `Ok` here
+   |         ^^^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -170,10 +167,7 @@ error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Ti
   --> tests/ui/graded_stored_names.rs:57:9
    |
 57 |         *result
-   |         ^------
-   |         ||
-   |         |required by a bound introduced by this call
-   |         the function can return `Err` here
+   |         ^^^^^^^ the function can return `Err` here
    |
    = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
@@ -901,10 +895,7 @@ error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<T
    --> tests/ui/graded_stored_names.rs:286:9
     |
 286 |         result.map(|value| value + 1)
-    |         ^^^^^^^^^^-------------------
-    |         |         |
-    |         |         required by a bound introduced by this call
-    |         the function can return `Ok` here
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -928,10 +919,7 @@ error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Ti
    --> tests/ui/graded_stored_names.rs:286:9
     |
 286 |         result.map(|value| value + 1)
-    |         ^^^^^^^^^^-------------------
-    |         |         |
-    |         |         required by a bound introduced by this call
-    |         the function can return `Err` here
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does

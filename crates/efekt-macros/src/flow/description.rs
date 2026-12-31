@@ -355,13 +355,7 @@ impl<'a> Describer<'a> {
         let (state, empty) = (state(), empty());
         let (pair, outcome) = (self.pair(), self.outcome());
         let (success, failure) = (side(pair, true), side(pair, false));
-        let outcomes = place.call("outcomes", &[&state, slot]);
-        let checks = self.is_checked.then(|| {
-            let checks = [&success, &failure];
-            let checks =
-                checks.map(|state| self.check(place, "within_budget", Some(state), Some(slot)));
-            quote!(#(#checks;)*)
-        });
+        let (outcomes, checks) = self.outcomes(slot, place, [&success, &failure]);
         self.situation.results.insert(result, Link::new(outcome));
         self.situation.pairs.insert(pair, outcome);
         self.change(true);
@@ -370,6 +364,26 @@ impl<'a> Describer<'a> {
             #checks
             let #state = #empty;
         }
+    }
+
+    /// The states after both outcomes of an operation, and statements that compare them with the
+    /// contract unless the call already does that.
+    fn outcomes(
+        &self,
+        slot: &Ident,
+        place: Place,
+        sides: [&Ident; 2],
+    ) -> (TokenStream, Option<TokenStream>) {
+        let state = state();
+        if self.is_checked && self.situation.pairs.is_empty() {
+            return (place.call("attempt", &[&state, slot]), None);
+        }
+        let checks = self.is_checked.then(|| {
+            let check = |state| self.check(place, "within_budget", Some(state), Some(slot));
+            let checks = sides.map(check);
+            quote!(#(#checks;)*)
+        });
+        (place.call("outcomes", &[&state, slot]), checks)
     }
 
     /// Compares what has happened so far with the contract. If there is another state, it is compared
@@ -493,7 +507,8 @@ impl<'a> Describer<'a> {
             && only_ends(otherwise)
         {
             self.change(false);
-            return place.call("succeeded", &[&state, slot]);
+            let outcomes = place.call("outcomes", &[&state, slot]);
+            return quote!((#outcomes).0);
         }
         let first = self.pairs;
         let decision = self.condition(condition);
@@ -585,7 +600,7 @@ impl<'a> Describer<'a> {
 
     /// Describes the states in which a condition is true and false.
     fn condition(&mut self, condition: &Condition) -> Decision {
-        let (state, yes, no) = (state(), variable("yes"), variable("no"));
+        let (yes, no) = (variable("yes"), variable("no"));
         let first = self.pairs;
         match condition {
             Condition::Evaluate(steps) => {
@@ -627,17 +642,14 @@ impl<'a> Describer<'a> {
                 }
             }
             Condition::Succeeds { slot, place } => {
-                let outcomes = place.call("outcomes", &[&state, slot]);
-                let text = if self.is_checked {
-                    let checks = [&yes, &no]
-                        .map(|state| self.check(*place, "within_budget", Some(state), Some(slot)));
-                    quote!({
+                let (outcomes, checks) = self.outcomes(slot, *place, [&yes, &no]);
+                let text = match checks {
+                    None => outcomes,
+                    Some(checks) => quote!({
                         let (#yes, #no) = #outcomes;
-                        #(#checks;)*
+                        #checks
                         (#yes, #no)
-                    })
-                } else {
-                    outcomes
+                    }),
                 };
                 let situation = std::mem::take(&mut self.situation);
                 Decision {

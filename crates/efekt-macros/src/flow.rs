@@ -132,7 +132,8 @@ impl Place {
     /// own that nothing else can refer to.
     fn call(self, function: &str, variables: &[&Ident]) -> TokenStream {
         let function = Ident::new(function, self.last);
-        let function = quote_spanned!(self.last=> ::efekt::__private::#function);
+        let root = quote_spanned!(self.first=> ::efekt);
+        let function = quote_spanned!(self.last=> #root::__private::#function);
         let names = (0..variables.len()).map(|index| {
             let mut name = names::variable(&format!("argument{index}"), Span::call_site());
             name.set_span(self.last);
@@ -1231,9 +1232,7 @@ mod tests {
         assert_eq!(calls(parse_quote!({ load().await })), expected);
         let expected = [
             "start",
-            "outcomes",
-            "within_budget",
-            "within_budget",
+            "attempt",
             "can_end",
             "unreachable",
             "can_end",
@@ -1258,7 +1257,7 @@ mod tests {
         ] {
             let body = parse_quote!({ #exit; load().await; loop { save().await?; } });
             let calls = calls(body);
-            let is_operation = |call: &&String| ["after", "outcomes"].contains(&&***call);
+            let is_operation = |call: &&String| ["after", "attempt"].contains(&&***call);
             assert_eq!(
                 calls.iter().filter(is_operation).count(),
                 0,
@@ -1291,7 +1290,7 @@ mod tests {
 
     #[test]
     fn a_stored_result_is_described_where_it_is_inspected() {
-        let stored = ["start", "outcomes", "within_budget", "within_budget"];
+        let stored = ["start", "attempt"];
         let returned = [
             "can_succeed",
             "unreachable",
@@ -1323,7 +1322,7 @@ mod tests {
     fn results_are_identified_by_the_place_of_their_variables() {
         let known = |body: TokenStream| {
             let calls = outcome_calls(parse_quote!(#body));
-            calls.iter().any(|call| call == "outcomes")
+            calls.iter().any(|call| call == "attempt")
         };
         assert!(known(quote!({
             let r = load().await;
@@ -1392,7 +1391,7 @@ mod tests {
     fn an_unknown_attribute_hides_every_name() {
         let known = |item: TokenStream| {
             let body = parse_quote!({ let r = load().await; { #item r } });
-            outcome_calls(body).contains(&"outcomes".to_owned())
+            outcome_calls(body).contains(&"attempt".to_owned())
         };
         assert!(known(quote!(
             #[allow(unused)]
@@ -1453,16 +1452,8 @@ mod tests {
                 load(id).await?;
             }
         });
-        let iteration = ["start", "fresh", "succeeded"];
-        let repetition = [
-            "within",
-            "UNKNOWN",
-            "outcomes",
-            "within_budget",
-            "within_budget",
-            "can_end",
-            "unreachable",
-        ];
+        let iteration = ["start", "fresh", "outcomes"];
+        let repetition = ["within", "UNKNOWN", "attempt", "can_end", "unreachable"];
         let end = ["completed", "UNKNOWN", "can_end"];
         assert_eq!(calls(body), [&iteration[..], &repetition, &end].concat());
     }
@@ -1470,7 +1461,7 @@ mod tests {
     #[test]
     fn each_outcome_is_checked_where_it_is_returned() {
         let start = ["start"];
-        let operation = ["outcomes", "within_budget", "within_budget"];
+        let operation = ["attempt"];
         let returned = [
             "can_succeed",
             "unreachable",

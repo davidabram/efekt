@@ -10,6 +10,7 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::task::{Context, Waker};
 
+use efekt::grade::{Exactly, Occurs, Optional, Times};
 use efekt::{Computation, Effect, Environment, Operation, effect, grade, service, untracked};
 use pollster::block_on;
 use script::{App, HasStore, Read, Script, Store, Write, observe};
@@ -262,6 +263,28 @@ fn combinators_compose_grades() {
     assert_eq!(observe!(all()), (1..=3, 0..=2));
     let app = App::default();
     assert_eq!(block_on(provided(&app).run()), Ok(1));
+}
+
+/// Such a type is written by hand, and every part of a grade can be any grade.
+#[test]
+fn an_effect_can_be_followed_by_any_other_grade() {
+    type LoadOnce = grade!(Read = exactly(1));
+    type OnceOrTwice = (Occurs<Read, Exactly<Times<1>>>, Optional<LoadOnce>);
+
+    fn load_again<R: HasStore>()
+    -> Effect<impl Computation<R, Output = (), Error = (), Grade = OnceOrTwice>> {
+        load().and_then(|_| load()).map(drop).assume_grade()
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = between(1, 2))]
+    async fn pass_on() -> Result<(), ()> {
+        load_again().await?;
+        Ok(())
+    }
+
+    assert_eq!(observe!(pass_on()), (1..=2, 0..=0));
 }
 
 #[test]

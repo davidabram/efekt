@@ -2,10 +2,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/unknown_effect.rs:11:5
    |
 11 |     domain::clean_up().await
-   |     ^^^^^^^^^^^^^^^^^^^-----
-   |     |                  |
-   |     |                  required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, ())), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = (), Error = ServiceError> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`

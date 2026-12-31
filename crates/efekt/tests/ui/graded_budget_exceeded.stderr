@@ -2,10 +2,7 @@ error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1>>`, 
   --> tests/ui/graded_budget_exceeded.rs:26:18
    |
 26 |     let second = load(second).await?;
-   |                  ^^^^^^^^^^^^^-----
-   |                  |            |
-   |                  |            required by a bound introduced by this call
-   |                  exceeds the budget for `Read`
+   |                  ^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, AtMost<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -19,23 +16,21 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2>` to implement `grade::flow::Within<Read, AtMost<Times<1>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-  --> src/grade/flow.rs
+   = note: required for `(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ())>, grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ())>)` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+  --> src/grade/outcome.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+...
+   |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
+   |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1, Times<1>>>`, but may occur `Times<2, Times<1>>`
   --> tests/ui/graded_budget_exceeded.rs:34:5
    |
 34 |     env.database().find_dozen().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                           |
-   |     |                           required by a bound introduced by this call
-   |     exceeds the budget for `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -49,23 +44,18 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2, Times<1>>` to implement `grade::flow::Within<Read, AtMost<Times<1, Times<1>>>>`
    = note: required for `(Occurs<Read, Exactly<Times<2, Times<1>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>, Times<2, Times<1>>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>, Times<2, Times<1>>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<2, Times<1>>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>, Times<2, Times<1>>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<2, Times<1>>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Between<Times<1>, Times<9>>`, but may occur any number of times
   --> tests/ui/graded_budget_exceeded.rs:42:9
    |
 42 |         load(*id).await?;
-   |         ^^^^^^^^^^-----
-   |         |         |
-   |         |         required by a bound introduced by this call
-   |         `Read` has no upper bound here
+   |         ^^^^^^^^^^^^^^^ `Read` has no upper bound here
    |
    = help: the trait `grade::flow::AllowsAny<Read, Between<Times<1>, Times<9>>>` is not implemented for `Times<9>`
    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`
@@ -77,23 +67,21 @@ help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Between<Times<1>, Times<9>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Between<Times<1>, Times<9>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, Between<Times<1>, Times<9>>, Times<1>, WithoutLimit>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-  --> src/grade/flow.rs
+   = note: required for `(grade::flow::Tally<Read, Between<Times<1>, Times<9>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::State<(grade::flow::Tally<Read, Between<Times<1>, Times<9>>, Times<1>, WithoutLimit>, ())>, grade::flow::State<(grade::flow::Tally<Read, Between<Times<1>, Times<9>>, Times<1>, WithoutLimit>, ())>)` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+  --> src/grade/outcome.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+...
+   |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
+   |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Between<Times<1>, Times<9>>`, but occurs between `Times<0>` and `WithoutLimit`
   --> tests/ui/graded_budget_exceeded.rs:44:5
    |
 44 |     Ok(())
-   |     ^^----
-   |     | |
-   |     | required by a bound introduced by this call
-   |     the function can end here
+   |     ^^^^^^ the function can end here
    |
    = help: the trait `grade::flow::Fulfills<Read, Between<Times<1>, Times<9>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
    = note: a contract applies wherever a function returns, including errors that `?` returns early
@@ -116,10 +104,7 @@ error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<2>>`, 
   --> tests/ui/graded_budget_exceeded.rs:55:5
    |
 55 |     load(user).await
-   |     ^^^^^^^^^^^-----
-   |     |          |
-   |     |          required by a bound introduced by this call
-   |     exceeds the budget for `Read`
+   |     ^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, AtMost<Times<2>>, Times<3>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -133,14 +118,12 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<3>` to implement `grade::flow::Within<Read, AtMost<Times<2>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<2>>, Times<2>, Times<3>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<2>>, Times<2>, Times<3>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Times<2>>, Times<2>, Times<3>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<2>`
   --> tests/ui/graded_budget_exceeded.rs:62:26
@@ -160,7 +143,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2>` to implement `grade::flow::Within<Read, AtMost<Times<1>>>`
    = note: required for `(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ())` to implement `grade::flow::WithinBudget`
-   = note: required for `efekt::grade::Same` to implement `grade::outcome::Accepts<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ()), (grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ())>`
+   = note: required for `efekt::grade::Same` to implement `grade::outcome::Accepts<((grade::flow::Tally<Read, AtMost<Times<1>>, Times<2>, Times<2>>, ()), (grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ()))>`
    = note: required for `Effect<impl Computation<R, Output = (<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Computation<R>>::Output, <impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Computation<R>>::Output), Error = <impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Computation<R>>::Error> + Planned<Plan = impl Sized, Grade = AndThen<<impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Planned>::Grade, <impl Computation<R, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Read, Exactly<Times<1>>>, ())> as Planned>::Grade>>>` to implement `grade::flow::Satisfies<(Occurs<Read, AtMost<Times<1>>>, ()), ((grade::flow::Here, ()), (grade::flow::Here, ()))>`
 note: required by a bound in `Effect::<C>::check_grade`
   --> src/effect.rs

@@ -236,7 +236,7 @@ pub mod __private {
     pub use crate::grade::iteration::{
         Again, Counted, Never, UNKNOWN, completed, counted, digit, fresh, within,
     };
-    pub use crate::grade::outcome::{can_fail, can_succeed, outcomes, succeeded};
+    pub use crate::grade::outcome::{attempt, can_fail, can_succeed, outcomes};
     pub use crate::outcome::Outcome;
     pub use crate::perform::{Perform, recorded};
     /// The macros of the standard library that the description of a function can rely on.

@@ -57,10 +57,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:32:5
    |
 32 |     load(1).run_with(env).await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -106,10 +103,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:39:5
    |
 39 |     with_environment(&env).await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                      |
-   |     |                      required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -163,10 +157,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:46:5
    |
 46 |     with_service(env.database()).await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                            |
-   |     |                            required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -207,10 +198,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:54:5
    |
 54 |     block.await
-   |     ^^^^^^-----
-   |     |     |
-   |     |     required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -258,10 +246,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:62:5
    |
 62 |     block.await
-   |     ^^^^^^-----
-   |     |     |
-   |     |     required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -287,10 +272,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
   --> tests/ui/graded_bypass.rs:72:28
    |
 72 |         Some(operation) => operation.await,
-   |                            ^^^^^^^^^^-----
-   |                            |         |
-   |                            |         required by a bound introduced by this call
-   |                            performs `Read`
+   |                            ^^^^^^^^^^^^^^^ performs `Read`
    |
    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
@@ -324,10 +306,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_bypass.rs:88:5
    |
 88 |     performs(env.database().find_user(1)).await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                                     |
-   |     |                                     required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -428,10 +407,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
    --> tests/ui/graded_bypass.rs:101:5
     |
 101 |     app.database().find_user(1).await
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-    |     |                           |
-    |     |                           required by a bound introduced by this call
-    |     nothing is known about the effects of this operation
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
     |
     = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
     = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -457,10 +433,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
    --> tests/ui/graded_bypass.rs:107:5
     |
 107 |     load(1).provide(app).await
-    |     ^^^^^^^^^^^^^^^^^^^^^-----
-    |     |                    |
-    |     |                    required by a bound introduced by this call
-    |     performs `Read`
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
     |
     = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
     = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`

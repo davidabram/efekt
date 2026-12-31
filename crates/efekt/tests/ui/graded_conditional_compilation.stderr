@@ -2,10 +2,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
   --> tests/ui/graded_conditional_compilation.rs:19:5
    |
 19 |     env.database().read().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     performs `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
@@ -39,10 +36,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
   --> tests/ui/graded_conditional_compilation.rs:28:5
    |
 28 |     env.database().read().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     performs `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
@@ -76,10 +70,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
   --> tests/ui/graded_conditional_compilation.rs:37:5
    |
 37 |     env.database().read().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     performs `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`

@@ -2,10 +2,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_unknown_effect.rs:36:5
    |
 36 |     ungraded(id).await
-   |     ^^^^^^^^^^^^^-----
-   |     |            |
-   |     |            required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -31,10 +28,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_unknown_effect.rs:43:5
    |
 43 |     by_hand().await
-   |     ^^^^^^^^^^-----
-   |     |         |
-   |     |         required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -60,10 +54,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_unknown_effect.rs:49:8
    |
 49 |     Ok(ready(1).await)
-   |        ^^^^^^^^^-----
-   |        |        |
-   |        |        required by a bound introduced by this call
-   |        nothing is known about the effects of this operation
+   |        ^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
@@ -89,10 +80,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
   --> tests/ui/graded_unknown_effect.rs:56:5
    |
 56 |     env.database().count_users().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                            |
-   |     |                            required by a bound introduced by this call
-   |     nothing is known about the effects of this operation
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
    = help: the trait `grade::flow::Charge<(grade::flow::Tally<Read, efekt::grade::Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, _>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`

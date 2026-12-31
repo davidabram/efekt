@@ -6,8 +6,8 @@
 use core::marker::PhantomData;
 
 use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Select, Sum};
-use super::outcome::{Accepts, Divide, Judge};
-use super::{Bound, Occurs, Optional, Same, Then, Times, WithoutLimit};
+use super::outcome::{Accepts, Dependent, Divide};
+use super::{Bound, Occurs, Optional, Then, Times, WithoutLimit};
 use crate::{Effect, Planned};
 
 /// The grade of an operation, which the compiler infers where the operation is awaited.
@@ -100,11 +100,7 @@ pub fn arrive<S>(_: &Slot<S>) -> State<S> {
 }
 
 /// Requires that the labels of an operation have not occurred more often than the contract allows.
-pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-where
-    State<S>: Allows<G, I>,
-{
-}
+pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
 
 /// Requires that every label has occurred as often as the contract promises.
 pub fn can_end<S: CanEnd>(_: &State<S>) {}
@@ -114,22 +110,17 @@ pub fn can_end<S: CanEnd>(_: &State<S>) {}
     message = "`{Self}` is not a contract",
     note = "a contract is a list of labels with their bounds, as in `grade!(Read = exactly(1))`"
 )]
-pub trait Contract {
+pub trait Contract: Dependent {
     /// The state in which nothing has occurred.
     type Start;
-
-    /// Whether the bounds depend on the outcome.
-    type Outcomes: Judge;
 }
 
 impl Contract for () {
     type Start = ();
-    type Outcomes = Same;
 }
 
 impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
     type Start = (Tally<L, B, Times<0>, Times<0>>, G::Start);
-    type Outcomes = <B::Outcomes as Judge>::With<G::Outcomes>;
 }
 
 /// A state that an operation with the grade `G` can follow.
@@ -380,13 +371,16 @@ where
 }
 
 /// A state in which the labels of the grade `G` have not occurred too often.
+///
+/// This is not a property of `State<Self>`, because the compiler would then guess the state after an
+/// operation that is not allowed, which leads to further messages.
 pub trait Allows<G, I> {}
 
-impl<G> Allows<G, ()> for State<Unreachable> {}
+impl<G> Allows<G, ()> for Unreachable {}
 
-impl<G: Respects<(), I>, I> Allows<G, I> for State<()> {}
+impl<G: Respects<(), I>, I> Allows<G, I> for () {}
 
-impl<G: Respects<(H, T), I>, I, H, T> Allows<G, I> for State<(H, T)> {}
+impl<G: Respects<(H, T), I>, I, H, T> Allows<G, I> for (H, T) {}
 
 /// A grade whose labels have not occurred too often in the state `S`.
 pub trait Respects<S, I> {}
@@ -520,10 +514,7 @@ where
     C: Planned,
     G: Contract,
     C::Grade: Divide<G::Start, I>,
-    G::Outcomes: Accepts<
-            <C::Grade as Divide<G::Start, I>>::Success,
-            <C::Grade as Divide<G::Start, I>>::Failure,
-        >,
+    G::Outcomes: Accepts<<C::Grade as Divide<G::Start, I>>::Output>,
 {
 }
 

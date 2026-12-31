@@ -26,10 +26,7 @@ error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<T
   --> tests/ui/graded_stored_outcomes.rs:45:20
    |
 45 |         Err(()) => Ok(1),
-   |                    ^^---
-   |                    | |
-   |                    | required by a bound introduced by this call
-   |                    the function can return `Ok` here
+   |                    ^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -53,10 +50,7 @@ error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<T
   --> tests/ui/graded_stored_outcomes.rs:58:5
    |
 58 |     Ok(1)
-   |     ^^---
-   |     | |
-   |     | required by a bound introduced by this call
-   |     the function can return `Ok` here
+   |     ^^^^^ the function can return `Ok` here
    |
    = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -80,10 +74,7 @@ error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<T
   --> tests/ui/graded_stored_outcomes.rs:68:13
    |
 68 |     let _ = extra().await;
-   |             ^^^^^^^^-----
-   |             |       |
-   |             |       required by a bound introduced by this call
-   |             exceeds the budget for `Read`
+   |             ^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>, Times<4>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -97,14 +88,12 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<4>` to implement `grade::flow::Within<Read, OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>, Times<3>, Times<4>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>, Times<3>, Times<4>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>, Times<3>, Times<4>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<3>>`, but may occur `Times<4>`
   --> tests/ui/graded_stored_outcomes.rs:69:5
@@ -256,10 +245,7 @@ error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<T
    --> tests/ui/graded_stored_outcomes.rs:112:16
     |
 112 |         return load().await;
-    |                ^^^^^^^-----
-    |                |      |
-    |                |      required by a bound introduced by this call
-    |                exceeds the budget for `Read`
+    |                ^^^^^^^^^^^^ exceeds the budget for `Read`
     |
     = help: the trait `grade::flow::AllowedBy<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<4>>` is not implemented for `grade::count::Greater`
     = note: an operation in a loop counts for every iteration
@@ -273,23 +259,18 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
     = note: required for `Times<4>` to implement `grade::flow::Within<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>`
     = note: required for `(Occurs<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<3>, Times<4>>, ()), (grade::flow::Here, ())>`
-    = note: required for `grade::flow::State<(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<3>, Times<4>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>, ()), (grade::flow::Here, ())>`
+    = note: required for `(grade::flow::Tally<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>, Times<3>, Times<4>>, ())` to implement `grade::flow::Allows<(Occurs<Read, OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-    | where
-    |     State<S>: Allows<G, I>,
-    |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<4>`
    --> tests/ui/graded_stored_outcomes.rs:112:16
     |
 112 |         return load().await;
-    |                ^^^^^^^-----
-    |                |      |
-    |                |      required by a bound introduced by this call
-    |                the function can return `Ok` here
+    |                ^^^^^^^^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::AllowedOnSuccess<Read, Exactly<Times<2>>, Times<4>>` is not implemented for `grade::count::Greater`
     = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
@@ -314,10 +295,7 @@ error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Ti
    --> tests/ui/graded_stored_outcomes.rs:112:16
     |
 112 |         return load().await;
-    |                ^^^^^^^-----
-    |                |      |
-    |                |      required by a bound introduced by this call
-    |                the function can return `Err` here
+    |                ^^^^^^^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Between<Times<1>, Times<2>>, Times<4>>` is not implemented for `grade::count::Greater`
     = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
@@ -415,10 +393,7 @@ error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Ti
    --> tests/ui/graded_stored_outcomes.rs:162:16
     |
 162 |     if is_ok { Err(()) } else { Ok(1) }
-    |                ^^^----
-    |                |  |
-    |                |  required by a bound introduced by this call
-    |                the function can return `Err` here
+    |                ^^^^^^^ the function can return `Err` here
     |
     = help: the trait `grade::outcome::AllowedOnFailure<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_err(...)` applies wherever the function returns `Err`, including errors that `?` returns early, and wherever it is not known whether it does
@@ -443,10 +418,7 @@ error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<T
    --> tests/ui/graded_stored_outcomes.rs:162:33
     |
 162 |     if is_ok { Err(()) } else { Ok(1) }
-    |                                 ^^---
-    |                                 | |
-    |                                 | required by a bound introduced by this call
-    |                                 the function can return `Ok` here
+    |                                 ^^^^^ the function can return `Ok` here
     |
     = help: the trait `grade::outcome::FulfillsSuccess<Read, Exactly<Times<2>>, Times<1>, Times<2>>` is not implemented for `grade::count::Greater`
     = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does

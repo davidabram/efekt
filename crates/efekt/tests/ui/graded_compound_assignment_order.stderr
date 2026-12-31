@@ -2,10 +2,7 @@ error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1>>`, 
   --> tests/ui/graded_compound_assignment_order.rs:24:5
    |
 24 |     env.database().read().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     exceeds the budget for `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, AtMost<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -19,23 +16,18 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2>` to implement `grade::flow::Within<Read, AtMost<Times<1>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Times<1>>, Times<1>, Times<2>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
   --> tests/ui/graded_compound_assignment_order.rs:36:5
    |
 36 |     env.database().read().await
-   |     ^^^^^^^^^^^^^^^^^^^^^^-----
-   |     |                     |
-   |     |                     required by a bound introduced by this call
-   |     exceeds the budget for `Read`
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
    |
    = help: the trait `grade::flow::AllowedBy<Read, Exactly<Times<1>>, Times<2>>` is not implemented for `grade::count::Greater`
    = note: an operation in a loop counts for every iteration
@@ -49,23 +41,18 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2>` to implement `grade::flow::Within<Read, Exactly<Times<1>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, Times<2>>, ()), (grade::flow::Here, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, Times<2>>, ())>` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, Times<2>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S, G, I>(_: &State<S>, _: &Slot<G>)
-   | where
-   |     State<S>: Allows<G, I>,
-   |               ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<1>`
   --> tests/ui/graded_compound_assignment_order.rs:47:5
    |
 47 |     Ok(a[0])
-   |     ^^------
-   |     | |
-   |     | required by a bound introduced by this call
-   |     the function can end here
+   |     ^^^^^^^^ the function can end here
    |
    = help: the trait `grade::flow::Fulfills<Read, Exactly<Times<1>>, Times<0>, Times<1>>` is not implemented for `grade::count::Greater`
    = note: a contract applies wherever a function returns, including errors that `?` returns early
@@ -99,10 +86,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
   --> tests/ui/graded_compound_assignment_order.rs:55:29
    |
 55 |     a[panic!() as usize] += env.database().read().await?;
-   |                             ^^^^^^^^^^^^^^^^^^^^^^-----
-   |                             |                     |
-   |                             |                     required by a bound introduced by this call
-   |                             performs `Read`
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
@@ -122,12 +106,12 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Succeeded, (_, ())>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
    = note: required for `grade::flow::State<()>` to implement `grade::outcome::Split<(Occurs<Read, Exactly<Times<1>>>, ()), (_, ())>`
-note: required by a bound in `efekt::__private::outcomes`
+note: required by a bound in `efekt::__private::attempt`
   --> src/grade/outcome.rs
    |
-   | pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> Outcomes<S, G, I>
+   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
    | where
    |     State<S>: Split<G, I>,
-   |               ^^^^^^^^^^^ required by this bound in `outcomes`
+   |               ^^^^^^^^^^^ required by this bound in `attempt`
