@@ -726,6 +726,76 @@ fn each_iteration_has_its_own_result() {
     }
 }
 
+/// An iteration is described on its own. Its effects must not be confused with those of the results from
+/// outside, and none of them must get lost.
+#[test]
+fn an_iteration_can_decide_with_results_from_outside() {
+    #[effect]
+    #[requires(Store)]
+    #[effects(Write = exactly(1))]
+    async fn written() -> Result<u32, ()> {
+        save(1).await.map(|()| 1)
+    }
+
+    check! {
+        (on_ok(Read = exactly(3), Write = exactly(1)), on_err(Read = between(1, 3), Write = exactly(1)))
+        [Some((3..=3, 1..=1)), Some((1..=3, 1..=1))];
+        with_one {
+            let first = written().await;
+            for _ in 0..3 {
+                let own = extra_read().await;
+                if own.is_err() && first.is_err() { return first; }
+            }
+            first
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(3), Write = exactly(2)), on_err(Read = between(1, 3), Write = exactly(2)))
+        [Some((3..=3, 2..=2)), Some((1..=3, 2..=2))];
+        with_both {
+            let first = written().await;
+            let second = written().await;
+            for _ in 0..3 {
+                let own = extra_read().await;
+                if own.is_err() && second.is_err() { return second; }
+            }
+            first?;
+            second
+        }
+        with_either {
+            let first = written().await;
+            let second = written().await;
+            for _ in 0..3 {
+                let own = extra_read().await;
+                if own.is_ok() || second.is_ok() { continue; }
+                return second;
+            }
+            first?;
+            second
+        }
+        with_neither {
+            let first = written().await;
+            let second = written().await;
+            for _ in 0..3 {
+                let own = extra_read().await;
+                if !(own.is_ok() || first.is_ok()) { return first; }
+            }
+            first?;
+            second
+        }
+        with_patterns {
+            let first = written().await;
+            let second = written().await;
+            for _ in 0..3 {
+                let own = extra_read().await;
+                if let Err(()) = own && let Err(()) = second { return second; }
+            }
+            first?;
+            second
+        }
+    }
+}
+
 mod names {
     //! Functions that check something else than the names suggest, but have the right contract.
 

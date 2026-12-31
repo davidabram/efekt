@@ -1785,4 +1785,33 @@ mod tests {
         verbatim.stmts.push(Stmt::Expr(unknown, None));
         assert_eq!(message(verbatim), expected);
     }
+
+    /// No program can show this. It limits the consequences of a mistake in the description.
+    #[test]
+    fn an_iteration_cannot_refer_to_variables_from_outside() {
+        let body = parse_quote!({
+            let first = load().await;
+            let second = load().await;
+            for _ in 0..3 {
+                let own = load().await;
+                if own.is_err() {
+                    return second;
+                }
+            }
+            first?;
+            second
+        });
+        let (_, flow) = trace_outcomes(body).expect("a supported body");
+        let checks = compact(&flow.checks);
+        let (outside, others) = checks.split_once("::fresh(").expect("a loop");
+        let (iteration, _) = others.split_once("::within(").expect("a whole loop");
+        let mentions = |text: &str, number: usize| {
+            ["success", "failure"].map(|side| text.contains(&format!("__efekt_{side}{number}")))
+        };
+        for number in [0, 1] {
+            assert_eq!(mentions(outside, number), [true; 2]);
+            assert_eq!(mentions(iteration, number), [false; 2]);
+        }
+        assert_eq!(mentions(iteration, 2), [true; 2]);
+    }
 }

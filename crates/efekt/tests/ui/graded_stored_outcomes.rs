@@ -162,4 +162,45 @@ pub async fn remembered() -> Result<u32, ()> {
     if is_ok { Err(()) } else { Ok(1) }
 }
 
+#[effect]
+#[effects()]
+pub async fn idle() -> Result<u32, ()> {
+    Ok(1)
+}
+
+/// The iterations read, whatever is known about the results from before the loop.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = at_most(1)), on_err(Read = at_most(1)))]
+pub async fn repeatedly_decided() -> Result<u32, ()> {
+    let first = idle().await;
+    let second = idle().await;
+    for _ in 0..3 {
+        let result = extra().await;
+        if result.is_err() && second.is_err() {
+            return second;
+        }
+    }
+    first?;
+    second
+}
+
+/// The same with the other operator, for the number of reads that the function guarantees.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = at_least(4)), on_err(Read = at_least(2)))]
+pub async fn repeatedly_decided_otherwise() -> Result<u32, ()> {
+    let first = idle().await;
+    let second = idle().await;
+    for _ in 0..3 {
+        let result = extra().await;
+        if result.is_ok() || second.is_ok() {
+            continue;
+        }
+        return second;
+    }
+    first?;
+    second
+}
+
 fn main() {}

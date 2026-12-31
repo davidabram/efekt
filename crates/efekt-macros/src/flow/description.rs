@@ -167,6 +167,11 @@ impl<'a> Describer<'a> {
         }
     }
 
+    /// Whether the variables of an earlier place, whose state had this version, are still right here.
+    const fn is_unchanged(&self, version: usize) -> bool {
+        self.situation.is_unreachable || self.situation.version == version
+    }
+
     /// Describes something that does not happen on every way to the place that follows.
     fn within_branch<T>(&mut self, describe: impl FnOnce(&mut Self) -> T) -> T {
         let branch = std::mem::replace(&mut self.branch, self.pairs);
@@ -407,7 +412,7 @@ impl<'a> Describer<'a> {
             Kind::Loop(iteration) => {
                 let (state, start) = (state(), start());
                 let mut iterations = TokenStream::new();
-                describe_iterations(kind, self.uses, &mut iterations);
+                self.describe_iterations(kind, &mut iterations);
                 self.is_in_loop = true;
                 let description = self.repeat(iteration);
                 self.is_in_loop = false;
@@ -580,8 +585,10 @@ impl<'a> Describer<'a> {
                     text: TokenStream::new(),
                     situation: situation.clone(),
                 });
+                let version = if yes.is_unreachable { no } else { yes }.version;
                 let joined =
                     self.within_branch(|describer| describer.join(edges.into(), first, inner));
+                let is_same = is_same && self.is_unchanged(version);
                 let situation = std::mem::take(&mut self.situation);
                 ((!is_same).then(|| quote!({ #joined })), situation)
             }
@@ -690,6 +697,17 @@ impl<'a> Describer<'a> {
 
     /// Describes the states in which a condition is true and false.
     fn condition(&mut self, condition: &Condition) -> Decision {
+        let version = self.situation.version;
+        let decision = self.decision(condition);
+        let is_same = |side: &Situation| side.is_unreachable || side.version == version;
+        debug_assert!(
+            decision.text.is_some() || is_same(&decision.yes) && is_same(&decision.no),
+            "the state must not change without a statement that says so",
+        );
+        decision
+    }
+
+    fn decision(&mut self, condition: &Condition) -> Decision {
         let (yes, no) = (variable("yes"), variable("no"));
         let first = self.pairs;
         match condition {
@@ -764,13 +782,19 @@ impl<'a> Describer<'a> {
                 let others = [success, failure].map(|extent| *extent != Extent::Everything);
                 let (is_true, matching) = self.part(&decision, matched, first);
                 let (is_false, other) = self.part(&decision, others, first);
-                let unreachable = || quote!(::efekt::__private::unreachable());
-                let is_true = is_true.unwrap_or_else(unreachable);
-                let is_false = is_false.unwrap_or_else(unreachable);
+                let text = decision.text.map(|text| quote!(let (#yes, #no) = #text;));
+                let is_same = text.is_none() && is_true.is_none() && is_false.is_none();
+                let current = |situation: &Situation| {
+                    if situation.is_unreachable {
+                        quote!(::efekt::__private::unreachable())
+                    } else {
+                        situation.variables(first)
+                    }
+                };
+                let is_true = is_true.unwrap_or_else(|| current(&matching));
+                let is_false = is_false.unwrap_or_else(|| current(&other));
                 Decision {
-                    text: decision
-                        .text
-                        .map(|text| quote!({ let (#yes, #no) = #text; (#is_true, #is_false) })),
+                    text: (!is_same).then(|| quote!({ #text (#is_true, #is_false) })),
                     yes: matching,
                     no: other,
                 }
@@ -788,7 +812,7 @@ impl<'a> Describer<'a> {
             let sides = [&decision.yes, &decision.no];
             sides[index].clone()
         };
-        let first = self.pairs;
+        let (first, version) = (self.pairs, self.situation.version);
         let left = self.condition(left);
         let inner = self.pairs;
         self.situation = side(&left, continued);
@@ -827,8 +851,8 @@ impl<'a> Describer<'a> {
             situation,
         });
         let joined = self.within_branch(|describer| describer.join(edges.into(), first, inner));
+        let is_same = left.text.is_none() && right.text.is_none() && self.is_unchanged(version);
         let situation = std::mem::take(&mut self.situation);
-        let is_same = left.text.is_none() && right.text.is_none();
         let mut values = [last, quote!({ #joined })];
         let mut sides = [side(&right, continued), situation];
         if !is_and {
@@ -912,6 +936,24 @@ impl<'a> Describer<'a> {
             text: None,
             yes: situation.with(result, true),
             no: situation.with(result, false),
+        }
+    }
+
+    /// Describes a single iteration of a loop and of every loop in it, beginning with the inner ones.
+    ///
+    /// Their variables have other numbers than those around the loop. So a mistake in the description
+    /// of an iteration cannot make it use the effects of something outside.
+    fn describe_iterations(&self, kind: &Kind, text: &mut TokenStream) {
+        for Step { kind, .. } in kind.parts().into_iter().flatten() {
+            self.describe_iterations(kind, text);
+        }
+        if let Kind::Loop(iteration) = kind {
+            let mut describer = Self {
+                pairs: self.pairs,
+                count: self.count,
+                ..Self::new(self.uses)
+            };
+            text.extend(describer.iteration(iteration));
         }
     }
 
@@ -1030,16 +1072,6 @@ impl<'a> Describer<'a> {
             #arrivals
             #state
         })
-    }
-}
-
-/// Describes a single iteration of a loop and of every loop in it, beginning with the inner ones.
-fn describe_iterations(kind: &Kind, uses: &Uses, text: &mut TokenStream) {
-    for Step { kind, .. } in kind.parts().into_iter().flatten() {
-        describe_iterations(kind, uses, text);
-    }
-    if let Kind::Loop(iteration) = kind {
-        text.extend(Describer::new(uses).iteration(iteration));
     }
 }
 
