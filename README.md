@@ -471,13 +471,76 @@ The compiler has to see which outcome a value has. It does for these:
 | `match`, `if let`, `let … else` and `while let` with these    | Each branch continues with its own outcome |
 | `if … else`, `match`, `{ … }` as the result                   | That of each branch                        |
 | `.map(…)`, `.map_err(…)`, `.inspect(…)`, `.inspect_err(…)`    | That of the original, if the argument is a closure or a function |
+| `let result = load().await;`, and later `result` in any of these | That of the operation                    |
+| `result.is_ok()`, `result.is_err()`, `matches!(result, Ok(_))` as a condition | Each branch continues with its own outcome |
 
-Everything else can be either: a variable, as in `let result = load().await; result`, the result of
-another function or method, `result.is_ok()`, and what a macro returns. Both groups apply then, so this
-is safe, but a correct contract might be rejected. Return such a value as `Ok(value?)` instead.
+Everything else can be either: the result of another function or method, and what a macro returns. Both
+groups apply then, so this is safe, but a correct contract might be rejected. Return such a value as
+`Ok(value?)` instead.
+
+**Results in variables.** An operation has its effects when it is awaited, and a variable remembers
+which outcome they belong to. Other operations can follow before the function looks at it:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# pub struct Log;
+# #[service]
+# pub trait Database {
+#     #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>;
+#     #[emits(Log)] async fn log(&self, event: &str);
+# }
+# #[effect]
+# #[requires(Database)]
+# #[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+# async fn load_pair(id: u64) -> Result<(u64, u64), String> {
+#     Ok((env.database().find_user(id).await?, env.database().find_user(id + 1).await?))
+# }
+/// Loads both pairs before it looks at either of them.
+#[effect]
+#[requires(Database)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(2, 4)))]
+async fn compare(left: u64, right: u64) -> Result<bool, String> {
+    let left = load_pair(left).await;
+    let right = load_pair(right).await;
+    Ok(left? == right?)
+}
+
+/// Writes to the log only after an error, and returns the result that it has kept.
+#[effect]
+#[requires(Database)]
+#[effects(
+    on_ok(Read = exactly(2)),
+    on_err(Read = between(1, 2), Log = exactly(1)),
+)]
+async fn load_and_log(id: u64) -> Result<(u64, u64), String> {
+    let pair = load_pair(id).await;
+    if let Err(error) = &pair {
+        env.database().log(error).await;
+    }
+    pair
+}
+```
+
+- Looking at a result is no effect, no matter how often. `?`, `match`, `if let` and `is_ok()` only tell
+  which outcome it is.
+- `let other = result;` and `let other = &result;` are the same result, with the same outcome. So is
+  the variable that a pattern introduces, as in `match result { other => … }`, and the value of a block.
+- Another variable with the same name is another result. What counts is the variable that Rust uses,
+  not its name. In a loop, each iteration has results of its own.
+- A result that nobody looks at counts with both outcomes. This does not undo its effects.
+- `let other = match result { Ok(…) => Ok(…), Err(…) => Err(…) };` has the outcome of `result`, or the
+  opposite one if the branches are the other way around.
+
+A variable has no known outcome if it is `mut`, if it is declared without a value, or if a tuple or
+another pattern introduces it. This is safe as well: its effects count for both groups. The
+[limits](#what-does-not-work-with-a-contract) list what else is not followed.
+[`workflows.rs`](examples/outcomes/src/workflows.rs) contains more examples, among them a transaction,
+a retry and a loop.
 
 **Branches.** After an `if` or `match`, the compiler continues with the range that covers all
-branches that can reach this point. It does not remember which one it was.
+branches that can reach this point. It does not remember which one it was, except that it still
+knows which effects belong to which outcome of a variable that the function looks at later.
 
 **Loops.** The compiler multiplies if the number of iterations is part of the code:
 
@@ -748,7 +811,24 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - `while` and `loop` have no known number of iterations, even if a variable counts them.
 - `load_batch(id).await?` continues with what the contract of `load_batch` says about a success. If it is
   just `between(1, 4)`, the compiler does not know that a success means 4. `on_ok` can state it.
-- The outcome of a result that is stored in a variable is not known.
+- The outcome of a variable is not known if it is `mut`, declared without a value, or part of a tuple. It
+  gets lost in `clone()`, `and_then`, `or_else`, `ok`, `err` and `unwrap_or`, and in a `bool` such as
+  `let is_ok = result.is_ok();`. Use `match` or `if result.is_ok()` directly, and bind each result with a
+  `let` of its own.
+- `if let Err(Missing) = result { … }` counts as a pattern that might not match, because `Missing` could be
+  a constant. If it is a `struct` without fields, use `Err(_)` or `result.is_err()`. A constant whose name
+  begins with a lowercase letter, as in `Ok(limit)`, is an error there. Write a path such as `self::limit`.
+- If an operation returns a reference to a `Result`, that is not its outcome. In a function with `on_ok` or
+  `on_err`, `match entry { … }` for a `&mut` and `entry.is_ok()` for any reference are errors. Write
+  `match *entry { … }` and `(*entry).is_ok()`.
+- `load().await.is_ok()` does not tell the outcome, but `let result = load().await;` and then
+  `result.is_ok()` does.
+- An operation whose existence depends on one result, and whose own result is needed later, counts with
+  both of its outcomes. So do the effects in a loop, or in a labeled block that a `break` leaves, if they
+  depend on a result from before it.
+- A contract without `on_ok` and `on_err` does not look at outcomes, except for `?`. If the number of effects
+  is the same only because branches after `Ok` and `Err` make up for a difference, list both groups, even
+  if they are equal.
 - `on_err` cannot distinguish kinds of errors.
 - An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
   if the loop is within another loop.
@@ -1374,6 +1454,7 @@ steps that have finished, and allocates nothing. Functions with `#[effect]` take
 | `load`, which uses one service          | 56 bytes   | 80 bytes           | 56 bytes    |
 | `update`, which awaits `load`           | 88 bytes   | 136 bytes          | 88 bytes    |
 | `update_all`, which awaits it in a loop | 144 bytes  | 224 bytes          | 136 bytes   |
+| `update_later`, which keeps the result  | 112 bytes  | 152 bytes          | 112 bytes   |
 
 An effect that has not started takes the space of its captures. Effects that are passed to effects
 therefore grow by 16 bytes per level here. An `async fn` that receives a future reserves space for it
@@ -1419,28 +1500,32 @@ Cargo. Dependencies are already compiled:
 
 | Levels               | 4   | 12  | 20  | 40  |
 | -------------------- | --- | --- | --- | --- |
-| `async fn`, debug    | 95  | 110 | 122 | 155 |
-| `#[effect]`, debug   | 110 | 153 | 196 | 293 |
-| `async fn`, release  | 93  | 116 | 144 | 269 |
-| `#[effect]`, release | 112 | 180 | 272 | 680 |
+| `async fn`, debug    | 98  | 110 | 123 | 158 |
+| `#[effect]`, debug   | 112 | 155 | 198 | 297 |
+| `async fn`, release  | 97  | 116 | 146 | 275 |
+| `#[effect]`, release | 113 | 178 | 272 | 691 |
 
 Without contracts, efekt compiles as fast as before it had them. With contracts, the compiler has more
 to do:
 
 | Levels                        | 4   | 12  | 20  | 40  |
 | ----------------------------- | --- | --- | --- | --- |
-| `async fn`, check             | 47  | 58  | 61  | 78  |
-| `#[effect]`, check            | 56  | 76  | 102 | 172 |
-| `#[effects]`, check           | 61  | 97  | 131 | 228 |
-| `on_ok` and `on_err`, check   | 64  | 110 | 151 | 272 |
-| `#[effects]`, debug           | 124 | 187 | 226 | 370 |
-| `on_ok` and `on_err`, debug   | 128 | 192 | 246 | 460 |
-| `#[effects]`, release         | 124 | 203 | 310 | 765 |
-| `on_ok` and `on_err`, release | 129 | 219 | 332 | 811 |
+| `async fn`, check             | 49  | 56  | 60  | 83  |
+| `#[effect]`, check            | 55  | 77  | 102 | 170 |
+| `#[effects]`, check           | 61  | 94  | 128 | 225 |
+| `on_ok` and `on_err`, check   | 67  | 108 | 147 | 260 |
+| `#[effects]`, debug           | 120 | 174 | 221 | 358 |
+| `on_ok` and `on_err`, debug   | 126 | 184 | 237 | 396 |
+| `#[effects]`, release         | 123 | 201 | 304 | 758 |
+| `on_ok` and `on_err`, release | 131 | 213 | 327 | 800 |
 
 That is one to two more milliseconds per function and `.await`, and two to three with both groups. The
 time grows just as evenly with the number of `?` and of branches in a single function. Contracts do not
 change how deeply functions can await each other.
+
+An operation costs four to five milliseconds instead of two if its result stays in a variable while others
+follow. A function that keeps 40 results until its end takes 232 milliseconds to check. There is no limit on
+their number. The [effect checker](docs/effect-checker.md#what-it-costs) explains what these times consist of.
 
 The number of iterations does not matter: `cargo check` takes between 51 and 62 milliseconds for a loop
 with 1 iteration, with 1,000,000 and with 1,000,000,000. Nested loops matter if each of them has a
@@ -1448,10 +1533,10 @@ with 1 iteration, with 1,000,000 and with 1,000,000,000. Nested loops matter if 
 
 | Nested loops                 | 1   | 2   | 4   | 8   |
 | ---------------------------- | --- | --- | --- | --- |
-| Operations only, check       | 52  | 56  | 64  | 94  |
-| With jumps, check            | 63  | 76  | 123 | 317 |
-| Operations only, release     | 106 | 113 | 124 | 168 |
-| With jumps, release          | 124 | 146 | 232 | 562 |
+| Operations only, check       | 50  | 56  | 65  | 87  |
+| With jumps, check            | 57  | 72  | 113 | 273 |
+| Operations only, release     | 103 | 111 | 121 | 165 |
+| With jumps, release          | 120 | 137 | 209 | 486 |
 
 A contract with loops needs up to 21 MB more memory for the compiler here, and nothing at run time.
 

@@ -13,7 +13,7 @@ ones that fail. The crate is internal: nothing that `efekt` publishes depends on
 | Unit tests | `src/**` | One function does what it should for the examples in the test |
 | Compile-fail tests | `tests/ui` | A program is rejected, with exactly this message |
 | Property-based tests | `algebra`, `services`, `metamorphic`, `lifecycle` | A law holds for many random cases |
-| Differential tests | `differential`, `crates`, `exhaustive`, `results` | The compiler agrees with an independent model of the program |
+| Differential tests | `differential`, `crates`, `exhaustive`, `results`, `stored` | The compiler agrees with an independent model of the program |
 | Mutation tests | By hand, see below | The other tests notice a bug |
 | Formal verification | None of this | A statement holds for every program |
 
@@ -33,26 +33,42 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Terms and laws of the arithmetic | 10,000 | 100,000 | 1,000,000 |
 | Flows of grades | 1,000 | 10,000 | 100,000 |
 | Contracts of random programs | 2,000 | 20,000 | 200,000 |
-| Programs that run | 240 | 2,400 | 12,000 |
+| The same, for each topic with variables | 500 | 5,000 | 50,000 |
+| Programs that run | 480 | 4,800 | 24,000 |
 | Pairs of equivalent programs | 600 | 6,000 | 60,000 |
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
 | Every small program of a certain form | all 40,200 | the same | the same |
 | Every small grade with its narrowest contracts | all 5,100 | the same | the same |
+| Every small program with two results in variables | one statement in between | two | two |
+| Every small statement in a place that is not always passed | all 500 | the same | the same |
 
-The contracts of random programs are tried in three languages, so there are three times as many:
+The contracts of random programs are tried in several languages:
 
 | `Dialect` | Programs |
 |---|---|
 | `Original` | The expressions of the first version of the generator |
 | `Extended` | All loops, conditions and parameters |
 | `Outcomes` | Also every kind of `Result`, and contracts with `on_ok` and `on_err` |
+| `Locals(topic)` | Also variables that hold a `Result` |
 
-The first two never change, which makes
-[versions of the checker comparable](#measure-how-many-correct-contracts-are-accepted). The flows of
-grades, the programs that run, the pairs, and the programs in two crates also exist twice, without and
-with outcomes.
+The first three never change, which makes
+[versions of the checker comparable](#measure-how-many-correct-contracts-are-accepted). The other
+properties with programs also exist for each of these languages.
+
+Each topic has programs of its own, because one that contains everything rarely contains anything in the
+right order:
+
+| `Topic` | What the programs do |
+|---|---|
+| `Forwarding` | Keep a single result, and return, propagate or match it later |
+| `Pending` | Keep several results, and look at them in any order, or never |
+| `Names` | Use the same names again: in blocks, patterns, arms, loops, macros and as raw identifiers |
+| `Intervening` | Perform other operations before they look at a result |
+| `Loops` | Create and inspect results in loops with jumps |
+| `Invalid` | Change variables: `mut`, assignments, exclusive references, tuples, late values |
+| `Mixed` | Any of these |
 
 `fast` is the default, so it is part of `cargo test --workspace` and `nix flake check`. Every run tries
 the same cases. Choose others with a seed:
@@ -81,7 +97,8 @@ database of failures is disabled.
 3. `contract.rs` draws a contract that is usually too narrow by one for a single effect. All other
    effects are unlimited, so that the compiler has no other reason to reject the program. With outcomes,
    it is too narrow for only one of them. A violation of `on_err` needs an execution that ends with an
-   error, or one whose prefix exceeds both upper limits.
+   error, or one whose prefix exceeds both upper limits. With variables, some contracts are right except
+   that they confuse the two outcomes.
 4. `render.rs` writes the program as Rust, and `compiler.rs` compiles it.
 
 A program with up to 10 decisions and 256 executions is explored completely. Others are explored up to
@@ -140,6 +157,26 @@ EFEKT_TESTING_SOURCE=$PWD/../efekt-before cargo test -p efekt-testing --test dif
 These numbers describe the random programs of the generator, which are full of jumps and macros. They
 say nothing about the share in real programs.
 
+This is what following results through variables has changed in the profile `extended`, for the same programs
+and contracts, with seed 1:
+
+| `Dialect` | Correct contracts | Accepted before | Accepted after |
+|---|---|---|---|
+| `Original` | 6,732 | 79.5 % | 79.5 % |
+| `Extended` | 6,738 | 78.8 % | 78.8 % |
+| `Outcomes` | 9,590 | 40.0 % | 40.0 % |
+| `Locals(Forwarding)` | 2,602 | 82.8 % | 86.0 % |
+| `Locals(Intervening)` | 2,327 | 68.4 % | 74.6 % |
+| `Locals(Pending)` | 1,965 | 37.0 % | 47.0 % |
+| `Locals(Names)` | 2,312 | 42.6 % | 48.1 % |
+| `Locals(Invalid)` | 2,431 | 58.7 % | 61.0 % |
+| `Locals(Loops)` | 1,897 | 25.4 % | 37.1 % |
+| `Locals(Mixed)` | 2,549 | 35.0 % | 37.5 % |
+
+All of the 54,000 wrong contracts were rejected before and after. 920 more of the right ones are accepted,
+and 28 fewer. Those are 25 programs with a constant like `one` in `Ok(one)`, two in which `Ok` or `Err` means
+something else, and one in which two variables look the same because of a macro.
+
 ## The other properties
 
 - **`algebra`** compiles `grade/count.rs` of `efekt` itself, and compares random terms with ordinary
@@ -159,16 +196,43 @@ say nothing about the share in real programs.
   with contracts for each outcome. If all outcomes are visible, the narrowest contract has to be
   accepted. Names and patterns that look like something else are part of it: `Ok` for an error, a
   constant like a variable, and a `map` that a trait defines.
+- **`stored`** tries every small program with two results in variables: all ways to look at one of them,
+  with all statements in between, and with every contract that is right or wrong by one for one outcome.
+  If the narrowest contract is rejected, the program has to belong to one of the forms that are known not
+  to be followed. It also puts every small statement into every place that the function passes only on some
+  ways: a block that a `break` leaves, a branch, a loop, a removed statement, and the alternative of a
+  `let … else`. Nothing that is known there may count after it, and no effect may get lost.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.
   With outcomes, it also splits a contract into two equal groups, and takes every result apart with a
-  `match` that puts it together again.
+  `match` that puts it together again. See [below](#what-has-to-stay-the-same) for variables.
 - **`services`** requires services whose accessors can have the same name.
 - **`crates`** puts the functions that a program calls into another crate with another name.
 - **`lifecycle`** creates, polls and drops effects in any order. It uses the stateful tests of Hegel. Some
   of the effects are loops and retries with contracts for each outcome, and none exceeds its limits, no
   matter when it is dropped.
+
+### What has to stay the same
+
+A change must keep the outcomes and the order of all effects in every execution. That is checked for all
+of them. What must happen to the decision depends on the change:
+
+| Change | Decision |
+|---|---|
+| Give a variable another name | The same |
+| `let other = result;` before the first use | The same |
+| `let kept = f().await; kept` instead of `f().await` | The same |
+| Introduce a variable in a block of its own, or in the one around it | The same |
+| `let _ = result.is_ok();` anywhere | The same |
+| Parentheses, blocks, labels, the order of `#[requires]` and of effects | The same |
+| List both outcomes although they are equal | Whatever was accepted still is |
+| Take a result apart with `match`, and put it together again | Whatever was accepted still is |
+| Weaken a contract by one | Whatever was accepted still is |
+| Write the iterations of a loop one after the other | Whatever was accepted still is |
+| Any other change | Nothing. Only a wrong contract must never be accepted |
+
+For example, `clone()` keeps the outcome of a result, but the checker does not follow it.
 
 ## When a test fails
 
@@ -210,26 +274,39 @@ Copy the repository, change one rule of the checker in the copy, and point `EFEK
 it. At least one test has to fail. A mutation that does not compile, a crash and a timeout do not count
 as detected. Never commit a mutation.
 
-The last time, there were 154 mutations:
+Give each mutation a new directory, or unpack it with new timestamps. `git archive` gives all files the time
+of the commit, so Cargo keeps what it has compiled for the mutation before. Then tests fail for the wrong
+reason, and it looks as if they had detected something. A few copies without a mutation in between show that:
+all tests have to pass for them.
+
+The last time, there were 236 mutations:
 
 | Rules for | Mutations | Examples |
 |---|---|---|
 | Loops | 59 | One iteration more or less, a `break` that is ignored, unreachable code that counts as code without effects |
 | Outcomes | 70 | `Ok` and `Err` exchanged, effects before an error ignored, an unknown outcome that counts as a success, names without a proof |
+| Results in variables | 82 | A name that ignores its scope, two results confused, effects forgotten after a block or a jump, an outcome from one way that counts for all, a fast path that compares only a success |
 | Everything else | 25 | The order of evaluation, branches, labels, macros, `#[cfg]`, arithmetic, combinators, accessors |
 
-| Result | Mutations |
+| Detected by | Mutations |
 |---|---|
-| Detected by `fast` | 147 |
-| Detected only by the tests of `efekt` and `efekt-macros` | 5 |
-| Not detected | 2 |
+| Fixed programs: the tests of `efekt` and `efekt-macros`, `exhaustive`, `results` and `stored` | 233 |
+| Random programs in `fast`: `differential`, `metamorphic`, `algebra`, `crates` and `services` | 173 |
+| Neither | 3 |
 
-Nothing can detect the last two. One lets an unlabeled `break` end a labeled block, which the compiler
-rejects (E0695). The other removes a condition that is always true where it is evaluated.
+Nothing can detect the last three:
 
-Eleven of the 147 were not detected at first. They concerned patterns and arms that match only some
-values or that `#[cfg]` removes, constants that look like variables, forged names after removed code,
-macros with braces, blocks that a `break` leaves with a result, and grades that only a handwritten
-signature can contain. The checker had none of these mistakes, but no test would have noticed them. Now
-there is one for each.
+- An unlabeled `break` ends a labeled block. The compiler rejects such a program (E0695).
+- A condition is removed that is always true where it is evaluated.
+- The name in `match result { other => … }` is followed although another variable looks the same. The hint
+  about the macro that has written a name already tells them apart. If the hint is removed as well,
+  the wrong contract of `named` in `graded_stored_names.rs` is accepted.
 
+Seventeen others were not detected at first, and thirteen of them accepted wrong contracts. Among them were
+operations before a `panic!` while another result was open, a pair that vanished at the end of a labeled
+block, an outcome that was known only within a loop or a removed statement, `matches!` with a guard, a
+`mut` in a pattern, and an operation that returns a `&mut Result`. The checker had none of these mistakes,
+but no test would have noticed them. Now there is a program for each in `graded_stored_paths.rs`,
+`graded_stored_names.rs`, `outcomes.rs` or `stored_outcomes.rs`. What only random programs had detected has a
+fixed program, too. One more showed that the generator hardly ever confused the two outcomes of a
+variable, which is why some contracts now do that on purpose.

@@ -30,9 +30,11 @@ accepts neither an ungraded operation nor an ordinary future.
    operand of each `.await` in `recorded(operation, slot)`, which gives the slot the type of the grade.
    The result is a small tree of `Steps`: operations, exits, jumps, branches, blocks and loops.
 2. `flow/iterations.rs` finds out how often a `for` runs its body, and wraps the iterator in
-   `counted(iterator, slot)`. `flow/outcomes.rs` finds out whether a value is `Ok` or `Err`.
-3. `flow/steps.rs` describes the tree as calls of functions such as `after`, `either` and `can_end`.
-   These are in a branch that never runs.
+   `counted(iterator, slot)`. `flow/outcomes.rs` finds out whether a value is `Ok` or `Err`, and
+   `flow/bindings.rs` which variable holds which result. `flow/steps.rs` defines the tree.
+3. `flow/description.rs` describes the tree as calls of functions such as `attempt`, `either` and
+   `can_end`. These are in a branch that never runs. `flow/situation.rs` is what is known about stored
+   results at a place, and `flow/joins.rs` what is left of it where several ways meet.
 4. `grade/flow.rs`, `grade/outcome.rs` and `grade/iteration.rs` in `efekt` give these functions their
    types. A state is a list of effects, each with a least and a greatest number of occurrences.
    `grade/count.rs` does the arithmetic.
@@ -190,8 +192,8 @@ the whole range, so they are right for both kinds of contracts without knowing a
 that `succeed(..).or_else(..)` never runs the second part.
 
 In a loop, another iteration only follows after a success of each `?`. The description of a single
-iteration therefore continues with `succeeded`, and the loop itself has the error as an exit from any
-iteration. Four times `load().await?` are `exactly(4 * n)` for a success, whatever `load` does before an
+iteration therefore continues with the state after a success, and the loop itself has the error as an exit
+from any iteration. Four times `load().await?` are `exactly(4 * n)` for a success, whatever `load` does before an
 error.
 
 ### Exits
@@ -211,8 +213,20 @@ An outcome without an exit has nothing to fulfill: a function that always return
 anything about successes. That is right, since there are none, but it is not the same as promising zero.
 Callers continue with what the contract says.
 
-A contract without groups uses `can_end` and `after`. Only if a bound depends on the outcome, or a `?`
-follows, is there a state for each of them.
+A contract without groups uses `can_end`, and `after` for an operation without a `?`. Only if a bound
+depends on the outcome, or a `?` follows, is there a state for each of them. If the bounds of an operation
+are the same for both, the compiler calculates only one state, and uses it twice.
+
+Such a contract does not look at the outcomes that decide between branches or that a variable holds. Its
+state would hardly ever tell more, and following them has a cost. But there are cases:
+
+```rust,ignore
+let result = attempt().await;        // writes once if it fails
+if result.is_ok() { write().await; } // writes once if it succeeded
+```
+
+`Write = exactly(1)` is right, but it is rejected, with `match attempt().await { … }` as well. Accepted is
+`on_ok(Write = exactly(1)), on_err(Write = exactly(1))`, which means the same.
 
 ### Which outcomes are known
 
@@ -222,7 +236,7 @@ the function returns it, a `?` propagates it, or a pattern tests it. An `.await`
 `map_err`, `inspect` and `inspect_err`. **For everything else, both are possible at the same time.** This is
 always right, so a new expression can only be too careful.
 
-Three things look obvious and are not:
+These things look obvious and are not:
 
 - **`Ok` and `Err` are names.** An import, a function or a constant can have them. A constant at the
   beginning of the block, where the names mean the same, contains
@@ -236,20 +250,141 @@ Three things look obvious and are not:
   but only for a `Result` by value. A trait for `&Result` can define a `map` that turns an error into a
   success. So results that can be references do not count.
 
-A result in a variable has no known outcome. That would need a state for each variable and outcome, and
-the macro does not know whether another statement changes the variable or shadows it with a pattern that
-contains a constant. `Ok(result?)` instead of `result` is precise.
-
 `#[emits]` has no groups. It says how often a method attempts an effect, which includes failures.
+
+## Results in variables
+
+```rust,ignore
+let first = load_batch(0).await;
+let second = load_batch(4).await;
+first?;
+second
+```
+
+> Observing an existing outcome never emits another effect.
+
+The effects of an operation occur once, where it is awaited. What a later `?` adds is not an effect but
+knowledge: it rules out one of the two ranges that were possible before.
+
+### Effects of an open outcome
+
+As long as nobody knows the outcome, both ranges are kept apart from the current state, as a **pair**. The
+number of occurrences so far is the sum of the state and one side of each pair:
+
+```text
+state + (success1 or failure1) + (success2 or failure2)
+```
+
+- An operation adds to the state, or creates another pair. Pairs do not change after that. So whatever
+  happens between an operation and the inspection of its result counts exactly once.
+- Whoever learns an outcome adds that side to the state. Nothing is ever subtracted from a joined range.
+- A check adds the joined pairs, because any combination is possible: the budget after each operation, and
+  the end of the function for every outcome that is still open.
+- Each pair is independent of the others, so `n` results need `n` pairs and not `2^n` states.
+
+`first` and `other` have the same outcome after `let other = first;`. So results and pairs refer to a
+number that stands for their common **outcome**, and a result can also have the opposite one. An outcome
+never changes. What is known about it stays true wherever the function continues from there, also in a
+loop.
+
+### Where ways meet
+
+After `if first.is_ok() { … }`, the function continues after different effects for each outcome. If all ways
+differ in what they know about a single result that matters later, their effects become a pair of its
+outcome. That keeps the connection between the outcome and everything that depends on it. The same happens
+if no way knows the outcome, but the effects of one of them depend on it, as in
+`if verbose { if first.is_err() { … } }`. In all other cases, the states are joined with `either` as always.
+
+- Only one outcome can receive the effects, because a pair depends on a single one. If another outcome was
+  open only on some of the ways, its effects count with both ranges from then on.
+- A result that two ways define differently, as in `match first { Ok(_) => Ok(1), Err(_) => Err(()) }`, has
+  the outcome of `first`, or the opposite one. If it is not always the same, the ways can still exclude
+  combinations, which are recorded as **conflicts**: an error of `other` might rule out a success of
+  `first`.
+- A way that is certainly never reached takes no part.
+- A pair must not disappear within a block, loop or `#[cfg]` if something after it still needs the pair.
+- A `break` out of a labeled block, and a loop, continue with the pairs from before. Whatever depends on an
+  outcome inside counts for both after it.
+
+### Which variable
+
+What identifies a variable is the place where it is introduced. `Bindings` keeps the names of all scopes in
+order: those of patterns, parameters, items and imports. A name refers to the innermost one, whatever that
+is. Something that can introduce names which the macro does not see, such as a glob import, a macro as
+a pattern, or an item with an attribute that is not known, hides all names.
+
+One thing remains that only Rust can decide. With `macro_rules!`, two variables can both look like `result`
+and still be different. If a function has several names that look the same, the variable gets a
+**companion**, a second variable of a type `Companion<N>` that is introduced right next to it. The name of
+the companion has the origin of the name of the variable. Each use of `result` then also uses the companion,
+again with the origin of that name. If Rust thinks of another variable, it finds the companion of the
+other one, or none. That is an error, and never a wrong decision.
+
+The `Debug` output of a span contains a hint which macro has written a name. It only decides whether to
+follow the variable. If the hint is missing or wrong, a correct contract might be rejected.
+
+The compiler confirms the rest as well, each with a function in `stored.rs`:
+
+- The value is a `Result`, or a shared reference to one, so it has a single outcome as long as it exists.
+- `is_ok`, `is_err` and `map` are the methods of `Result`, and not those of a trait in scope.
+- `matches!` is the macro of the standard library.
+- The pattern matches as it looks, see `Ok(limit)` above.
+
+These functions only appear if somebody looks at a variable. A function that stores a result and never
+does so has the same description as one without variables.
+
+### What ends the knowledge
+
+`mut`, a declaration without a value, a tuple or a struct around the result, `&mut`, `clone()` and all
+methods that are not listed above. The result is then unknown for both outcomes. **Its effects remain**: they
+are part of the state from the start, so no rule can remove them by accident.
+
+Not followed, although it would be right:
+
+| Code | What counts instead |
+|---|---|
+| `let is_ok = result.is_ok();` | Either value, as for every `bool` in a variable |
+| `load().await.is_ok()` | Either value |
+| `if first.is_ok() { second = … load().await }`, if both are used later | The operation with either outcome |
+| `for … { if result.is_ok() { … } }`, about the effects of the loop after it | Those of any iteration |
+| `'a: { … break 'a … if result.is_ok() { … } }`, about the effects of the block after it | Those of both outcomes |
+| `matches!(result, Ok(_) if …)` | Either value |
+| A variable that `#[cfg]` might shadow, or a macro might have introduced | Either outcome |
+
+[`limitation_stored_outcomes.rs`](../crates/efekt/tests/ui/limitation_stored_outcomes.rs) contains these
+programs, so that a change of this list is noticed.
+
+### Why results are not represented differently
+
+| Alternative | Why it was not chosen |
+|---|---|
+| Subtract the joined range at the inspection, and add the right one | Wrong: `between(1, 4)` minus `between(1, 4)` is not zero |
+| Keep the state before the operation, and describe the code after it for each outcome | Exact, but `2^n` for `n` results |
+| A witness in the program, such as a type parameter of `Result` or a wrapper | Changes the types of the user, and the drop order |
+| A witness only in the description, whose type is the outcome | The companions are one. It proves which variable is meant. But a type is the same in both branches of an `if`, so it cannot tell what a branch knows |
+| A control flow graph with variables in SSA form | Needs the resolution of all names, and a second description of the order of evaluation |
+| Substitute the expression for the variable | Would perform the operation later or twice |
+
+The pairs defer the decision between two ranges until the outcome is known, and keep what is known about
+outcomes apart from the names of variables. The ranges are types, so nothing here calculates numbers in the macro. A future bound such as
+`exactly(items.len())` would be another kind of bound, and the pairs would contain it like any other.
 
 ### Compatibility
 
 - Contracts, `grade!` and signatures without groups mean the same and have the same types.
 - `Then<G, Optional<H>>` still exists, but `and_then`, `or_else` and `zip` no longer return it. A signature
-  that spells it out has to name `AndThen<G, H>` or `OrElse<G, H>`, or use `check_grade`.
+  that spells it out has to name `AndThen<G, H>` or `OrElse<G, H>`, or use `check_grade`. The documentation of
+  `ThenOptional` has an example for each. Nothing converts one into the other, since the old type does not
+  tell what happened before an error, and a deprecation would also concern signatures that are still right.
 - `check_grade` compares each outcome. `exactly(2)` is good enough for `on_ok(.. = exactly(2))` and
   `on_err(.. = between(1, 2))`. The other direction is an error, because nobody checks it: a contract never
   becomes stronger.
+- Contracts that were accepted before results in variables were followed still are, with an exception. If a
+  function with groups looks at such a result, names that look like something else are an error now, as they
+  have always been for operations: a constant like `limit` in `Ok(limit)`, a trait with a method `is_ok` or
+  `map` that comes before the one of `Result`, and another macro named `matches!`. Use the path of the
+  constant, or another name. The same applies to an operation that returns a reference to a `Result`, if
+  the function matches a `&mut` or calls a method such as `is_ok`. Dereference the variable there.
 - `Bound` is sealed. A bound of another crate could claim a range that does not cover its parts.
 
 ### Why outcomes are not represented differently
@@ -275,6 +410,73 @@ contains a constant. `Ok(result?)` instead of `result` is precise.
   an error.
 - Accessors of different services are compared by name in `accessor.rs`, because Rust would choose the
   first one.
+
+## What it costs
+
+Everything happens at compile time. The description is in a branch that never runs, and the optimizer
+removes it. Five functions that store results, with contracts for each outcome, have the same
+instructions as with flat contracts, and as with the version before results in variables were followed.
+
+### Flat contracts
+
+Contracts without groups pay for outcomes that they do not have. Since outcomes exist, `cargo check` took
+up to 17 percent longer for them. Most of that is gone. Milliseconds, with an empty program at about 45:
+
+| `cargo check` | Before outcomes | With outcomes | Now |
+|---|---|---|---|
+| 40 functions that await each other | 214 | 234 | 220 |
+| 40 operations in one function | 121 | 142 | 125 |
+| 32 branches in one function | 181 | 208 | 186 |
+| 8 nested loops with jumps | 261 | 292 | 276 |
+| The same with `on_ok` and `on_err`: 40 functions | – | 273 | 255 |
+| 40 operations | – | 151 | 133 |
+| 32 branches | – | 235 | 206 |
+| 8 nested loops with jumps | – | 298 | 278 |
+
+- **One call for each operation.** `attempt` adds the effects for both outcomes and compares them with the
+  budget. The compiler has to find the labels of the operation in the contract only once.
+- **One associated type for two states.** `Split::Output` is a pair. The compiler infers the position of
+  each label for every projection again, so two of them meant that everything was inferred twice.
+- **One state if the outcomes do not differ.** `Dependent` tells that for a grade, and `Attempt` then adds the
+  effects once. This is the same code as for grades with outcomes, not a second checker: both use
+  `Charge`, `Allows` and `WithinBudget`.
+
+What a grade consists of is always passed on as an associated type. An earlier version used type parameters
+that the compiler infers. That led to further messages about types that nobody has written whenever an
+operation had no grade.
+
+### Results whose outcome is open
+
+Milliseconds for one function that performs a number of operations, keeps all results, and looks at them
+only at the end:
+
+| Results | 1 | 4 | 8 | 20 | 40 |
+|---|---|---|---|---|---|
+| `async fn`, check | 46 | 47 | 48 | 52 | 61 |
+| In the order of the operations | 59 | 70 | 87 | 137 | 232 |
+| In reverse | 58 | 68 | 86 | 134 | 228 |
+| Each one twice | 61 | 72 | 90 | 151 | 280 |
+| With `match` | 57 | 68 | 80 | 117 | 189 |
+| With a branch for each one in between | 58 | 73 | 88 | 140 | 245 |
+| From nested blocks | 57 | 71 | 87 | 138 | 240 |
+| In loops | 63 | 79 | 98 | 163 | 284 |
+| Never | 58 | 67 | 73 | 92 | 127 |
+| Each one with a label of its own | 58 | 94 | 152 | 405 | 1186 |
+
+The size of the description grows in proportion to the number of results, which a unit test in `flow.rs`
+confirms. Each check adds up all pairs that are open, so without further measures it would grow with the
+square. `prepare` therefore declares a variable for each partial sum, and later checks use it. That took 40
+results from 807 to 232 milliseconds.
+
+The last row is different because the contract itself has 40 entries then. Each of the 40 operations
+changes one of them, and the compiler looks at all of them for each `?`. It is still a power and not
+exponential: twice as many labels take about three times as long.
+
+Nothing needs a higher recursion limit: 64 open results compile with the default one. The compiler uses
+170 MB for 40 results instead of 146 MB without efekt, and 302 MB with 40 labels.
+
+There is no limit on the number of results. If a function is slow to check, move a part of it into another
+function: its contract is all that remains of its results.
 
 ## Why not something else
 
