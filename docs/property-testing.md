@@ -13,7 +13,7 @@ ones that fail. The crate is internal: nothing that `efekt` publishes depends on
 | Unit tests | `src/**` | One function does what it should for the examples in the test |
 | Compile-fail tests | `tests/ui` | A program is rejected, with exactly this message |
 | Property-based tests | `algebra`, `services`, `metamorphic`, `lifecycle` | A law holds for many random cases |
-| Differential tests | `differential`, `crates`, `exhaustive` | The compiler agrees with an independent model of the program |
+| Differential tests | `differential`, `crates`, `exhaustive`, `results` | The compiler agrees with an independent model of the program |
 | Mutation tests | By hand, see below | The other tests notice a bug |
 | Formal verification | None of this | A statement holds for every program |
 
@@ -38,11 +38,21 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
-| Every small program of a certain form | all 28,200 | the same | the same |
+| Every small program of a certain form | all 40,200 | the same | the same |
+| Every small grade with its narrowest contracts | all 5,100 | the same | the same |
 
-The contracts of random programs are tried in two languages, so there are twice as many: once with the
-expressions of the first version of the generator, and once with all of them. The first one never
-changes, which makes [versions of the checker comparable](#measure-how-many-correct-contracts-are-accepted).
+The contracts of random programs are tried in three languages, so there are three times as many:
+
+| `Dialect` | Programs |
+|---|---|
+| `Original` | The expressions of the first version of the generator |
+| `Extended` | All loops, conditions and parameters |
+| `Outcomes` | Also every kind of `Result`, and contracts with `on_ok` and `on_err` |
+
+The first two never change, which makes
+[versions of the checker comparable](#measure-how-many-correct-contracts-are-accepted). The flows of
+grades, the programs that run, the pairs, and the programs in two crates also exist twice, without and
+with outcomes.
 
 `fast` is the default, so it is part of `cargo test --workspace` and `nix flake check`. Every run tries
 the same cases. Choose others with a seed:
@@ -53,8 +63,8 @@ HEGEL_SEED=7 EFEKT_TESTING_PROFILE=extended cargo test -p efekt-testing
 
 Add `-- --nocapture` to see how many programs were accepted, rejected and executed.
 
-With 24 cores, `fast` takes about half a minute and `extended` four minutes. `stress` takes about 40
-minutes if the test binaries run at the same time. It is worth it: of 400,000 programs, a single one
+With 24 cores, `fast` takes about a minute and `extended` nine minutes. `stress` takes about 80 minutes
+if the test binaries run at the same time. It is worth it: of 400,000 programs, a single one once
 showed that a jump counted although `#[cfg]` had removed it.
 
 The tests need no network. They write only into the target directory and remove their programs. Hegel's
@@ -69,7 +79,9 @@ database of failures is disabled.
 2. `interpreter.rs` executes the program for each sequence of decisions: whether an operation fails, a
    condition holds or a loop goes on. It uses nothing of `efekt`.
 3. `contract.rs` draws a contract that is usually too narrow by one for a single effect. All other
-   effects are unlimited, so that the compiler has no other reason to reject the program.
+   effects are unlimited, so that the compiler has no other reason to reject the program. With outcomes,
+   it is too narrow for only one of them. A violation of `on_err` needs an execution that ends with an
+   error, or one whose prefix exceeds both upper limits.
 4. `render.rs` writes the program as Rust, and `compiler.rs` compiles it.
 
 A program with up to 10 decisions and 256 executions is explored completely. Others are explored up to
@@ -78,8 +90,8 @@ iterations to violate its contract. The output tells them apart. A violation tha
 makes the test weaker, never wrong.
 
 The interpreter could be wrong too. `the_interpreter_agrees_with_compiled_programs` therefore runs the
-programs as plain `async fn` and with `#[effect]`, and compares the result and the order of all effects
-of each execution.
+programs as plain `async fn`, with `#[effect]`, and with the narrowest contract if the compiler accepts
+it. It compares the result and the order of all effects of each execution.
 
 ### What counts as a rejection
 
@@ -93,8 +105,9 @@ of each execution.
 | Invalid | The compiler reported something else, which is a bug in the generator |
 
 A crash, a timeout or an unknown message never counts as a rejection. `compiler.rs` lists the messages
-that do. An error can also hide others, so "accepted" always means that a crate with this program
-compiled without any error.
+that do. It ignores a single other one, but only next to such a message: after an error in a function,
+the compiler might not know the type of its calls. An error can also hide others, so "accepted" always
+means that a crate with this program compiled without any error.
 
 ### Measure how many correct contracts are accepted
 
@@ -111,6 +124,8 @@ something:
 | `Several` | several of these were true |
 | `Order` | the operands of a compound assignment were evaluated in the other order |
 | `Macros` | The compiler does not see what a macro of the user expands to |
+| `Outcomes` | a result in a variable, or one that another function changes, could be `Ok` or `Err` |
+| `Names` | `Ok` or `Err` could refer to something else |
 | `LoopBody`, `Unknown` | Nothing explains it, so the output shows the program |
 
 To compare two versions, compare the `digest` first. It identifies the programs and contracts, so only
@@ -128,7 +143,9 @@ say nothing about the share in real programs.
 ## The other properties
 
 - **`algebra`** compiles `grade/count.rs` of `efekt` itself, and compares random terms with ordinary
-  arithmetic. A flow is accepted exactly if its ranges fit, so this also finds needless rejections.
+  arithmetic. A flow is accepted exactly if its ranges fit, so this also finds needless rejections. The
+  flows contain combinators and branches that depend on the outcome of an operation. The same is done
+  for `check_grade`: with random grades, and with every one that consists of up to three compositions.
 - **`exhaustive`** tries every expression with two operands, including all compound assignments with
   primitive and overloaded operators. Each operand has an effect, or leaves the block or the function.
   It does the same with every branch and combinator, with statements that `#[cfg]` removes, and with what
@@ -138,12 +155,20 @@ say nothing about the share in real programs.
   For loops, it also requires that the narrowest contract is *accepted*: for every way to write a range
   with small limits, for every pair of statements in a body, for every jump in two nested loops, and for
   every `loop` and `while` whose body always leaves it.
+- **`results`** does the same for a `Result`: every way to return, match, convert, store and create one,
+  with contracts for each outcome. If all outcomes are visible, the narrowest contract has to be
+  accepted. Names and patterns that look like something else are part of it: `Ok` for an error, a
+  constant like a variable, and a `map` that a trait defines.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.
+  With outcomes, it also splits a contract into two equal groups, and takes every result apart with a
+  `match` that puts it together again.
 - **`services`** requires services whose accessors can have the same name.
 - **`crates`** puts the functions that a program calls into another crate with another name.
-- **`lifecycle`** creates, polls and drops effects in any order. It uses the stateful tests of Hegel.
+- **`lifecycle`** creates, polls and drops effects in any order. It uses the stateful tests of Hegel. Some
+  of the effects are loops and retries with contracts for each outcome, and none exceeds its limits, no
+  matter when it is dropped.
 
 ## When a test fails
 
@@ -185,21 +210,26 @@ Copy the repository, change one rule of the checker in the copy, and point `EFEK
 it. At least one test has to fail. A mutation that does not compile, a crash and a timeout do not count
 as detected. Never commit a mutation.
 
-The last time, there were 84 mutations: 59 in the rules for loops and 25 in the order of evaluation,
-branches, labels, macros, `#[cfg]`, arithmetic, combinators and accessors. Among those for loops were one
-iteration more or less, `..` and `..=` confused, a `break`, `continue`, `return` or `?` that is ignored,
-wrong counts of nested loops, and unreachable code that counts as code without effects.
+The last time, there were 154 mutations:
+
+| Rules for | Mutations | Examples |
+|---|---|---|
+| Loops | 59 | One iteration more or less, a `break` that is ignored, unreachable code that counts as code without effects |
+| Outcomes | 70 | `Ok` and `Err` exchanged, effects before an error ignored, an unknown outcome that counts as a success, names without a proof |
+| Everything else | 25 | The order of evaluation, branches, labels, macros, `#[cfg]`, arithmetic, combinators, accessors |
 
 | Result | Mutations |
 |---|---|
-| Detected by `fast` | 78 |
+| Detected by `fast` | 147 |
 | Detected only by the tests of `efekt` and `efekt-macros` | 5 |
-| Not detected | 1 |
+| Not detected | 2 |
 
-The remaining one lets an unlabeled `break` end a labeled block. The compiler rejects such a `break`
-(E0695), so nothing can detect it.
+Nothing can detect the last two. One lets an unlabeled `break` end a labeled block, which the compiler
+rejects (E0695). The other removes a condition that is always true where it is evaluated.
 
-Three of the 78 were not detected at first: a loop whose body always leaves, its last condition, and a
-jump in a guard. Two of them made the checker accept contracts that programs violate. There was no such
-mistake in the checker itself, but there was no test for it either; now there is one for each.
+Eleven of the 147 were not detected at first. They concerned patterns and arms that match only some
+values or that `#[cfg]` removes, constants that look like variables, forged names after removed code,
+macros with braces, blocks that a `break` leaves with a result, and grades that only a handwritten
+signature can contain. The checker had none of these mistakes, but no test would have noticed them. Now
+there is one for each.
 

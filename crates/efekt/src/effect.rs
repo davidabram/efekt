@@ -407,7 +407,11 @@ impl<C: Planned> Effect<C> {
     /// }
     /// ```
     ///
-    /// The second effect does not run if the first one fails, so `exactly(2)` would not compile.
+    /// The second effect does not run if the first one fails, so `exactly(2)` would not compile. It is
+    /// right for a success, as in `grade!(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))`.
+    ///
+    /// A contract can only be weaker than the grade. If the grade has the same bound for both outcomes,
+    /// neither can become more precise than that.
     pub fn check_grade<R, G, I>(
         self,
     ) -> Effect<

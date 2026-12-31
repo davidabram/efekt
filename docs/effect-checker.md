@@ -30,12 +30,12 @@ accepts neither an ungraded operation nor an ordinary future.
    operand of each `.await` in `recorded(operation, slot)`, which gives the slot the type of the grade.
    The result is a small tree of `Steps`: operations, exits, jumps, branches, blocks and loops.
 2. `flow/iterations.rs` finds out how often a `for` runs its body, and wraps the iterator in
-   `counted(iterator, slot)`.
+   `counted(iterator, slot)`. `flow/outcomes.rs` finds out whether a value is `Ok` or `Err`.
 3. `flow/steps.rs` describes the tree as calls of functions such as `after`, `either` and `can_end`.
    These are in a branch that never runs.
-4. `grade/flow.rs` and `grade/iteration.rs` in `efekt` give these functions their types. A state is a
-   list of effects, each with a least and a greatest number of occurrences. `grade/count.rs` does the
-   arithmetic.
+4. `grade/flow.rs`, `grade/outcome.rs` and `grade/iteration.rs` in `efekt` give these functions their
+   types. A state is a list of effects, each with a least and a greatest number of occurrences.
+   `grade/count.rs` does the arithmetic.
 
 The macro knows the order but no types, and the compiler knows the types. So everything whose order
 depends on types has to be rejected.
@@ -60,7 +60,7 @@ turn one into the other.
 
 **A name does not tell what it refers to.** Macros receive names without their origin. A `break`
 therefore counts for each enclosing block whose label has that name. Raw identifiers are compared
-without `r#`.
+without `r#`. If the meaning of a name matters, as for `Ok`, the generated code has to prove it.
 
 **What the macro sees has to be what the compiler parses.** The compiler ignores where a fragment of a
 `macro_rules!` macro ends if another macro receives it. `Parenthesize` restores the limits.
@@ -147,9 +147,121 @@ work grows with the number of digits, and there is no overflow. `0 * unlimited` 
 1. Describe it in `Tracer::evaluate` or `Tracer::operands`, in the order of the
    [reference](https://doc.rust-lang.org/reference/expressions.html). Unknown expressions are errors.
 2. If the order depends on types, describe every order with `AnyOrder`.
-3. Add a program that runs, one with a contract that is too narrow, and one that is left in the
+3. If its value can be a `Result` with a known outcome, describe it in `Tracer::result` as well. Without
+   that, both outcomes are possible, which is safe.
+4. Add a program that runs, one with a contract that is too narrow, and one that is left in the
    middle.
-4. Add the expression to the [generated programs](property-testing.md#test-another-construct).
+5. Add the expression to the [generated programs](property-testing.md#test-another-construct).
+
+## Contracts that depend on the outcome
+
+```rust,ignore
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+```
+
+Every bound has a part for a success, a part for an error, and the whole range:
+
+| Bound | Success | Error | Whole |
+|---|---|---|---|
+| `Exactly<N>` and the others | Itself | Itself | Itself |
+| `OnOutcome<S, F>` | `S` | `F` | From the smaller least to the greater greatest number |
+
+`on_ok(..)` and `on_err(..)` become one `OnOutcome` for each label, with `Exactly<Times<0>>` for a group
+that does not list it. A contract without groups has the same type as before. The rules above only use
+the whole range, so they are right for both kinds of contracts without knowing about outcomes.
+
+### Composition
+
+`s` is a state, and `g` and `h` are grades. "Or" means `either`:
+
+| Code | Afterwards | Exits |
+|---|---|---|
+| `g.await` | `s` + the whole `g` | |
+| `g.await?` | `s + g.success` | `s + g.error`, with an error |
+| `match g.await { Ok(..) => a, Err(..) => b }` | `a` after `s + g.success`, or `b` after `s + g.error` | |
+
+| Grade | Success | Error |
+|---|---|---|
+| `AndThen<G, H>`, of `and_then` and `zip` | `g.success + h.success` | `g.error`, or `g.success + h.error` |
+| `OrElse<G, H>`, of `or_else` | `g.success`, or `g.error + h.success` | `g.error + h.error` |
+| `Then<G, H>`, `Optional<G>` | The whole range | The whole range |
+
+`succeed` and `fail` have the grade `()`, which existing signatures state. So the compiler does not know
+that `succeed(..).or_else(..)` never runs the second part.
+
+In a loop, another iteration only follows after a success of each `?`. The description of a single
+iteration therefore continues with `succeeded`, and the loop itself has the error as an exit from any
+iteration. Four times `load().await?` are `exactly(4 * n)` for a success, whatever `load` does before an
+error.
+
+### Exits
+
+| How the function ends | What must hold |
+|---|---|
+| With `Ok` | The bound for a success |
+| With `Err`, or with `?` | The bound for an error |
+| With a value whose outcome is not known | Both |
+| It panics, loops forever, waits, or its future is dropped | At any time, the greater one of both upper limits |
+| Its future is dropped before it is polled | Nothing has occurred |
+
+The outcome is not known before the end, so no operation can be checked against one of them alone.
+Dropping a future is not an outcome. There is no way to state a lower limit for it.
+
+An outcome without an exit has nothing to fulfill: a function that always returns `Err` can promise
+anything about successes. That is right, since there are none, but it is not the same as promising zero.
+Callers continue with what the contract says.
+
+A contract without groups uses `can_end` and `after`. Only if a bound depends on the outcome, or a `?`
+follows, is there a state for each of them.
+
+### Which outcomes are known
+
+`Tracer::result` follows an expression whose value is a `Result`, and tells a `Sink` about each outcome:
+the function returns it, a `?` propagates it, or a pattern tests it. An `.await` has both, `Ok(..)` and
+`Err(..)` have one. Parentheses, blocks, `if`, `match` and references pass them on, and so do `map`,
+`map_err`, `inspect` and `inspect_err`. **For everything else, both are possible at the same time.** This is
+always right, so a new expression can only be too careful.
+
+Three things look obvious and are not:
+
+- **`Ok` and `Err` are names.** An import, a function or a constant can have them. A constant at the
+  beginning of the block, where the names mean the same, contains
+  `assert!(matches!(Result::Ok(()), Ok(_)))`. If it does not hold, that is an error and not a reason to
+  continue with both. Functions without groups need no such check, because the type of an operation is
+  enough for `?`.
+- **`Ok(limit)` only matches some values** if `limit` is a constant. Such a name counts as a variable if
+  `let limit @ _ = ();` compiles. Names that begin with a capital letter always count as constants, and
+  guards as something that might be false.
+- **`.map(..)` can be a method of a trait.** The own methods of `Result` come before those of any trait,
+  but only for a `Result` by value. A trait for `&Result` can define a `map` that turns an error into a
+  success. So results that can be references do not count.
+
+A result in a variable has no known outcome. That would need a state for each variable and outcome, and
+the macro does not know whether another statement changes the variable or shadows it with a pattern that
+contains a constant. `Ok(result?)` instead of `result` is precise.
+
+`#[emits]` has no groups. It says how often a method attempts an effect, which includes failures.
+
+### Compatibility
+
+- Contracts, `grade!` and signatures without groups mean the same and have the same types.
+- `Then<G, Optional<H>>` still exists, but `and_then`, `or_else` and `zip` no longer return it. A signature
+  that spells it out has to name `AndThen<G, H>` or `OrElse<G, H>`, or use `check_grade`.
+- `check_grade` compares each outcome. `exactly(2)` is good enough for `on_ok(.. = exactly(2))` and
+  `on_err(.. = between(1, 2))`. The other direction is an error, because nobody checks it: a contract never
+  becomes stronger.
+- `Bound` is sealed. A bound of another crate could claim a range that does not cover its parts.
+
+### Why outcomes are not represented differently
+
+| Alternative | Why it was not chosen |
+|---|---|
+| Two contracts for each effect | Another associated type in every signature, and all labels twice |
+| Two states for the whole function | Every operation twice, although only its end and `?` need it |
+| Every path on its own | Exponential |
+| Only the names `Ok` and `Err` | Accepts wrong contracts |
+| A more precise grade for `succeed` and `fail` | It would not be `()`, which existing signatures state |
+| A different upper limit until the end | Nobody knows the outcome, so it can only be the greater one |
 
 ## Rules for the types
 
@@ -157,7 +269,8 @@ work grows with the number of digits, and there is no overflow. `0 * unlimited` 
 - The least number is that of the shortest path and the greatest that of the longest one, so `either`
   uses the minimum and the maximum.
 - The greatest number is checked after each operation, because it also holds for a future that is
-  dropped. The least number is checked wherever the function returns.
+  dropped. The least number is checked wherever the function returns, and for a contract with outcomes
+  the greatest one as well.
 - A label is found by its type. If a contract lists a type twice, the compiler cannot decide, which is
   an error.
 - Accessors of different services are compared by name in `accessor.rs`, because Rust would choose the
@@ -174,35 +287,6 @@ work grows with the number of digits, and there is no overflow. `0 * unlimited` 
 | Binary digits | The same work, but nobody can read `B1<B0<B1>>` in a message |
 | Every path on its own | Precise for conditions that depend on each other, but exponential |
 | Remember equal conditions | A condition can have another value the second time. Only the compiler knows whether it can |
-
-## Contracts that depend on the outcome
-
-`exactly(4)` also applies to errors. A function whose loop contains a `?` can only promise
-`between(1, 4)`, and its callers do not know that a success means 4. This section describes a design
-that solves this, and that a prototype has confirmed. **It is not implemented.**
-
-```rust,ignore
-#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
-```
-
-- **Bounds.** `OnOutcome<S, F>` is another `Bound`. Its range covers both parts, so every existing rule
-  remains right without knowing about outcomes, and existing contracts keep their meaning.
-- **Callers.** After `load().await?`, the state continues with the part for successes, and the exit has
-  the part for errors. This needs two more modes next to `Once`. All other uses, such as
-  `let result = load().await;`, continue with both.
-- **Exits.** `?` ends with an error, and the last expression or `return` with either. For `Ok(..)` and
-  `Err(..)` the macro may only believe the name if `assert!(matches!(Result::Ok(()), Ok(())))` holds in
-  a constant in the same place, since a function or an import can have that name.
-- **Prefixes.** The budget at any time is the greater one of both parts, because nobody knows the
-  outcome before the end.
-- **Combinators.** `and_then` needs the second effect only after a success, and `or_else` only after an
-  error. A grade could then say so. Without outcomes, `succeed(..).and_then(..)` cannot promise that the
-  second effect runs: a more precise grade of `succeed` would no longer be `()`, which existing
-  signatures state.
-- **Crates.** The bound is part of the type, like all others.
-
-With the prototype, a loop of four `load().await?` has the contract above, and calling it twice with `?`
-is `exactly(8)` for a success. Every wrong variant was rejected.
 
 ## What is trusted
 

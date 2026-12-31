@@ -380,6 +380,64 @@ pub mod __private {
 ///
 /// `M` and `N` are integer literals. `#[effects()]` allows no effects.
 ///
+/// ## Successes and errors
+///
+/// `on_ok(...)` and `on_err(...)` state what occurs if the function returns `Ok`, and what if it returns
+/// `Err`:
+///
+/// ```
+/// use efekt::{effect, service};
+///
+/// pub struct Read;
+/// pub struct Log;
+///
+/// #[service]
+/// pub trait Database {
+///     #[emits(Read)]
+///     async fn find_user(&self, id: u64) -> Result<u64, String>;
+///
+///     #[emits(Log)]
+///     async fn log(&self, text: &str);
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+/// pub async fn load_batch(first: u64) -> Result<Vec<u64>, String> {
+///     let mut users = Vec::new();
+///     for offset in 0..4 {
+///         users.push(env.database().find_user(first + offset).await?);
+///     }
+///     Ok(users)
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4), Log = exactly(1)))]
+/// pub async fn load_and_log() -> Result<Vec<u64>, String> {
+///     match load_batch(0).await {
+///         Ok(users) => Ok(users),
+///         Err(error) => {
+///             env.database().log(&error).await;
+///             Err(error)
+///         }
+///     }
+/// }
+/// ```
+///
+/// Both groups are required, and `on_err()` allows no effects. An effect that only one of them
+/// lists must not occur with the other outcome. A bound outside of the groups applies to both. Until
+/// the function returns, nobody knows the outcome, so the upper limit is the greater one of both.
+///
+/// After `load_batch(0).await?`, the compiler continues with what `on_ok` says. It also distinguishes
+/// the outcomes of `.await` in a `match`, `if let`, `let ... else` and `while let`, and those of the
+/// results that a function returns: `Ok(...)`, `Err(...)`, an `.await`, and blocks, `if` and `match`
+/// that end with them. `map`, `map_err`, `inspect` and `inspect_err` keep the outcome if their
+/// argument is a closure or a path.
+///
+/// **Everything else can be a success or an error**, such as a result in a variable. Then both groups
+/// have to hold. `Ok(result?)` instead of `result` tells them apart.
+///
 /// ## What counts
 ///
 /// - An effect occurs when execution reaches the `.await` of the operation, **even if the operation
@@ -469,6 +527,8 @@ pub mod __private {
 /// |---|---|
 /// | effect budget exceeded | This operation can be one too many. |
 /// | effect count mismatch | The function can return here, before the effect has occurred often enough. |
+/// | ... on success, ... on error | The same for `on_ok` or `on_err`. |
+/// | is not the variant of `core::result::Result` | Something else has the name `Ok` or `Err`. |
 /// | undeclared effect | The contract does not list this effect. |
 /// | ambiguous service accessor | Two required services have accessors with this name. |
 /// | cannot establish the effect count | Nothing is known about this operation. |
@@ -603,6 +663,26 @@ pub use efekt_macros::effect;
 ///
 /// [`check_grade`](Effect::check_grade) compares a grade with a contract. A signature with another
 /// grade than that of the effect does not compile.
+///
+/// `on_ok` and `on_err` work as well. This effect tries again after an error:
+///
+/// ```
+/// # use efekt::{Computation, Effect, effect, grade, service};
+/// # pub struct Read;
+/// # #[service]
+/// # pub trait Cache { #[emits(Read)] async fn find(&self, key: &str) -> Result<u64, String>; }
+/// # #[effect]
+/// # #[requires(Cache)]
+/// # #[effects(Read = exactly(1))]
+/// # pub async fn find(key: &str) -> Result<u64, String> { env.cache().find(key).await }
+/// type UpToTwice = grade!(on_ok(Read = between(1, 2)), on_err(Read = exactly(2)));
+///
+/// pub fn find_again<R: HasCache>(
+///     key: &str,
+/// ) -> Effect<impl Computation<R, Output = u64, Error = String, Grade = UpToTwice>> {
+///     find(key).or_else(move |_| find(key)).check_grade()
+/// }
+/// ```
 pub use efekt_macros::grade;
 
 /// Declares a service, which environments provide and effects require.

@@ -357,6 +357,125 @@ async fn attempt_both(first: u64, second: u64) -> Result<(), String> {
 A panic, an endless loop and a cancelled future are not results. The upper limits hold for them too,
 but the lower ones do not.
 
+**Successes and errors.** `between(1, 2)` for `load_pair` is right, but imprecise: a success always means
+two reads. `on_ok` and `on_err` state what occurs for each outcome:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+# #[effect]
+# #[requires(Database)]
+# #[effects(Read = exactly(1))]
+# pub async fn load_user(id: u64) -> Result<u64, String> { env.database().find_user(id).await }
+#[effect]
+#[requires(Database)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+async fn load_pair(first: u64, second: u64) -> Result<(u64, u64), String> {
+    let first = load_user(first).await?;
+    let second = load_user(second).await?;
+    Ok((first, second))
+}
+
+/// After the first `?`, exactly two users have been read.
+#[effect]
+#[requires(Database)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+async fn load_two_pairs(first: u64) -> Result<[(u64, u64); 2], String> {
+    let left = load_pair(first, first + 1).await?;
+    let right = load_pair(first + 2, first + 3).await?;
+    Ok([left, right])
+}
+```
+
+- A contract always has both groups. An effect that only one of them lists must not occur with the
+  other outcome, and `on_err()` allows none at all.
+- A bound outside of the groups, as in `#[effects(Read = exactly(1), on_ok(…), on_err(…))]`, applies to
+  both outcomes. So a contract without groups means the same as before, and both kinds can call each
+  other.
+- `on_ok` applies wherever the function returns `Ok`, also early. `on_err` applies to each `Err` and `?`.
+- Nobody knows the outcome in advance. Until the function returns, the upper limit is the greater one of
+  both groups. It also holds for panics and cancelled futures.
+
+This makes retries precise. Here, an error means that all three attempts have failed:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Network;
+# #[service]
+# pub trait Remote { #[emits(Network)] async fn send(&self, key: u64) -> Result<String, u16>; }
+#[effect]
+#[requires(Remote)]
+#[effects(on_ok(Network = between(1, 3)), on_err(Network = exactly(3)))]
+async fn request_with_retries(key: u64) -> Result<String, u16> {
+    for _ in 0..2 {
+        match env.remote().send(key).await {
+            Ok(response) => return Ok(response),
+            Err(_) => {}
+        }
+    }
+    env.remote().send(key).await
+}
+```
+
+The other place where outcomes matter is a transaction. This function forgets the rollback:
+
+```rust,compile_fail
+# use efekt::{effect, service};
+# pub struct Begin;
+# pub struct Write;
+# pub struct Commit;
+# pub struct Rollback;
+# #[service]
+# pub trait Database {
+#     #[emits(Begin)] async fn begin(&self);
+#     #[emits(Write)] async fn write(&self, balance: u64) -> Result<(), String>;
+#     #[emits(Commit)] async fn commit(&self);
+#     #[emits(Rollback)] async fn rollback(&self);
+# }
+#[effect]
+#[requires(Database)]
+#[effects(
+    Begin = exactly(1),
+    Write = exactly(1),
+    on_ok(Commit = exactly(1)),
+    on_err(Rollback = exactly(1)),
+)]
+async fn set_balance(balance: u64) -> Result<(), String> {
+    env.database().begin().await;
+    env.database().write(balance).await?;
+    env.database().commit().await;
+    Ok(())
+}
+```
+
+```text
+error[E0277]: effect count mismatch on error: `Rollback` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
+  |     env.database().write(balance).await?;
+  |                                        ^ the function can return `Err` here
+```
+
+The contract is about counts. It does not say that the rollback comes last, that it belongs to the same
+transaction, or that the database does it. And a future that is dropped in the middle does neither.
+[`examples/outcomes`](examples/outcomes) contains the correct version and both kinds of examples with
+their tests.
+
+The compiler has to see which outcome a value has. It does for these:
+
+| Code                                                          | Outcome                                    |
+| ------------------------------------------------------------- | ------------------------------------------ |
+| `Ok(…)`, `Result::Err(…)`                                     | Known. The compiler checks that nothing else has this name |
+| `load().await`                                                | What the contract of `load` says for each  |
+| `load().await?`                                               | Continues with a success, returns an error |
+| `match`, `if let`, `let … else` and `while let` with these    | Each branch continues with its own outcome |
+| `if … else`, `match`, `{ … }` as the result                   | That of each branch                        |
+| `.map(…)`, `.map_err(…)`, `.inspect(…)`, `.inspect_err(…)`    | That of the original, if the argument is a closure or a function |
+
+Everything else can be either: a variable, as in `let result = load().await; result`, the result of
+another function or method, `result.is_ok()`, and what a macro returns. Both groups apply then, so this
+is safe, but a correct contract might be rejected. Return such a value as `Ok(value?)` instead.
+
 **Branches.** After an `if` or `match`, the compiler continues with the range that covers all
 branches that can reach this point. It does not remember which one it was.
 
@@ -567,7 +686,8 @@ pub fn load_either<R: HasDatabase>(
 | `succeed`, `fail`                  | No effects                                                   |
 | `from_fn`, `from_async`, `from_env` | Unknown, because the closure can do anything                |
 | `map`, `map_err`, `provide`        | That of the original effect                                  |
-| `and_then`, `or_else`, `zip`       | That of the first effect, then optionally that of the second |
+| `and_then`, `zip`                  | That of the first effect, then that of the second if it succeeds |
+| `or_else`                          | That of the first effect, then that of the second if it fails |
 | `check_grade()`                    | The contract in the signature, if the compiler can prove it  |
 | `assume_grade()`                   | The contract in the signature, **without a check**           |
 
@@ -626,8 +746,10 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - Two conditions are independent of each other, even if they are the same. After `if ready { … }`,
   another `if ready { … }` can go the other way.
 - `while` and `loop` have no known number of iterations, even if a variable counts them.
-- `load_batch(id).await?` continues with what the contract of `load_batch` says about successes *and*
-  errors. If it is `between(1, 4)`, the compiler does not know that a success means 4.
+- `load_batch(id).await?` continues with what the contract of `load_batch` says about a success. If it is
+  just `between(1, 4)`, the compiler does not know that a success means 4. `on_ok` can state it.
+- The outcome of a result that is stored in a variable is not known.
+- `on_err` cannot distinguish kinds of errors.
 - An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
   if the loop is within another loop.
 - A number cannot depend on a value, as in `exactly(ids.len())`.
@@ -1273,7 +1395,8 @@ An owned environment is part of the future, and moves with it. Three steps with 
 A contract adds no data to an effect that has not started. A function with one that calls services
 keeps a reference to each of them in its future, instead of one to the environment. Each function in
 the first table takes 8 more bytes with a contract, and so does a chain of 12 functions as a whole. A
-function that receives an effect as an argument needs 8 more bytes per level.
+function that receives an effect as an argument needs 8 more bytes per level. `on_ok` and `on_err` make
+no difference: the size and the machine code are the same as with a flat contract.
 
 **Speed.** Nanoseconds for a whole program, whose innermost calls are ready at once or suspend three
 times:
@@ -1304,27 +1427,31 @@ Cargo. Dependencies are already compiled:
 Without contracts, efekt compiles as fast as before it had them. With contracts, the compiler has more
 to do:
 
-| Levels                    | 4   | 12  | 20  | 40  |
-| ------------------------- | --- | --- | --- | --- |
-| `async fn`, check         | 48  | 55  | 62  | 77  |
-| `#[effect]`, check        | 51  | 77  | 101 | 163 |
-| `#[effects]`, check       | 61  | 93  | 121 | 212 |
-| `#[effects]`, debug       | 120 | 173 | 214 | 351 |
-| `#[effects]`, release     | 120 | 195 | 302 | 746 |
+| Levels                        | 4   | 12  | 20  | 40  |
+| ----------------------------- | --- | --- | --- | --- |
+| `async fn`, check             | 47  | 58  | 61  | 78  |
+| `#[effect]`, check            | 56  | 76  | 102 | 172 |
+| `#[effects]`, check           | 61  | 97  | 131 | 228 |
+| `on_ok` and `on_err`, check   | 64  | 110 | 151 | 272 |
+| `#[effects]`, debug           | 124 | 187 | 226 | 370 |
+| `on_ok` and `on_err`, debug   | 128 | 192 | 246 | 460 |
+| `#[effects]`, release         | 124 | 203 | 310 | 765 |
+| `on_ok` and `on_err`, release | 129 | 219 | 332 | 811 |
 
-That is about one more millisecond per `.await`, also if a single function has 40 of them, and less than
-two if the contract has 16 labels. Contracts do not change how deeply functions can await each other.
+That is one to two more milliseconds per function and `.await`, and two to three with both groups. The
+time grows just as evenly with the number of `?` and of branches in a single function. Contracts do not
+change how deeply functions can await each other.
 
-The number of iterations does not matter: `cargo check` takes between 52 and 59 milliseconds for a loop
+The number of iterations does not matter: `cargo check` takes between 51 and 62 milliseconds for a loop
 with 1 iteration, with 1,000,000 and with 1,000,000,000. Nested loops matter if each of them has a
 `break`, a `continue` and a `?`, because the compiler has to describe the inner ones for each outer one:
 
 | Nested loops                 | 1   | 2   | 4   | 8   |
 | ---------------------------- | --- | --- | --- | --- |
-| Operations only, check       | 53  | 56  | 63  | 87  |
-| With jumps, check            | 60  | 68  | 104 | 260 |
-| Operations only, release     | 102 | 106 | 122 | 160 |
-| With jumps, release          | 117 | 137 | 196 | 445 |
+| Operations only, check       | 52  | 56  | 64  | 94  |
+| With jumps, check            | 63  | 76  | 123 | 317 |
+| Operations only, release     | 106 | 113 | 124 | 168 |
+| With jumps, release          | 124 | 146 | 232 | 562 |
 
 A contract with loops needs up to 21 MB more memory for the compiler here, and nothing at run time.
 
@@ -1416,8 +1543,6 @@ None of this exists yet:
 
 - Counts that depend on values, such as `Read = exactly(ids.len())`. `#[effects]` and `grade!` accept
   only literals now, so there is room for expressions.
-- Contracts that distinguish successes from errors. The [design](docs/effect-checker.md#contracts-that-depend-on-the-outcome)
-  has been tried out, but is not part of the crate.
 - Optional verification of such counts with Verus. It could also check what is trusted today: that
   the implementations of a service do what `#[emits]` says.
 
