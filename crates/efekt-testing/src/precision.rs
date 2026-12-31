@@ -82,8 +82,41 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
 /// Only functions whose contracts depend on the outcome rely on names.
 #[must_use]
 pub fn is_about_names(message: &str) -> bool {
-    let reasons = ["is not the variant of", "cannot shadow constants"];
+    let reasons = [
+        "is not the variant of",
+        "cannot shadow constants",
+        "cannot tell which variable",
+    ];
     reasons.iter().any(|reason| message.contains(reason))
+}
+
+/// Whether the compiler rejects a use of a macro that `#[effect]` documents as unsupported.
+///
+/// The arguments of a macro are in a closure, which other jumps cannot leave.
+#[must_use]
+pub fn is_about_macros(message: &str) -> bool {
+    let reasons = [
+        "in a guard; use an",
+        "cannot track this within a macro",
+        "expected `Contained<_>`",
+        "can only be used in a closure",
+        "is only allowed inside `async`",
+        "inside of a closure",
+        "unreachable label",
+    ];
+    reasons.iter().any(|reason| message.contains(reason))
+}
+
+/// Whether the message is one of those that `#[effect]` is supposed to cause.
+///
+/// If it is another one, the code that the macro generates does not compile.
+#[must_use]
+pub fn is_expected(message: &str) -> bool {
+    let is_about_order = message.contains("cannot establish the order of effects");
+    is_about_order
+        || is_about_effects(message)
+        || is_about_names(message)
+        || is_about_macros(message)
 }
 
 /// Whether the compiler rejects a contract, and not something else.

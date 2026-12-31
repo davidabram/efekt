@@ -48,7 +48,8 @@ const NAMES: usize = 3;
 #[derive(Clone, Copy)]
 pub(super) struct Variable {
     id: usize,
-    name: u8,
+    /// The name, and whether it is an argument of a macro.
+    name: (u8, bool),
     is_mutable: bool,
 }
 
@@ -100,12 +101,17 @@ impl Context {
             (Topic::Invalid, 7) | (Topic::Mixed, 15) => {
                 choose(tc, &[Declaration::Late, Declaration::Tuple])
             }
+            (Topic::Forwarding | Topic::Names | Topic::Mixed, 8) => {
+                choose(tc, &[Declaration::Arm, Declaration::Condition])
+            }
             _ => Declaration::Plain,
         };
+        let is_argument = topic == Topic::Names && number(tc, 7) >= 6;
         let is_flipped = matches!(topic, Topic::Invalid | Topic::Names) && number(tc, 7) == 7;
         let binding = Binding {
             id,
             name,
+            is_argument,
             is_raw: number(tc, 7) == 7,
             declaration,
             is_flat: !flag(tc),
@@ -114,7 +120,7 @@ impl Context {
         let mut inner = self.clone();
         inner.locals.push(Variable {
             id,
-            name,
+            name: (name, is_argument),
             is_mutable: declaration == Declaration::Mutable && binding.flipped.is_none(),
         });
         (binding, inner)

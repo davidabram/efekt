@@ -366,6 +366,10 @@ pub enum Declaration {
     Late,
     /// `let (name, _) = (.., 0);`
     Tuple,
+    /// `match .. { name => .. }`
+    Arm,
+    /// `if let name = .. { .. } else { unreachable!() }`
+    Condition,
 }
 
 /// A variable for a result.
@@ -375,6 +379,10 @@ pub struct Binding {
     pub id: usize,
     /// Which name it has. Several variables can have the same one, even in the same block.
     pub name: u8,
+    /// Whether the name is an argument of the macro that writes the function.
+    ///
+    /// Then it is another one than the same name in the macro itself.
+    pub is_argument: bool,
     /// Whether the name is written as a raw identifier where the variable is introduced.
     pub is_raw: bool,
     /// How it is introduced.

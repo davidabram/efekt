@@ -399,18 +399,22 @@ impl<'a> Machine<'a> {
     fn bind<V>(
         &mut self,
         binding: &Binding,
-        result: Result<i64, i64>,
+        value: &Fallible,
         statements: &[Expression],
         total: &mut i64,
         evaluate: impl FnOnce(&mut Self, &mut i64) -> Result<V, Jump>,
     ) -> Result<V, Jump> {
+        let result = self.resolve(value, total)?;
         let is_flipped = binding
             .flipped
             .is_some_and(|condition| CONDITIONS[condition].1);
-        let is_followed = matches!(
-            binding.declaration,
-            Declaration::Plain | Declaration::Typed | Declaration::Borrowed
-        );
+        let is_followed = match (binding.declaration, value) {
+            (Declaration::Plain | Declaration::Typed | Declaration::Borrowed, _) => true,
+            (Declaration::Arm | Declaration::Condition, Fallible::Local(id, _)) => {
+                !statements.is_empty() && self.local(*id).is_constant
+            }
+            _ => false,
+        };
         let depth = self.locals.len();
         self.locals.push(Local {
             id: binding.id,
@@ -488,7 +492,6 @@ impl<'a> Machine<'a> {
                 Ok(_) => unreachable!("the generator only uses expressions without a value"),
             },
             Fallible::Let(binding, result, statements, value) => {
-                let result = self.resolve(result, total)?;
                 self.bind(binding, result, statements, total, |machine, total| {
                     machine.resolve(value, total)
                 })
@@ -726,7 +729,6 @@ impl<'a> Machine<'a> {
                 Err(Jump::Return(alternative))
             }
             Expression::Let(binding, result, statements, value) => {
-                let result = self.resolve(result, total)?;
                 self.bind(binding, result, statements, total, |machine, total| {
                     machine.evaluate(value, total)
                 })

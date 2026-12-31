@@ -6,6 +6,7 @@ use crate::Program;
 use crate::compiler::{Compiler, Decision, Subject};
 use crate::contract::{Bound, Contract, Notation};
 use crate::interpreter::{Execution, Ignorance, explore, imagine};
+use crate::precision::is_expected;
 use crate::program::{self, Dialect, LABELS};
 
 /// A contract that allows everything.
@@ -97,6 +98,11 @@ impl Subject {
     pub fn mistake(&self, decision: &Decision) -> Option<String> {
         let reason = match (decision, self.violation()) {
             (Decision::Invalid(message), _) => format!("invalid program: {message}"),
+            (Decision::Rejected(message) | Decision::Undecided(message), _)
+                if !is_expected(message) =>
+            {
+                format!("the generated code does not compile: {message}")
+            }
             (Decision::Accepted, Some(violation)) => {
                 format!("accepted, but violated by: {violation}")
             }

@@ -115,6 +115,7 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
         }
         text.push_str(&statements);
         text.push_str("}\n");
+        let mut text = by_a_macro(index, text);
         if is_passed(program, index) {
             let contract = (form == Form::Graded).then(|| list(contracts[index].entries()));
             text.push_str(&pass(index, contract.as_deref()));
@@ -209,15 +210,7 @@ impl Renderer<'_> {
         let value = self.result(value, depth, is_typed);
         let name = spell(binding, binding.is_raw);
         let indentation = "    ".repeat(depth);
-        let mut text = indentation.clone();
-        let _ = match binding.declaration {
-            Declaration::Plain => writeln!(text, "let {name} = {value};"),
-            Declaration::Typed => writeln!(text, "let {name}: Result<i64, i64> = {value};"),
-            Declaration::Borrowed => writeln!(text, "let {name} = &({value});"),
-            Declaration::Mutable => writeln!(text, "let mut {name} = {value};"),
-            Declaration::Late => writeln!(text, "let {name}: Result<i64, i64>; {name} = {value};"),
-            Declaration::Tuple => writeln!(text, "let ({name}, _) = ({value}, 0);"),
-        };
+        let mut text = String::new();
         if let Some(condition) = binding.flipped {
             let (condition, _) = CONDITIONS[condition];
             let (value, borrow) = match binding.declaration {
@@ -234,9 +227,32 @@ impl Renderer<'_> {
             self.statement(&mut text, statement, depth);
         }
         let end = end();
-        let _ = writeln!(text, "{indentation}{end}");
         self.bindings.borrow_mut().pop();
-        text
+        let is_expression = text.is_empty() && !end.starts_with("let ");
+        let _ = writeln!(text, "{indentation}{end}");
+        match binding.declaration {
+            Declaration::Plain => format!("{indentation}let {name} = {value};\n{text}"),
+            Declaration::Typed => {
+                format!("{indentation}let {name}: Result<i64, i64> = {value};\n{text}")
+            }
+            Declaration::Borrowed => format!("{indentation}let {name} = &({value});\n{text}"),
+            Declaration::Mutable => format!("{indentation}let mut {name} = {value};\n{text}"),
+            Declaration::Late => format!(
+                "{indentation}let value = {value}; \
+                 let {name}: Result<i64, i64>; {name} = value;\n{text}"
+            ),
+            Declaration::Tuple => format!("{indentation}let ({name}, _) = ({value}, 0);\n{text}"),
+            Declaration::Arm if is_expression => {
+                format!("{indentation}match {value} {{ {name} => {end} }}\n")
+            }
+            Declaration::Arm => {
+                format!("{indentation}match {value} {{ {name} => {{\n{text}{indentation}}} }}\n")
+            }
+            Declaration::Condition => format!(
+                "{indentation}if let {name} = {value} {{\n{text}{indentation}}} \
+                 else {{ unreachable!() }}\n"
+            ),
+        }
     }
 
     /// Writes the last part of a block. Variables that it introduces can belong to that block.
@@ -256,7 +272,10 @@ impl Renderer<'_> {
         let bindings = self.bindings.borrow();
         let binding = bindings.iter().rfind(|binding| binding.id == id);
         let binding = *binding.expect("the program only refers to variables that exist");
-        let innermost = bindings.iter().rfind(|other| other.name == binding.name);
+        let is_same = |other: &&Binding| {
+            (other.name, other.is_argument) == (binding.name, binding.is_argument)
+        };
+        let innermost = bindings.iter().rfind(is_same);
         let is_visible = innermost.is_some_and(|innermost| innermost.id == id);
         assert!(is_visible, "another variable hides {binding:?}");
         binding
@@ -814,11 +833,33 @@ fn variant(spelled: Spelled, is_success: bool) -> String {
     }
 }
 
+/// The names of the first variables for results.
+const NAMES: [&str; 6] = ["first", "second", "third", "fourth", "fifth", "sixth"];
+
+/// Lets a macro write a function if any name in it is an argument of the macro.
+fn by_a_macro(function: usize, text: String) -> String {
+    let is_argument = |name: &&&str| text.contains(&format!("${name}"));
+    let names: Vec<_> = NAMES.iter().filter(is_argument).copied().collect();
+    if names.is_empty() {
+        return text;
+    }
+    let parameters = names.iter().map(|name| format!("${name}:ident"));
+    let parameters = parameters.collect::<Vec<_>>().join(" ");
+    let arguments = names.join(" ");
+    format!(
+        "macro_rules! make{function} {{ ({parameters}) => {{\n{text}}} }}\n\
+         make{function}!({arguments});\n"
+    )
+}
+
 /// Writes the name of a variable for a result.
 fn spell(binding: &Binding, is_raw: bool) -> String {
-    let names = ["first", "second", "third", "fourth", "fifth", "sixth"];
-    let prefix = if is_raw { "r#" } else { "" };
-    match names.get(usize::from(binding.name)) {
+    let prefix = match binding.is_argument {
+        true => "$",
+        false if is_raw => "r#",
+        false => "",
+    };
+    match NAMES.get(usize::from(binding.name)) {
         Some(name) => format!("{prefix}{name}"),
         None => format!("{prefix}result{}", binding.name),
     }
