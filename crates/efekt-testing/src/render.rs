@@ -1,20 +1,21 @@
 //! Turns programs into Rust.
 
+use std::cell::RefCell;
 use std::fmt::Write as _;
 
 use crate::Program;
 use crate::contract::Contract;
 use crate::program::{
-    Arm, CONDITIONS, Combination, Condition, Conversion, Expression, Fallible, Handling, Hidden,
-    Label, OPERATORS, Operation, Pair, Parameters, Part, Pattern, Range, Spelled, Spelling, Target,
-    Wrapper,
+    Access, Arm, Binding, CONDITIONS, Combination, Condition, Conversion, Declaration, Expression,
+    Fallible, Handling, Hidden, Label, OPERATORS, Operation, Pair, Parameters, Part, Pattern,
+    Range, Setting, Spelled, Spelling, Target, Wrapper,
 };
 
 /// The services and other declarations that every program uses.
 pub const RUNTIME: &str = include_str!("../programs/runtime.rs");
 
 /// Macros that a function defines if it uses them. The compiler reports errors in their definition.
-const MACROS: [(&str, &str); 5] = [
+const MACROS: [(&str, &str); 6] = [
     ("leave!", "() => { return Ok(7) }"),
     ("fail!", "() => { Err::<i64, i64>(7)? }"),
     (
@@ -26,6 +27,10 @@ const MACROS: [(&str, &str); 5] = [
         "($env:expr) => { $env.store().read().await.unwrap_or(0) }",
     ),
     ("identity!", "($value:expr) => { $value }"),
+    (
+        "assign!",
+        "($place:expr, $value:expr) => { $place = $value }",
+    ),
 ];
 
 /// What a program is written with.
@@ -86,17 +91,19 @@ pub fn functions(program: &Program, form: Form, contracts: &[Contract]) -> Vec<S
             "pub async fn f{index}{generics}({environment}{separator}{parameters}) \
              -> Result<i64, i64>{conditions} {{\n    let mut total = {start};"
         );
+        let bindings = RefCell::new(Vec::new());
         let renderer = Renderer {
             program,
             form,
             is_argument: false,
+            bindings: &bindings,
         };
         let mut statements = String::new();
         for statement in body {
             renderer.statement(&mut statements, statement, 1);
         }
         let result = match program.result(index) {
-            Some(result) => renderer.result(result, 1, true),
+            Some(result) => renderer.end(result, 1, true),
             None => "Ok(total)".to_owned(),
         };
         let _ = writeln!(statements, "    {result}");
@@ -184,9 +191,120 @@ struct Renderer<'a> {
     form: Form,
     /// Whether this is the argument of a macro, which `#[effect]` does not change.
     is_argument: bool,
+    /// The variables that can be used here, unless another one hides them.
+    bindings: &'a RefCell<Vec<Binding>>,
 }
 
 impl Renderer<'_> {
+    /// Writes a statement that introduces a variable, and what follows it in the same block.
+    fn bind(
+        &self,
+        binding: &Binding,
+        value: &Fallible,
+        statements: &[Expression],
+        depth: usize,
+        end: impl FnOnce() -> String,
+    ) -> String {
+        let is_typed = matches!(binding.declaration, Declaration::Typed | Declaration::Late);
+        let value = self.result(value, depth, is_typed);
+        let name = spell(binding, binding.is_raw);
+        let indentation = "    ".repeat(depth);
+        let mut text = indentation.clone();
+        let _ = match binding.declaration {
+            Declaration::Plain => writeln!(text, "let {name} = {value};"),
+            Declaration::Typed => writeln!(text, "let {name}: Result<i64, i64> = {value};"),
+            Declaration::Borrowed => writeln!(text, "let {name} = &({value});"),
+            Declaration::Mutable => writeln!(text, "let mut {name} = {value};"),
+            Declaration::Late => writeln!(text, "let {name}: Result<i64, i64>; {name} = {value};"),
+            Declaration::Tuple => writeln!(text, "let ({name}, _) = ({value}, 0);"),
+        };
+        if let Some(condition) = binding.flipped {
+            let (condition, _) = CONDITIONS[condition];
+            let (value, borrow) = match binding.declaration {
+                Declaration::Borrowed => (format!("*{name}"), "&"),
+                _ => (name.clone(), ""),
+            };
+            let _ = writeln!(
+                text,
+                "{indentation}#[{condition}] let {name} = {borrow}flip({value});"
+            );
+        }
+        self.bindings.borrow_mut().push(*binding);
+        for statement in statements {
+            self.statement(&mut text, statement, depth);
+        }
+        let end = end();
+        let _ = writeln!(text, "{indentation}{end}");
+        self.bindings.borrow_mut().pop();
+        text
+    }
+
+    /// Writes the last part of a block. Variables that it introduces can belong to that block.
+    fn end(&self, value: &Fallible, depth: usize, is_typed: bool) -> String {
+        match value {
+            Fallible::Let(binding, value, statements, end) if binding.is_flat => {
+                let end = || self.end(end, depth, is_typed);
+                let text = self.bind(binding, value, statements, depth, end);
+                text.trim().to_owned()
+            }
+            _ => self.result(value, depth, is_typed),
+        }
+    }
+
+    /// The variable with this identity, which has to be visible under its name.
+    fn binding(&self, id: usize) -> Binding {
+        let bindings = self.bindings.borrow();
+        let binding = bindings.iter().rfind(|binding| binding.id == id);
+        let binding = *binding.expect("the program only refers to variables that exist");
+        let innermost = bindings.iter().rfind(|other| other.name == binding.name);
+        let is_visible = innermost.is_some_and(|innermost| innermost.id == id);
+        assert!(is_visible, "another variable hides {binding:?}");
+        binding
+    }
+
+    fn local(&self, id: usize, access: Access) -> String {
+        let binding = self.binding(id);
+        let mut name = spell(&binding, access == Access::Raw);
+        if binding.declaration == Declaration::Borrowed {
+            name.insert(0, '*');
+        }
+        match access {
+            Access::Plain | Access::Raw if binding.declaration == Declaration::Borrowed => {
+                format!("({name})")
+            }
+            Access::Plain | Access::Raw => name,
+            Access::Parentheses => format!("({name})"),
+            Access::Block => format!("({{ {name} }})"),
+            Access::Dereference => format!("(*&{name})"),
+            Access::Closure => format!("(|| {name})()"),
+            Access::Tuple => format!("({name}, 0).0"),
+        }
+    }
+
+    /// Writes the receiver of a method that borrows it.
+    fn receiver(&self, value: &Fallible, depth: usize) -> String {
+        match value {
+            Fallible::Local(id, Access::Plain) => spell(&self.binding(*id), false),
+            _ => self.operand(value, depth),
+        }
+    }
+
+    /// Writes a statement that changes a variable, and has the value 0.
+    fn set(&self, id: usize, setting: Setting, value: &Fallible, depth: usize) -> String {
+        let is_typed = setting == Setting::Assignment;
+        let value = self.result(value, depth, is_typed);
+        let name = spell(&self.binding(id), false);
+        match setting {
+            Setting::Assignment => format!("{{ {name} = {value}; 0 }}"),
+            Setting::Pattern => format!("{{ ({name}, _) = ({value}, 0); 0 }}"),
+            Setting::Reference => {
+                format!("{{ let value = {value}; let place = &mut {name}; *place = value; 0 }}")
+            }
+            Setting::Closure => format!("{{ let value = {value}; (|| {name} = value)(); 0 }}"),
+            Setting::Macro => format!("{{ let value = {value}; assign!({name}, value); 0 }}"),
+        }
+    }
+
     fn statement(&self, text: &mut String, statement: &Expression, depth: usize) {
         let indentation = "    ".repeat(depth);
         let value = self.expression(statement, depth);
@@ -290,6 +408,12 @@ impl Renderer<'_> {
                 let label = self::label(*label);
                 format!("{{ {definition}{label}for i in {range} {block} 0 }}")
             }
+            Expression::Let(binding, value, statements, end) => {
+                let end = || self.expression(end, depth + 1);
+                let text = self.bind(binding, value, statements, depth + 1, end);
+                format!("{{\n{text}{}}}", "    ".repeat(depth))
+            }
+            Expression::Set(id, setting, value) => self.set(*id, *setting, value, depth),
             Expression::Variable => "i".to_owned(),
             Expression::Bound => "v".to_owned(),
             Expression::Propagate(value) => format!("{}?", self.operand(value, depth)),
@@ -301,7 +425,7 @@ impl Renderer<'_> {
                 let output = if *part == Part::Bound { "v" } else { "0" };
                 format!(
                     "{{ let {} = {} else {{ return {} }}; {output} }}",
-                    self::pattern(pattern),
+                    self::pattern(pattern, value),
                     self.operand(value, depth),
                     self.result(alternative, depth, true),
                 )
@@ -483,34 +607,53 @@ impl Renderer<'_> {
                 block.replacen("{\n", &start, 1)
             }
             Fallible::Stored => "r".to_owned(),
-            Fallible::Convert(conversion, value) => {
-                if matches!(conversion, Conversion::Macro | Conversion::Braces) {
-                    let renderer = Self {
-                        is_argument: true,
-                        ..*self
-                    };
-                    let value = renderer.result(value, depth, false);
-                    return match conversion {
-                        Conversion::Braces => format!("identity! {{ {value} }}"),
-                        _ => format!("identity!({value})"),
-                    };
-                }
-                let value = self.operand(value, depth);
-                let check = "if v % 2 == 0 { Ok(v) } else { Err(v) }";
-                match conversion {
-                    Conversion::Map => format!("{value}.map(|v| v + 1)"),
-                    Conversion::MapErr => format!("{value}.map_err(|v| v + 1)"),
-                    Conversion::Inspect => format!("{value}.inspect(|_| ())"),
-                    Conversion::AndThen => format!("{value}.and_then(|v| {check})"),
-                    Conversion::OrElse => format!("{value}.or_else(|v| {check})"),
-                    Conversion::Same | Conversion::Macro | Conversion::Braces => {
-                        format!("same({value})")
-                    }
-                    Conversion::Flip => format!("flip({value})"),
-                    Conversion::Hijack => format!("(&{value}).map(|v| v + 1)"),
-                }
-            }
+            Fallible::Convert(conversion, value) => self.convert(*conversion, value, depth),
             Fallible::Leave(jump) => self.expression(jump, depth),
+            Fallible::Let(binding, value, statements, end) => {
+                let end = || self.end(end, depth + 1, is_typed);
+                let text = self.bind(binding, value, statements, depth + 1, end);
+                format!("{{\n{text}{}}}", "    ".repeat(depth))
+            }
+            Fallible::Local(id, access) => self.local(*id, *access),
+            Fallible::Borrow(id) => {
+                let binding = self.binding(*id);
+                let borrow = match binding.declaration {
+                    Declaration::Borrowed => "",
+                    _ => "&",
+                };
+                format!("{borrow}{}", spell(&binding, false))
+            }
+            Fallible::Swap(id, value) => {
+                let value = self.result(value, depth, false);
+                let name = spell(&self.binding(*id), false);
+                format!("{{ let value = {value}; core::mem::replace(&mut {name}, value) }}")
+            }
+        }
+    }
+
+    fn convert(&self, conversion: Conversion, value: &Fallible, depth: usize) -> String {
+        if matches!(conversion, Conversion::Macro | Conversion::Braces) {
+            let renderer = Self {
+                is_argument: true,
+                ..*self
+            };
+            let value = renderer.result(value, depth, false);
+            return match conversion {
+                Conversion::Braces => format!("identity! {{ {value} }}"),
+                _ => format!("identity!({value})"),
+            };
+        }
+        let value = self.operand(value, depth);
+        let check = "if v % 2 == 0 { Ok(v) } else { Err(v) }";
+        match conversion {
+            Conversion::Map => format!("{value}.map(|v| v + 1)"),
+            Conversion::MapErr => format!("{value}.map_err(|v| v + 1)"),
+            Conversion::Inspect => format!("{value}.inspect(|_| ())"),
+            Conversion::AndThen => format!("{value}.and_then(|v| {check})"),
+            Conversion::OrElse => format!("{value}.or_else(|v| {check})"),
+            Conversion::Same | Conversion::Macro | Conversion::Braces => format!("same({value})"),
+            Conversion::Flip => format!("flip({value})"),
+            Conversion::Hijack => format!("(&{value}).map(|v| v + 1)"),
         }
     }
 
@@ -523,6 +666,8 @@ impl Renderer<'_> {
             | Fallible::Block(..)
             | Fallible::Early(..)
             | Fallible::Store(..)
+            | Fallible::Let(..)
+            | Fallible::Swap(..)
             | Fallible::Convert(Conversion::Braces, _)
             | Fallible::Construct(Spelled::Swapped | Spelled::SwappedLate, ..) => {
                 format!("({text})")
@@ -550,7 +695,7 @@ impl Renderer<'_> {
             if let Some(condition) = condition {
                 let _ = write!(text, "#[{}] ", CONDITIONS[*condition].0);
             }
-            text.push_str(&self::pattern(*pattern));
+            text.push_str(&self::pattern(*pattern, value));
             if let Some(guard) = guard {
                 let _ = write!(text, " if n({}) > 0", self.expression(guard, depth));
             }
@@ -576,10 +721,16 @@ impl Renderer<'_> {
                 format!("let Some(_) = positive({})", self.expression(value, depth))
             }
             Condition::Matches(pattern, value) => {
-                let value = self.operand(value, depth);
-                format!("let {} = {value}", self::pattern(*pattern))
+                let pattern = self::pattern(*pattern, value);
+                format!("let {pattern} = {}", self.operand(value, depth))
             }
-            Condition::Succeeds(value) => format!("{}.is_ok()", self.operand(value, depth)),
+            Condition::Succeeds(value) => format!("{}.is_ok()", self.receiver(value, depth)),
+            Condition::Fails(value) => format!("{}.is_err()", self.receiver(value, depth)),
+            Condition::Test(is_absolute, pattern, value) => {
+                let path = if *is_absolute { "::core::" } else { "" };
+                let pattern = self::pattern(*pattern, value);
+                format!("{path}matches!({}, {pattern})", self.operand(value, depth))
+            }
             Condition::Not(condition) => format!("!({})", self.condition(condition, depth)),
             Condition::And(left, right) => format!(
                 "{} && {}",
@@ -663,7 +814,26 @@ fn variant(spelled: Spelled, is_success: bool) -> String {
     }
 }
 
-fn pattern(pattern: Pattern) -> String {
+/// Writes the name of a variable for a result.
+fn spell(binding: &Binding, is_raw: bool) -> String {
+    let names = ["first", "second", "third", "fourth", "fifth", "sixth"];
+    let prefix = if is_raw { "r#" } else { "" };
+    match names.get(usize::from(binding.name)) {
+        Some(name) => format!("{prefix}{name}"),
+        None => format!("{prefix}result{}", binding.name),
+    }
+}
+
+/// Writes a pattern for this value, which can be a reference.
+fn pattern(pattern: Pattern, value: &Fallible) -> String {
+    let text = value_pattern(pattern);
+    match value {
+        Fallible::Borrow(_) => format!("&({text})"),
+        _ => text,
+    }
+}
+
+fn value_pattern(pattern: Pattern) -> String {
     match pattern {
         Pattern::Variant(spelled, is_success, part, has_name) => {
             let name = if has_name { "mut r @ " } else { "" };

@@ -50,12 +50,12 @@ impl Subject {
 
     /// Generates a program, and a contract that is usually violated.
     ///
-    /// In [`Dialect::Outcomes`], most contracts depend on the outcome.
+    /// If the dialect has outcomes, most contracts depend on them.
     #[must_use]
     pub fn draw(tc: &TestCase, dialect: Dialect) -> Self {
         let program = program::draw(tc, dialect, 3, 2);
         let executions = explore(&program, program.functions.len() - 1);
-        if dialect != Dialect::Outcomes {
+        if !dialect.has_outcomes() {
             let contract = Contract::draw(tc, &program, &executions.all);
             return Self::new(program, contract);
         }

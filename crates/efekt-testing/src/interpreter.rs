@@ -8,8 +8,9 @@ use std::fmt::Write as _;
 use crate::Program;
 use crate::contract::{Contract, Notation};
 use crate::program::{
-    Arm, CONDITIONS, Combination, Condition, Conversion, Expression, Fallible, Handling, Hidden,
-    LABELS, Operation, Pair, Part, Pattern, Range, Spelled, Spelling, Target, Wrapper,
+    Access, Arm, Binding, CONDITIONS, Combination, Condition, Conversion, Declaration, Expression,
+    Fallible, Handling, Hidden, LABELS, Operation, Pair, Part, Pattern, Range, Spelled, Spelling,
+    Target, Wrapper,
 };
 
 /// How an execution ends.
@@ -168,6 +169,15 @@ impl Random {
 
 struct Panicked;
 
+/// A variable for a result.
+#[derive(Clone, Copy)]
+struct Local {
+    id: usize,
+    result: Result<i64, i64>,
+    /// Whether nothing can change the variable, so that its outcome is always the same.
+    is_constant: bool,
+}
+
 /// Why the evaluation of an expression ends without a value.
 enum Jump {
     Break(Option<u8>, i64),
@@ -200,6 +210,8 @@ struct Machine<'a> {
     values: Vec<i64>,
     /// The results that are stored around the current expression.
     results: Vec<Result<i64, i64>>,
+    /// The variables around the current expression.
+    locals: Vec<Local>,
     ignorance: Ignorance,
     /// The contracts of the functions, if [`Ignorance::calls`] is set.
     contracts: &'a [Contract],
@@ -216,6 +228,7 @@ impl<'a> Machine<'a> {
             variables: Vec::new(),
             values: Vec::new(),
             results: Vec::new(),
+            locals: Vec::new(),
             ignorance: Ignorance::default(),
             contracts: &[],
         }
@@ -305,6 +318,7 @@ impl<'a> Machine<'a> {
         let variables = std::mem::take(&mut self.variables);
         let values = std::mem::take(&mut self.values);
         let results = std::mem::take(&mut self.results);
+        let locals = std::mem::take(&mut self.locals);
         let result = self.statements(&self.program.functions[function], &mut total);
         let result = result.and_then(|()| match self.program.result(function) {
             Some(result) => self.resolve(result, &mut total),
@@ -313,6 +327,7 @@ impl<'a> Machine<'a> {
         self.variables = variables;
         self.values = values;
         self.results = results;
+        self.locals = locals;
         match result {
             Ok(result) | Err(Jump::Return(result)) => Ok(result),
             Err(Jump::Panic) => Err(Panicked),
@@ -352,6 +367,61 @@ impl<'a> Machine<'a> {
         } else {
             result
         }
+    }
+
+    fn convert(&mut self, conversion: Conversion, result: Result<i64, i64>) -> Result<i64, i64> {
+        let check = |value: i64| {
+            if value % 2 == 0 {
+                Ok(value)
+            } else {
+                Err(value)
+            }
+        };
+        match conversion {
+            Conversion::Map => result.map(|value| value + 1),
+            Conversion::MapErr => result.map_err(|error| error + 1),
+            Conversion::Inspect => result,
+            Conversion::AndThen => self.doubt(result.and_then(check)),
+            Conversion::OrElse => self.doubt(result.or_else(check)),
+            Conversion::Same | Conversion::Macro | Conversion::Braces => self.doubt(result),
+            Conversion::Flip | Conversion::Hijack => self.doubt(flip(result)),
+        }
+    }
+
+    /// The variable with this identity.
+    fn local(&mut self, id: usize) -> &mut Local {
+        let mut locals = self.locals.iter_mut();
+        let local = locals.rfind(|local| local.id == id);
+        local.expect("the generator only refers to variables that exist")
+    }
+
+    /// Evaluates what follows the introduction of a variable.
+    fn bind<V>(
+        &mut self,
+        binding: &Binding,
+        result: Result<i64, i64>,
+        statements: &[Expression],
+        total: &mut i64,
+        evaluate: impl FnOnce(&mut Self, &mut i64) -> Result<V, Jump>,
+    ) -> Result<V, Jump> {
+        let is_flipped = binding
+            .flipped
+            .is_some_and(|condition| CONDITIONS[condition].1);
+        let is_followed = matches!(
+            binding.declaration,
+            Declaration::Plain | Declaration::Typed | Declaration::Borrowed
+        );
+        let depth = self.locals.len();
+        self.locals.push(Local {
+            id: binding.id,
+            result: if is_flipped { flip(result) } else { result },
+            is_constant: is_followed && binding.flipped.is_none(),
+        });
+        let value = self
+            .statements(statements, total)
+            .and_then(|()| evaluate(self, total));
+        self.locals.truncate(depth);
+        value
     }
 
     /// Evaluates an expression whose value is a `Result`.
@@ -411,27 +481,35 @@ impl<'a> Machine<'a> {
             }
             Fallible::Convert(conversion, value) => {
                 let result = self.resolve(value, total)?;
-                let check = |value: i64| {
-                    if value % 2 == 0 {
-                        Ok(value)
-                    } else {
-                        Err(value)
-                    }
-                };
-                Ok(match conversion {
-                    Conversion::Map => result.map(|value| value + 1),
-                    Conversion::MapErr => result.map_err(|error| error + 1),
-                    Conversion::Inspect => result,
-                    Conversion::AndThen => self.doubt(result.and_then(check)),
-                    Conversion::OrElse => self.doubt(result.or_else(check)),
-                    Conversion::Same | Conversion::Macro | Conversion::Braces => self.doubt(result),
-                    Conversion::Flip | Conversion::Hijack => self.doubt(flip(result)),
-                })
+                Ok(self.convert(*conversion, result))
             }
             Fallible::Leave(jump) => match self.evaluate(jump, total) {
                 Err(jump) => Err(jump),
                 Ok(_) => unreachable!("the generator only uses expressions without a value"),
             },
+            Fallible::Let(binding, result, statements, value) => {
+                let result = self.resolve(result, total)?;
+                self.bind(binding, result, statements, total, |machine, total| {
+                    machine.resolve(value, total)
+                })
+            }
+            Fallible::Local(id, Access::Closure | Access::Tuple) => {
+                let result = self.local(*id).result;
+                Ok(self.doubt(result))
+            }
+            Fallible::Local(id, _) | Fallible::Borrow(id) => {
+                let local = *self.local(*id);
+                Ok(if local.is_constant {
+                    local.result
+                } else {
+                    self.doubt(local.result)
+                })
+            }
+            Fallible::Swap(id, value) => {
+                let value = self.resolve(value, total)?;
+                let result = std::mem::replace(&mut self.local(*id).result, value);
+                Ok(self.doubt(result))
+            }
         }
     }
 
@@ -647,6 +725,17 @@ impl<'a> Machine<'a> {
                 let alternative = self.resolve(alternative, total)?;
                 Err(Jump::Return(alternative))
             }
+            Expression::Let(binding, result, statements, value) => {
+                let result = self.resolve(result, total)?;
+                self.bind(binding, result, statements, total, |machine, total| {
+                    machine.evaluate(value, total)
+                })
+            }
+            Expression::Set(id, _, value) => {
+                let result = self.resolve(value, total)?;
+                self.local(*id).result = result;
+                Ok(0)
+            }
             Expression::Replace(value) => {
                 let result = self.resolve(value, total)?;
                 if let Some(stored) = self.results.last_mut() {
@@ -752,7 +841,20 @@ impl<'a> Machine<'a> {
             }
             Condition::Succeeds(value) => {
                 let result = self.resolve(value, total)?;
-                Ok(self.test(result.is_ok()))
+                Ok(self.inspect(value, result.is_ok()))
+            }
+            Condition::Fails(value) => {
+                let result = self.resolve(value, total)?;
+                Ok(self.inspect(value, result.is_err()))
+            }
+            Condition::Test(is_absolute, pattern, value) => {
+                let result = self.resolve(value, total)?;
+                let is_match = self.matches(*pattern, result);
+                Ok(if *is_absolute {
+                    is_match
+                } else {
+                    self.test(is_match)
+                })
             }
             Condition::Not(condition) => Ok(!self.is_met(condition, total)?),
             Condition::And(left, right) => {
@@ -761,6 +863,16 @@ impl<'a> Machine<'a> {
             Condition::Or(left, right) => {
                 Ok(self.is_met(left, total)? || self.is_met(right, total)?)
             }
+        }
+    }
+
+    /// The result of a method such as `is_ok`, which tells something only about a variable.
+    fn inspect(&mut self, value: &Fallible, result: bool) -> bool {
+        let is_variable = matches!(value, Fallible::Local(..) | Fallible::Borrow(_));
+        if is_variable && self.knows_names() {
+            result
+        } else {
+            self.test(result)
         }
     }
 

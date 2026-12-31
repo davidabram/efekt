@@ -6,7 +6,7 @@ use efekt_testing::contract::{Contract, Notation};
 use efekt_testing::interpreter::{Execution, explore};
 use efekt_testing::precision::{Report, digest};
 use efekt_testing::profile::settings;
-use efekt_testing::program::{self, Dialect};
+use efekt_testing::program::{self, Dialect, TOPICS, Topic};
 use efekt_testing::render::Form;
 use efekt_testing::search;
 use efekt_testing::subject::{UNLIMITED, compiler};
@@ -30,6 +30,14 @@ fn the_interpreter_agrees_about_results() {
     agree(|_| Dialect::Outcomes);
 }
 
+#[test]
+fn the_interpreter_agrees_about_variables() {
+    agree(|tc| {
+        let index = gs::integers::<usize>().min_value(0);
+        Dialect::Locals(TOPICS[tc.draw_silent(index.max_value(TOPICS.len() - 1))])
+    });
+}
+
 /// Contracts that differ for each outcome, so that the functions contain everything that checks them.
 fn with_outcomes(program: Program) -> Subject {
     let contract = Contract {
@@ -49,7 +57,7 @@ fn agree(dialect: impl Fn(&TestCase) -> Dialect) {
     let draw = |tc: &TestCase| {
         let dialect = dialect(tc);
         let program = program::draw(tc, dialect, 3, 3);
-        if dialect == Dialect::Outcomes {
+        if dialect.has_outcomes() {
             with_outcomes(program)
         } else {
             Subject::new(program, UNLIMITED)
@@ -138,9 +146,9 @@ fn mistake((subject, decision): &(Subject, Decision)) -> Option<String> {
 }
 
 /// The central property: a contract that an execution violates does not compile.
-fn verify(dialect: Dialect) -> Report {
+fn verify(dialect: Dialect, cases: u64) -> Report {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
-    let settings = || settings(2_000, 20_000, 200_000);
+    let settings = || settings(cases, cases * 10, cases * 100);
     let draw = |tc: &TestCase| Subject::draw(tc, dialect);
     let drawn = search::collect(settings(), draw);
     let checked = check(&compiler, drawn.clone());
@@ -160,15 +168,55 @@ fn verify(dialect: Dialect) -> Report {
 /// These programs are always the same, so that versions of the compiler can be compared.
 #[test]
 fn no_contract_that_an_execution_violates_is_accepted() {
-    verify(Dialect::Original);
+    verify(Dialect::Original, 2_000);
 }
 
 #[test]
 fn no_contract_of_a_larger_language_is_accepted_by_mistake() {
-    verify(Dialect::Extended);
+    verify(Dialect::Extended, 2_000);
 }
 
 #[test]
 fn no_contract_for_an_outcome_is_accepted_by_mistake() {
-    verify(Dialect::Outcomes);
+    verify(Dialect::Outcomes, 2_000);
+}
+
+/// Each topic is measured on its own, because the compiler follows some of them better than others.
+mod no_contract_is_accepted_by_mistake {
+    use super::{Dialect, Topic, verify};
+
+    #[test]
+    fn if_a_variable_is_forwarded() {
+        verify(Dialect::Locals(Topic::Forwarding), 500);
+    }
+
+    #[test]
+    fn if_several_outcomes_are_unknown() {
+        verify(Dialect::Locals(Topic::Pending), 500);
+    }
+
+    #[test]
+    fn if_variables_share_names() {
+        verify(Dialect::Locals(Topic::Names), 500);
+    }
+
+    #[test]
+    fn if_operations_precede_an_inspection() {
+        verify(Dialect::Locals(Topic::Intervening), 500);
+    }
+
+    #[test]
+    fn if_loops_contain_variables() {
+        verify(Dialect::Locals(Topic::Loops), 500);
+    }
+
+    #[test]
+    fn if_variables_change() {
+        verify(Dialect::Locals(Topic::Invalid), 500);
+    }
+
+    #[test]
+    fn if_variables_are_anywhere() {
+        verify(Dialect::Locals(Topic::Mixed), 500);
+    }
 }

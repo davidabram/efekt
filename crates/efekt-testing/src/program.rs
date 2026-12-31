@@ -3,7 +3,12 @@
 //! The generator builds only programs that the compiler accepts without a contract, so nothing has to
 //! be filtered. Its first choice is always the simplest one, which is what Hegel shrinks towards.
 
+mod locals;
+
 use hegel::{TestCase, generators as gs};
+
+use self::locals::Variable;
+pub use self::locals::{TOPICS, Topic};
 
 /// The number of labels.
 pub const LABELS: usize = 4;
@@ -346,6 +351,75 @@ pub const CONVERSIONS: [Conversion; 10] = [
     Conversion::Hijack,
 ];
 
+/// How a statement introduces a variable for a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Declaration {
+    /// `let name = ..;`
+    Plain,
+    /// `let name: Result<i64, i64> = ..;`
+    Typed,
+    /// `let name = &..;`
+    Borrowed,
+    /// `let mut name = ..;`
+    Mutable,
+    /// `let name: Result<i64, i64>; name = ..;`
+    Late,
+    /// `let (name, _) = (.., 0);`
+    Tuple,
+}
+
+/// A variable for a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    /// What identifies the variable. The interpreter knows no names.
+    pub id: usize,
+    /// Which name it has. Several variables can have the same one, even in the same block.
+    pub name: u8,
+    /// Whether the name is written as a raw identifier where the variable is introduced.
+    pub is_raw: bool,
+    /// How it is introduced.
+    pub declaration: Declaration,
+    /// Whether the statement belongs to the block around it, instead of a block of its own.
+    pub is_flat: bool,
+    /// An attribute from [`CONDITIONS`] of another variable with the same name, which directly follows
+    /// and has the other outcome.
+    pub flipped: Option<usize>,
+}
+
+/// How an expression refers to a variable for a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// `name`
+    Plain,
+    /// `r#name`
+    Raw,
+    /// `(name)`
+    Parentheses,
+    /// `{ name }`
+    Block,
+    /// `*&name`
+    Dereference,
+    /// `(|| name)()`
+    Closure,
+    /// `(name, 0).0`
+    Tuple,
+}
+
+/// How a statement changes a variable for a result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// `name = ..;`
+    Assignment,
+    /// `(name, _) = (.., 0);`
+    Pattern,
+    /// `*&mut name = ..;`
+    Reference,
+    /// `(|| name = ..)();`
+    Closure,
+    /// `assign!(name, ..);`
+    Macro,
+}
+
 /// An expression whose value is a `Result`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fallible {
@@ -375,15 +449,27 @@ pub enum Fallible {
     Convert(Conversion, Box<Self>),
     /// An expression that never has a value.
     Leave(Box<Expression>),
+    /// `let name = ..;`, statements and a value.
+    Let(Binding, Box<Self>, Vec<Expression>, Box<Self>),
+    /// The variable with this identity.
+    Local(usize, Access),
+    /// `&name`, which only a pattern can use.
+    Borrow(usize),
+    /// `mem::replace(&mut name, ..)`
+    Swap(usize, Box<Self>),
 }
 
 impl Fallible {
     /// The numbers in this expression.
     pub fn parts(&mut self) -> Vec<&mut Expression> {
         match self {
-            Self::Operate(_) | Self::Call(_) | Self::Combine(..) | Self::Pass(_) | Self::Stored => {
-                Vec::new()
-            }
+            Self::Operate(_)
+            | Self::Call(_)
+            | Self::Combine(..)
+            | Self::Pass(_)
+            | Self::Stored
+            | Self::Local(..)
+            | Self::Borrow(_) => Vec::new(),
             Self::Construct(_, _, value) | Self::Leave(value) => vec![value],
             Self::Match(value, arms) => {
                 let mut parts = value.parts();
@@ -398,12 +484,46 @@ impl Fallible {
                 parts.chain(then.parts()).chain(otherwise.parts()).collect()
             }
             Self::Block(statements, value) => statements.iter_mut().chain(value.parts()).collect(),
-            Self::Store(result, statements, value) => {
+            Self::Store(result, statements, value) | Self::Let(_, result, statements, value) => {
                 let parts = result.parts().into_iter();
                 parts.chain(statements).chain(value.parts()).collect()
             }
-            Self::Convert(_, value) => value.parts(),
+            Self::Convert(_, value) | Self::Swap(_, value) => value.parts(),
         }
+    }
+
+    /// The results that are parts of this one, without the results in its numbers.
+    fn inner(&mut self) -> Vec<&mut Self> {
+        match self {
+            Self::Operate(_)
+            | Self::Call(_)
+            | Self::Combine(..)
+            | Self::Pass(_)
+            | Self::Construct(..)
+            | Self::Leave(_)
+            | Self::Stored
+            | Self::Local(..)
+            | Self::Borrow(_) => Vec::new(),
+            Self::Match(value, arms) => {
+                let arms = arms.iter_mut().map(|arm| &mut arm.body);
+                [&mut **value].into_iter().chain(arms).collect()
+            }
+            Self::If(condition, then, otherwise) | Self::Early(condition, then, otherwise) => {
+                let branches = [&mut **then, &mut **otherwise];
+                condition.inner().into_iter().chain(branches).collect()
+            }
+            Self::Block(_, value) | Self::Convert(_, value) | Self::Swap(_, value) => vec![value],
+            Self::Store(result, _, value) | Self::Let(_, result, _, value) => vec![result, value],
+        }
+    }
+
+    /// Applies a function to the results that are parts of this one, their parts and so on, and to
+    /// itself. The results in its numbers are left out.
+    pub fn visit(&mut self, visitor: &mut impl FnMut(&mut Self)) {
+        for part in self.inner() {
+            part.visit(visitor);
+        }
+        visitor(self);
     }
 
     /// The results in this expression, and itself.
@@ -419,8 +539,10 @@ impl Fallible {
                 results.extend(then.results());
                 results.extend(otherwise.results());
             }
-            Self::Block(_, value) | Self::Convert(_, value) => results.extend(value.results()),
-            Self::Store(result, _, value) => {
+            Self::Block(_, value) | Self::Convert(_, value) | Self::Swap(_, value) => {
+                results.extend(value.results());
+            }
+            Self::Store(result, _, value) | Self::Let(_, result, _, value) => {
                 results.extend(result.results());
                 results.extend(value.results());
             }
@@ -445,6 +567,10 @@ pub enum Condition {
     Matches(Pattern, Fallible),
     /// `.is_ok()`
     Succeeds(Fallible),
+    /// `.is_err()`
+    Fails(Fallible),
+    /// `matches!(..)`, with the path of the macro if the flag is set.
+    Test(bool, Pattern, Fallible),
     /// `!`
     Not(Box<Self>),
     /// `&&`
@@ -459,7 +585,10 @@ impl Condition {
         match self {
             Self::Decide | Self::Known(_) => Vec::new(),
             Self::Positive(value) | Self::Let(value) => vec![value],
-            Self::Matches(_, value) | Self::Succeeds(value) => value.parts(),
+            Self::Matches(_, value)
+            | Self::Succeeds(value)
+            | Self::Fails(value)
+            | Self::Test(_, _, value) => value.parts(),
             Self::Not(condition) => condition.parts(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.parts().into_iter().chain(right.parts()).collect()
@@ -467,10 +596,27 @@ impl Condition {
         }
     }
 
+    fn inner(&mut self) -> Vec<&mut Fallible> {
+        match self {
+            Self::Decide | Self::Known(_) | Self::Positive(_) | Self::Let(_) => Vec::new(),
+            Self::Matches(_, value)
+            | Self::Succeeds(value)
+            | Self::Fails(value)
+            | Self::Test(_, _, value) => vec![value],
+            Self::Not(condition) => condition.inner(),
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.inner().into_iter().chain(right.inner()).collect()
+            }
+        }
+    }
+
     fn results(&self) -> Vec<&Fallible> {
         match self {
             Self::Decide | Self::Known(_) | Self::Positive(_) | Self::Let(_) => Vec::new(),
-            Self::Matches(_, value) | Self::Succeeds(value) => value.results(),
+            Self::Matches(_, value)
+            | Self::Succeeds(value)
+            | Self::Fails(value)
+            | Self::Test(_, _, value) => value.results(),
             Self::Not(condition) => condition.results(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.results().into_iter().chain(right.results()).collect()
@@ -558,6 +704,10 @@ pub enum Expression {
     Replace(Box<Fallible>),
     /// `v`, the value that the innermost pattern with this name binds.
     Bound,
+    /// `let name = ..;`, statements and a value.
+    Let(Binding, Box<Fallible>, Vec<Self>, Box<Self>),
+    /// Changes the variable with this identity.
+    Set(usize, Setting, Box<Fallible>),
 }
 
 impl Expression {
@@ -579,7 +729,12 @@ impl Expression {
             Self::Propagate(value)
             | Self::Ignore(value)
             | Self::Exit(value)
-            | Self::Replace(value) => value.parts(),
+            | Self::Replace(value)
+            | Self::Set(_, _, value) => value.parts(),
+            Self::Let(_, result, statements, value) => {
+                let parts = result.parts().into_iter().chain(statements);
+                parts.chain([&mut **value]).collect()
+            }
             Self::Judge(value, arms) => {
                 let mut parts = value.parts();
                 for Arm { guard, body, .. } in arms {
@@ -634,6 +789,22 @@ impl Expression {
         visitor(self);
     }
 
+    /// The results that belong directly to this expression.
+    pub fn inner(&mut self) -> Vec<&mut Fallible> {
+        match self {
+            Self::Propagate(value)
+            | Self::Ignore(value)
+            | Self::Exit(value)
+            | Self::Replace(value)
+            | Self::Set(_, _, value)
+            | Self::Let(_, value, ..)
+            | Self::Judge(value, _) => vec![value],
+            Self::Require(_, _, _, value, alternative) => vec![value, alternative],
+            Self::Branch(condition, ..) | Self::Repeat(_, condition, _) => condition.inner(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The results that belong to this expression, but not to one of its parts.
     fn results(&self) -> Vec<&Fallible> {
         match self {
@@ -641,6 +812,8 @@ impl Expression {
             | Self::Ignore(value)
             | Self::Exit(value)
             | Self::Replace(value)
+            | Self::Set(_, _, value)
+            | Self::Let(_, value, ..)
             | Self::Judge(value, _) => value.results(),
             Self::Require(_, _, _, value, alternative) => {
                 let results = value.results().into_iter();
@@ -709,6 +882,18 @@ impl Program {
             for part in result.parts() {
                 part.visit(visitor);
             }
+        }
+    }
+
+    /// Applies a function to all results.
+    pub fn visit_results(&mut self, visitor: &mut impl FnMut(&mut Fallible)) {
+        self.visit(&mut |expression| {
+            for result in expression.inner() {
+                result.visit(visitor);
+            }
+        });
+        for result in self.results.iter_mut().flatten() {
+            result.visit(visitor);
         }
     }
 
@@ -798,6 +983,16 @@ pub enum Dialect {
     /// The same, with expressions that have a `Result` as their value. A function can return any of
     /// them.
     Outcomes,
+    /// The same, with variables for results.
+    Locals(Topic),
+}
+
+impl Dialect {
+    /// Whether most contracts depend on the outcome.
+    #[must_use]
+    pub fn has_outcomes(self) -> bool {
+        matches!(self, Self::Outcomes | Self::Locals(_))
+    }
 }
 
 /// Where an expression appears.
@@ -822,6 +1017,8 @@ struct Context {
     has_value: bool,
     /// Whether there is a stored result.
     has_result: bool,
+    /// The variables for results.
+    locals: Vec<Variable>,
 }
 
 impl Context {
@@ -891,7 +1088,11 @@ pub fn draw(tc: &TestCase, dialect: Dialect, largest: usize, depth: u8) -> Progr
             has_variable: false,
             has_value: false,
             has_result: false,
+            locals: Vec::new(),
         };
+        if let Dialect::Locals(topic) = dialect {
+            return locals::function(tc, &context, topic);
+        }
         let statements = body(tc, &context, if is_focused { 2 } else { largest });
         let has_result = dialect == Dialect::Outcomes && number(tc, 3) > 0;
         (statements, has_result.then(|| fallible(tc, &context, true)))
@@ -900,7 +1101,7 @@ pub fn draw(tc: &TestCase, dialect: Dialect, largest: usize, depth: u8) -> Progr
     let is_reversed = flag(tc);
     let parameters = match dialect {
         Dialect::Original => Vec::new(),
-        Dialect::Extended | Dialect::Outcomes => {
+        Dialect::Extended | Dialect::Outcomes | Dialect::Locals(_) => {
             let functions = functions.iter();
             functions.map(|_| choose(tc, &PARAMETERS)).collect()
         }
@@ -951,9 +1152,14 @@ fn expression(tc: &TestCase, context: &Context) -> Expression {
 }
 
 fn alternative(tc: &TestCase, context: &Context) -> Expression {
+    if matches!(context.dialect, Dialect::Locals(_))
+        && let Some(expression) = locals::expression(tc, context)
+    {
+        return expression;
+    }
     match context.dialect {
         Dialect::Extended if flag(tc) => extension(tc, context),
-        Dialect::Outcomes => match number(tc, 4) {
+        Dialect::Outcomes | Dialect::Locals(_) => match number(tc, 4) {
             0..=2 => consumer(tc, context),
             3 => extension(tc, context),
             _ => original(tc, context),
@@ -1160,6 +1366,7 @@ fn arms<T>(
         let guard = has_guard.then(|| {
             let mut inner = inner.clone();
             inner.has_result = false;
+            inner.locals.iter_mut().for_each(Variable::freeze);
             if number(tc, 2) == 2 {
                 operand(tc, &inner)
             } else {
@@ -1187,6 +1394,11 @@ fn fallible(tc: &TestCase, context: &Context, is_returned: bool) -> Fallible {
 }
 
 fn result(tc: &TestCase, context: &Context, is_returned: bool, can_leave: bool) -> Fallible {
+    if matches!(context.dialect, Dialect::Locals(_))
+        && let Some(result) = locals::result(tc, context)
+    {
+        return result;
+    }
     let has_functions = context.functions > 0;
     let mut inner = context.clone();
     inner.depth = inner.depth.saturating_sub(1);
@@ -1329,8 +1541,13 @@ fn range(tc: &TestCase, context: &Context) -> Range {
 
 fn condition(tc: &TestCase, context: &Context, depth: u8, allows_let: bool) -> Condition {
     let part = |allows_let| Box::new(condition(tc, context, depth - 1, allows_let));
-    if context.dialect == Dialect::Outcomes && number(tc, 3) == 0 {
+    if context.dialect.has_outcomes() && number(tc, 3) == 0 {
         return outcome_condition(tc, context, allows_let);
+    }
+    if matches!(context.dialect, Dialect::Locals(_))
+        && let Some(condition) = locals::condition(tc, context, allows_let)
+    {
+        return condition;
     }
     match number(tc, if depth == 0 { 5 } else { 9 }) {
         0 => Condition::Decide,
