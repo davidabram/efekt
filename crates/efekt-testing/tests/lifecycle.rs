@@ -29,6 +29,10 @@ enum Plan {
     AndThen(Box<Self>, Box<Self>),
     OrElse(Box<Self>, Box<Self>),
     Zip(Box<Self>, Box<Self>),
+    /// Performs three steps, or fewer if one of them fails.
+    Batch(u8, [Result<u8, u8>; 3]),
+    /// Performs up to three steps, until one of them succeeds.
+    Retry(u8, [Result<u8, u8>; 3]),
 }
 
 /// What an effect did.
@@ -95,6 +99,30 @@ async fn step(waits: u8, result: Result<u8, u8>) -> Result<u8, u8> {
     env.steps().step(waits, result).await
 }
 
+/// Whether an error can happen before the last step depends on the outcome.
+#[effect]
+#[requires(Steps)]
+#[effects(on_ok(Performs = exactly(3)), on_err(Performs = between(1, 3)))]
+async fn batch(waits: u8, results: [Result<u8, u8>; 3]) -> Result<u8, u8> {
+    let mut sum = 0;
+    for index in 0..3 {
+        sum += step(waits, results[index]).await?;
+    }
+    Ok(sum)
+}
+
+#[effect]
+#[requires(Steps)]
+#[effects(on_ok(Performs = between(1, 3)), on_err(Performs = exactly(3)))]
+async fn retry(waits: u8, results: [Result<u8, u8>; 3]) -> Result<u8, u8> {
+    for index in 0..2 {
+        if let Ok(value) = step(waits, results[index]).await {
+            return Ok(value);
+        }
+    }
+    step(waits, results[2]).await
+}
+
 /// Prepares an effect, and starts to drive it. This must not do anything yet.
 fn prepare(plan: Plan, world: Rc<World>) -> Execution {
     let part = |plan: Box<Plan>| {
@@ -103,6 +131,12 @@ fn prepare(plan: Plan, world: Rc<World>) -> Execution {
     match plan {
         Plan::Step(waits, result) => {
             Box::pin(async move { step(waits, result).run_with(&*world).await })
+        }
+        Plan::Batch(waits, results) => {
+            Box::pin(async move { batch(waits, results).run_with(&*world).await })
+        }
+        Plan::Retry(waits, results) => {
+            Box::pin(async move { retry(waits, results).run_with(&*world).await })
         }
         Plan::Closure(result) => {
             let recorder = world.clone();
@@ -151,15 +185,18 @@ impl Plan {
             }
         };
         let part = || Box::new(Self::draw(tc, depth - 1));
-        match number(if depth == 0 { 3 } else { 11 }) {
+        let results = || [result(), result(), result()];
+        match number(if depth == 0 { 5 } else { 13 }) {
             0 | 1 => Self::Step(number(2), result()),
             2 => Self::Closure(result()),
             3 => Self::Done(result()),
-            4 => Self::Function(part()),
-            5 => Self::Map(part()),
-            6 => Self::MapErr(part()),
-            7 | 8 => Self::AndThen(part(), part()),
-            9 | 10 => Self::OrElse(part(), part()),
+            4 => Self::Batch(number(2), results()),
+            5 => Self::Retry(number(2), results()),
+            6 => Self::Function(part()),
+            7 => Self::Map(part()),
+            8 => Self::MapErr(part()),
+            9 | 10 => Self::AndThen(part(), part()),
+            11 | 12 => Self::OrElse(part(), part()),
             _ => Self::Zip(part(), part()),
         }
     }
@@ -173,12 +210,22 @@ impl Plan {
                 events.push(event);
             }
         };
+        let step = |polls: &mut Vec<Vec<Event>>, waits: u8, result| {
+            add(polls, Event::Start);
+            polls.extend((0..waits).map(|_| Vec::new()));
+            add(polls, Event::End);
+            result
+        };
         match self {
-            Self::Step(waits, result) => {
-                add(polls, Event::Start);
-                polls.extend((0..*waits).map(|_| Vec::new()));
-                add(polls, Event::End);
-                *result
+            Self::Step(waits, result) => step(polls, *waits, *result),
+            Self::Batch(waits, results) => {
+                let results = results.iter();
+                results.map(|result| step(polls, *waits, *result)).sum()
+            }
+            Self::Retry(waits, [first, second, third]) => {
+                let result = step(polls, *waits, *first);
+                let result = result.or_else(|_| step(polls, *waits, *second));
+                result.or_else(|_| step(polls, *waits, *third))
             }
             Self::Closure(result) => {
                 add(polls, Event::Start);

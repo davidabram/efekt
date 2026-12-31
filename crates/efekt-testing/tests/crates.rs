@@ -81,13 +81,22 @@ fn mistake(subject: &Subject, decisions: &Decisions) -> Option<String> {
 
 #[test]
 fn a_contract_means_the_same_in_another_crate() {
+    compare(Dialect::Extended);
+}
+
+#[test]
+fn a_contract_for_an_outcome_means_the_same_in_another_crate() {
+    compare(Dialect::Outcomes);
+}
+
+fn compare(dialect: Dialect) {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let settings = || settings(400, 4_000, 40_000);
     let examine = |subjects: &[Subject]| {
         let decisions = in_batches(BATCH, subjects, |subjects| check(&compiler, subjects));
         decisions.unwrap_or_else(|failure| panic!("{failure}"))
     };
-    let draw = |tc: &TestCase| Subject::draw(tc, Dialect::Extended);
+    let draw = |tc: &TestCase| Subject::draw(tc, dialect);
     let subjects = search::collect(settings(), draw);
     let decisions = examine(&subjects);
     let count = |is_accepted| {
@@ -96,7 +105,11 @@ fn a_contract_means_the_same_in_another_crate() {
             .filter(|[_, apart]| apart.is_none() == is_accepted)
             .count()
     };
-    println!("{} accepted, {} rejected", count(true), count(false));
+    println!(
+        "{dialect:?}: {} accepted, {} rejected",
+        count(true),
+        count(false)
+    );
     let failures = subjects.iter().zip(&decisions);
     let failures = failures.map(|(subject, decisions)| mistake(subject, decisions));
     let known: Vec<_> = subjects.iter().cloned().zip(failures).collect();

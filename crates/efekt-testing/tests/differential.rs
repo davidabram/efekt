@@ -1,6 +1,8 @@
 //! Compares what the compiler accepts with what programs do.
 
+use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
+use efekt_testing::contract::{Contract, Notation};
 use efekt_testing::interpreter::{Execution, explore};
 use efekt_testing::precision::{Report, digest};
 use efekt_testing::profile::settings;
@@ -28,32 +30,61 @@ fn the_interpreter_agrees_about_results() {
     agree(|_| Dialect::Outcomes);
 }
 
+/// Contracts that differ for each outcome, so that the functions contain everything that checks them.
+fn with_outcomes(program: Program) -> Subject {
+    let contract = Contract {
+        notation: Notation::Split,
+        ..UNLIMITED
+    };
+    Subject::with_notation(program, contract, |_| Notation::Split)
+}
+
 /// Compares the outcome, the effects and the places where an execution waits.
+///
+/// A contract must not change them, so the programs that the compiler accepts with one also run.
 fn agree(dialect: impl Fn(&TestCase) -> Dialect) {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
-    let forms = [Form::Plain, Form::Ungraded];
+    let forms = [Form::Plain, Form::Ungraded, Form::Graded];
     let settings = || settings(480, 4_800, 24_000);
     let draw = |tc: &TestCase| {
         let dialect = dialect(tc);
-        Subject::new(program::draw(tc, dialect, 3, 3), UNLIMITED)
+        let program = program::draw(tc, dialect, 3, 3);
+        if dialect == Dialect::Outcomes {
+            with_outcomes(program)
+        } else {
+            Subject::new(program, UNLIMITED)
+        }
+    };
+    let run = |subjects: &[Subject], forms: &[Form]| {
+        let results = compiler.run(subjects, forms);
+        results.unwrap_or_else(|failure| panic!("{failure}"))
     };
     let examine = |subjects: &[Subject]| {
-        let results = compiler
-            .run(subjects, &forms)
-            .unwrap_or_else(|failure| panic!("{failure}"));
-        let results = subjects.iter().zip(results).map(|(subject, results)| {
-            let executions = explore(&subject.program, subject.program.functions.len() - 1);
-            let expected: Vec<_> = executions.all.iter().map(Execution::describe).collect();
-            let wrong = forms
-                .iter()
-                .zip(results)
-                .find(|(_, actual)| *actual != expected);
-            wrong.map(|(form, actual)| {
-                let source = subject.source();
-                format!("{source}\nexpected: {expected:?}\n{form:?}: {actual:?}")
-            })
-        });
-        results.collect::<Vec<_>>()
+        let checked = check(&compiler, subjects.to_vec()).into_iter().enumerate();
+        let is_accepted = |(_, (_, decision)): &(_, (_, _))| *decision == Decision::Accepted;
+        let (accepted, others): (Vec<_>, Vec<_>) = checked.partition(is_accepted);
+        if subjects.len() > 1 {
+            println!("{} programs also run with a contract", accepted.len());
+        }
+        let mut failures = vec![None; subjects.len()];
+        for (checked, forms) in [(accepted, &forms[..]), (others, &forms[..2])] {
+            let (indices, subjects): (Vec<_>, Vec<_>) = checked
+                .into_iter()
+                .map(|(index, (subject, _))| (index, subject))
+                .unzip();
+            let results = run(&subjects, forms);
+            for ((index, subject), results) in indices.into_iter().zip(&subjects).zip(results) {
+                let executions = explore(&subject.program, subject.program.functions.len() - 1);
+                let expected: Vec<_> = executions.all.iter().map(Execution::describe).collect();
+                let mut results = forms.iter().zip(results);
+                let wrong = results.find(|(_, actual)| *actual != expected);
+                failures[index] = wrong.map(|(form, actual)| {
+                    let source = subject.source();
+                    format!("{source}\nexpected: {expected:?}\n{form:?}: {actual:?}")
+                });
+            }
+        }
+        failures
     };
 
     let subjects = search::collect(settings(), draw);

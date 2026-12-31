@@ -2,10 +2,13 @@
 
 use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
-use efekt_testing::contract::{Bound, Contract};
+use efekt_testing::contract::{Bound, Contract, Notation};
 use efekt_testing::interpreter::explore;
 use efekt_testing::profile::settings;
-use efekt_testing::program::{Dialect, Expression, Handling, Label, OPERATIONS, Wrapper};
+use efekt_testing::program::{
+    Arm, Dialect, Expression, Fallible, Handling, Label, OPERATIONS, Part, Pattern, Spelled,
+    Wrapper,
+};
 use efekt_testing::search;
 use efekt_testing::subject::compiler;
 use efekt_testing::unroll::unroll;
@@ -34,6 +37,13 @@ enum Change {
     /// Allows the last function one effect more and one less. For the others, this would also add
     /// effects to the functions that call them.
     Weaken,
+    /// Writes the bounds of every contract for each outcome, even if both are the same. The compiler
+    /// then relies on the names of variants, so it knows more about the function.
+    Split,
+    /// Puts every result that a function returns into a block.
+    Enclose,
+    /// Takes every result that a function returns apart, and puts it together again.
+    Rebuild,
 }
 
 const CHANGES: [Change; 18] = [
@@ -55,6 +65,24 @@ const CHANGES: [Change; 18] = [
     Change::Weaken,
     Change::Unroll,
     Change::Unroll,
+];
+
+/// The changes of programs whose contracts depend on the outcome.
+const OUTCOME_CHANGES: [Change; 14] = [
+    Change::Wrap(Wrapper::Parentheses),
+    Change::Wrap(Wrapper::Binding),
+    Change::Block,
+    Change::Rename,
+    Change::Reverse,
+    Change::Exchange,
+    Change::Disabled(1),
+    Change::Weaken,
+    Change::Split,
+    Change::Split,
+    Change::Enclose,
+    Change::Enclose,
+    Change::Rebuild,
+    Change::Rebuild,
 ];
 
 fn relabel(expression: &mut Expression, change: impl Fn(&mut Label)) {
@@ -108,6 +136,30 @@ impl Change {
                     }
                 }
             }
+            Self::Split => {
+                for contract in contracts {
+                    contract.notation = Notation::Split;
+                }
+            }
+            Self::Enclose => {
+                for result in program.results.iter_mut().flatten() {
+                    *result = Fallible::Block(Vec::new(), Box::new(result.clone()));
+                }
+            }
+            Self::Rebuild => {
+                for result in program.results.iter_mut().flatten() {
+                    let arms = [true, false].map(|is_success| Arm {
+                        pattern: Pattern::Variant(Spelled::Short, is_success, Part::Bound, false),
+                        guard: None,
+                        body: Fallible::Construct(
+                            Spelled::Short,
+                            is_success,
+                            Box::new(Expression::Bound),
+                        ),
+                    });
+                    *result = Fallible::Match(Box::new(result.clone()), arms.into());
+                }
+            }
             Self::Weaken => {
                 let bounds =
                     contracts.iter_mut().rev().take(1).flat_map(|contract| {
@@ -130,10 +182,23 @@ impl Change {
 /// Whether the decision about the changed program is right.
 fn is_preserved(changes: &[Change], before: &Decision, after: &Decision) -> bool {
     let is_accepted = *after == Decision::Accepted;
-    if *before == Decision::Accepted {
-        return is_accepted;
+    let relies_on_names = changes.contains(&Change::Split);
+    let is_wrong_name = |message: &str| message.contains("is not the variant of");
+    match (before, after) {
+        (Decision::Accepted, Decision::Rejected(message) | Decision::Undecided(message))
+            if relies_on_names && is_wrong_name(message) =>
+        {
+            return true;
+        }
+        (Decision::Accepted, _) => return is_accepted,
+        _ => {}
     }
-    let is_easier = |change: &_| matches!(change, Change::Weaken | Change::Unroll);
+    let is_easier = |change: &_| {
+        matches!(
+            change,
+            Change::Weaken | Change::Unroll | Change::Split | Change::Rebuild
+        )
+    };
     changes.iter().any(is_easier) || !is_accepted
 }
 
@@ -159,6 +224,28 @@ fn draw(tc: &TestCase) -> (Subject, Vec<Change>) {
     }
     let length = 1 + number(3);
     let changes = (0..length).map(|_| CHANGES[number(CHANGES.len() - 1)]);
+    (subject, changes.collect())
+}
+
+/// Like [`draw`], for contracts that depend on the outcome.
+fn draw_outcomes(tc: &TestCase) -> (Subject, Vec<Change>) {
+    let number =
+        |greatest: usize| tc.draw_silent(gs::integers::<usize>().min_value(0).max_value(greatest));
+    let mut subject = Subject::draw(tc, Dialect::Outcomes);
+    if number(3) > 0 {
+        let notations = [Notation::Split, Notation::Mixed, Notation::Flat];
+        let notations = [(); 3].map(|()| notations[number(2)]);
+        let executions = explore(&subject.program, subject.program.functions.len() - 1);
+        let contract = match notations[0] {
+            Notation::Flat => Contract::narrowest(&executions.all),
+            notation => Contract::narrowest_by_outcome(&executions.all, notation),
+        };
+        subject = Subject::with_notation(subject.program, contract, |function| {
+            notations[(function + 1) % 3]
+        });
+    }
+    let length = 1 + number(3);
+    let changes = (0..length).map(|_| OUTCOME_CHANGES[number(OUTCOME_CHANGES.len() - 1)]);
     (subject, changes.collect())
 }
 
@@ -198,6 +285,15 @@ fn examine(compiler: &Compiler, cases: &[(Subject, Vec<Change>)]) -> Vec<Option<
 
 #[test]
 fn equivalent_programs_have_the_same_decision() {
+    compare(draw);
+}
+
+#[test]
+fn equivalent_results_have_the_same_decision() {
+    compare(draw_outcomes);
+}
+
+fn compare(draw: fn(&TestCase) -> (Subject, Vec<Change>)) {
     let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
     let settings = || settings(600, 6_000, 60_000);
     let cases = search::collect(settings(), draw);
