@@ -155,7 +155,8 @@ impl Situation {
 
     /// Whether two outcomes are never like this at the same time.
     pub fn excludes(&self, first: (usize, bool), second: (usize, bool)) -> bool {
-        let is_false = |(outcome, is_success)| self.known.get(&outcome) == Some(&!is_success);
+        let is_false =
+            |(outcome, is_success): (usize, bool)| self.known.get(&outcome) == Some(&!is_success);
         let conflict = if first < second {
             [first, second]
         } else {
