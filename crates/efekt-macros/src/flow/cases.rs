@@ -418,3 +418,78 @@ impl Case {
         quote!(::efekt::grade::Linear<#constant, #terms>)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cases(cuts: &[&[u64]]) -> Vec<Case> {
+        let cuts = cuts.iter().map(|cuts| cuts.iter().copied().collect());
+        let cuts: Vec<BTreeSet<_>> = cuts.collect();
+        let count = cuts.len();
+        Case::all(&cuts.into_iter().enumerate().collect(), count)
+    }
+
+    fn contains(case: &Case, lengths: &[u64]) -> bool {
+        let intervals = case.0.iter().zip(lengths);
+        intervals.into_iter().all(|(interval, length)| {
+            let Interval { least, greatest } = interval;
+            least <= length && greatest.is_none_or(|greatest| *length <= greatest)
+        })
+    }
+
+    #[test]
+    fn every_length_has_exactly_one_case() {
+        let cuts: [&[&[u64]]; 7] = [
+            &[&[]],
+            &[&[1]],
+            &[&[1, 2, 7]],
+            &[&[5]],
+            &[&[6, 20]],
+            &[&[1, 3], &[], &[2]],
+            &[&[1, 30, 60], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]],
+        ];
+        for cuts in cuts {
+            let cases = cases(cuts);
+            assert!(cases.len() <= CASES, "{cuts:?}");
+            for first in 0..70 {
+                for second in 0..20 {
+                    let lengths = [first, second, first % 5];
+                    let found = cases
+                        .iter()
+                        .filter(|case| contains(case, &lengths[..cuts.len()]));
+                    assert_eq!(found.count(), 1, "{lengths:?} with {cuts:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_case_answers_every_question_unless_there_are_too_many() {
+        let few: &[&[u64]] = &[&[1, 3, 20], &[1]];
+        for case in cases(few) {
+            for (slice, cuts) in few.iter().enumerate() {
+                for cut in *cuts {
+                    let length = case.0[slice].least;
+                    assert_eq!(case.reaches(slice, *cut), Some(length >= *cut));
+                }
+            }
+        }
+        let many: Vec<u64> = (1..=CASES as u64).collect();
+        let cases = cases(&[&many, &[1]]);
+        assert_eq!(cases.len(), 2);
+        assert_eq!(cases[0].reaches(0, 1), None);
+        assert_eq!(cases[0].reaches(1, 1), Some(false));
+        assert_eq!(cases[1].reaches(1, 1), Some(true));
+    }
+
+    #[test]
+    fn a_part_has_no_length_where_it_might_not_exist() {
+        let cases = cases(&[&[2]]);
+        let number = |case: &Case, skipped| case.number(Size::Slice { slice: 0, skipped });
+        let numbers: Vec<_> = cases.iter().map(|case| number(case, 2)).collect();
+        assert_eq!(numbers, [None, None, Some((0, Some(0)))]);
+        let numbers: Vec<_> = cases.iter().map(|case| number(case, 1)).collect();
+        assert_eq!(numbers, [None, Some((0, None)), Some((1, Some(0)))]);
+    }
+}

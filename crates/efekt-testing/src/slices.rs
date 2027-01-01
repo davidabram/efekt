@@ -11,7 +11,7 @@ use hegel::{TestCase, generators as gs};
 const NAMES: [&str; 4] = ["items", "others", "rest", "r#type"];
 
 /// The greatest length that is tried for each slice.
-pub const LENGTH: usize = 3;
+pub const LENGTH: usize = 4;
 
 /// The number of scripts that are tried for each pair of lengths.
 pub const SCRIPTS: u64 = 40;
@@ -97,10 +97,145 @@ pub enum Value {
     Name(usize),
     /// The same, with the type written out.
     Typed(usize),
-    /// Everything but the first element.
+    /// Everything but the first element, if there is one.
     Tail(usize),
+    /// Everything but this number of elements. Without them, the function panics.
+    From(usize, usize),
+    /// This number of elements. Without them, the function panics.
+    Until(usize, usize),
     /// One of two others.
     Either(usize, usize),
+}
+
+impl Value {
+    /// Writes what follows the name of the variable.
+    fn render(self) -> String {
+        match self {
+            Self::Name(slice) => format!(" = {}", NAMES[slice]),
+            Self::Typed(slice) => format!(": &[_] = {}", NAMES[slice]),
+            Self::Tail(slice) => format!(" = &{0}[{0}.len().min(1)..]", NAMES[slice]),
+            Self::From(slice, count) => format!(" = &{}[{count}..]", NAMES[slice]),
+            Self::Until(slice, count) => format!(" = &{}[..{count}]", NAMES[slice]),
+            Self::Either(first, second) => {
+                let (first, second) = (NAMES[first], NAMES[second]);
+                format!(" = if env.store().decide() {{ {first} }} else {{ {second} }}")
+            }
+        }
+    }
+}
+
+/// What a condition asks about the length of a slice.
+#[derive(Clone, Copy, Debug)]
+pub enum Question {
+    /// `items.is_empty()`, or the opposite.
+    Empty(bool),
+    /// A comparison with a number, which is on the left if this is true.
+    Compared(Operator, usize, bool),
+}
+
+/// An operator that compares two numbers.
+#[derive(Clone, Copy, Debug)]
+pub enum Operator {
+    /// `==`
+    Equal,
+    /// `!=`
+    Different,
+    /// `<`
+    Less,
+    /// `<=`
+    AtMost,
+    /// `>`
+    Greater,
+    /// `>=`
+    AtLeast,
+}
+
+impl Question {
+    fn draw(tc: &TestCase) -> Self {
+        if index(tc, 3) == 0 {
+            return Self::Empty(tc.draw_silent(gs::booleans()));
+        }
+        let operators = [
+            Operator::Equal,
+            Operator::Different,
+            Operator::Less,
+            Operator::AtMost,
+            Operator::Greater,
+            Operator::AtLeast,
+        ];
+        let operator = operators[index(tc, operators.len())];
+        Self::Compared(operator, index(tc, 4), tc.draw_silent(gs::booleans()))
+    }
+
+    fn is_true(self, length: usize) -> bool {
+        match self {
+            Self::Empty(is_expected) => (length == 0) == is_expected,
+            Self::Compared(operator, number, is_reversed) => {
+                let (left, right) = if is_reversed {
+                    (number, length)
+                } else {
+                    (length, number)
+                };
+                match operator {
+                    Operator::Equal => left == right,
+                    Operator::Different => left != right,
+                    Operator::Less => left < right,
+                    Operator::AtMost => left <= right,
+                    Operator::Greater => left > right,
+                    Operator::AtLeast => left >= right,
+                }
+            }
+        }
+    }
+
+    fn render(self, slice: &str) -> String {
+        match self {
+            Self::Empty(true) => format!("{slice}.is_empty()"),
+            Self::Empty(false) => format!("!{slice}.is_empty()"),
+            Self::Compared(operator, number, is_reversed) => {
+                let operator = match operator {
+                    Operator::Equal => "==",
+                    Operator::Different => "!=",
+                    Operator::Less => "<",
+                    Operator::AtMost => "<=",
+                    Operator::Greater => ">",
+                    Operator::AtLeast => ">=",
+                };
+                if is_reversed {
+                    format!("{number} {operator} {slice}.len()")
+                } else {
+                    format!("{slice}.len() {operator} {number}")
+                }
+            }
+        }
+    }
+}
+
+/// How a function takes one element off a slice, and names the others.
+#[derive(Clone, Copy, Debug)]
+pub enum Split {
+    /// `if let Some((_, rest)) = items.split_first()`
+    First,
+    /// `match items.split_last()`, where the first arm is for an empty slice.
+    Last,
+    /// `match items.split_first()`, where the last arm is for everything else.
+    Other,
+}
+
+impl Split {
+    fn render(self, [slice, name]: [&str; 2], [then, otherwise]: [String; 2]) -> String {
+        match self {
+            Self::First => format!(
+                "if let Some((_, {name})) = {slice}.split_first() {then} else {otherwise}\n"
+            ),
+            Self::Last => format!(
+                "match {slice}.split_last() {{\nNone => {otherwise}\nSome((_, {name})) => {then}\n}}\n"
+            ),
+            Self::Other => format!(
+                "match {slice}.split_first() {{\nSome((_, {name})) => {then}\n_ => {otherwise}\n}}\n"
+            ),
+        }
+    }
 }
 
 /// How a loop visits a slice.
@@ -191,8 +326,15 @@ pub enum Statement {
     Repeat(usize, Vec<Statement>),
     /// Asks the script.
     Choose(Vec<Statement>, Vec<Statement>),
-    /// Distinguishes empty slices.
-    IfEmpty(usize, Vec<Statement>, Vec<Statement>),
+    /// Asks for the length of a slice.
+    Test(Question, usize, Vec<Statement>, Vec<Statement>),
+    /// Takes an element off a slice, where the other ones get a name for the first statements. The last ones are
+    /// for an empty slice.
+    Split(Split, usize, usize, Vec<Statement>, Vec<Statement>),
+    /// Takes an element off a slice, or returns. The other ones get a name.
+    SplitOrReturn(usize, usize, bool),
+    /// Uses the element at a position. Without it, the function panics.
+    Index(usize, usize),
     /// Introduces a variable.
     Bind(usize, Value),
     /// Gives two slices the names of each other.
@@ -218,13 +360,24 @@ pub struct Function {
     statements: Vec<Statement>,
 }
 
+/// How a function ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// It returns `Ok`.
+    Success,
+    /// It returns `Err`.
+    Failure,
+    /// It panics.
+    Panic,
+}
+
 /// What a function does for certain lengths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Execution {
     /// The lengths of both arguments.
     pub lengths: [usize; 2],
-    /// Whether the function returns `Ok`.
-    pub is_success: bool,
+    /// How the function ends.
+    pub ending: Ending,
     /// The effects in their order.
     pub trace: String,
 }
@@ -285,8 +438,73 @@ impl Place {
     }
 
     fn statement(&mut self, tc: &TestCase) -> Statement {
+        if index(tc, 5) == 0 {
+            return self.informed(tc);
+        }
         let choices = if self.depth > 3 { 7 } else { 16 };
         self.choose(tc, index(tc, choices))
+    }
+
+    /// Generates a statement that says something about the length of a slice, or depends on it.
+    fn informed(&mut self, tc: &TestCase) -> Statement {
+        let slice = self.name(tc);
+        let name = index(tc, NAMES.len());
+        match index(tc, if self.depth > 3 { 5 } else { 8 }) {
+            0 => {
+                self.names.push(name);
+                Statement::Bind(name, Value::From(slice, index(tc, 3)))
+            }
+            1 => {
+                self.names.push(name);
+                Statement::Bind(name, Value::Until(slice, index(tc, 3)))
+            }
+            2 => {
+                self.names.push(name);
+                Statement::SplitOrReturn(slice, name, tc.draw_silent(gs::booleans()))
+            }
+            3 => Statement::Index(slice, index(tc, 3)),
+            4 => {
+                let is_success = tc.draw_silent(gs::booleans());
+                let exit = vec![Statement::Return(is_success)];
+                Statement::Test(Question::draw(tc), slice, exit, Vec::new())
+            }
+            5 => {
+                let (then, otherwise) = (self.statements(tc, false), self.statements(tc, false));
+                Statement::Test(Question::draw(tc), slice, then, otherwise)
+            }
+            6 => {
+                let mut place = self.clone();
+                place.names.push(name);
+                let then = place.statements(tc, false);
+                let split = [Split::First, Split::Last, Split::Other][index(tc, 3)];
+                Statement::Split(split, slice, name, then, self.statements(tc, false))
+            }
+            _ => {
+                let exit = match index(tc, 3) {
+                    0 => Statement::Return(true),
+                    _ => Statement::Break(0),
+                };
+                let operation = Statement::Operate(index(tc, LABELS), handling(tc));
+                Statement::Each(visit(tc, true), slice, vec![operation, exit])
+            }
+        }
+    }
+
+    /// Generates a function that finds out something about the lengths, and then uses what it knows.
+    fn refined(&mut self, tc: &TestCase) -> Vec<Statement> {
+        let count = 1 + index(tc, 3);
+        let mut statements: Vec<_> = (0..count).map(|_| self.informed(tc)).collect();
+        if index(tc, 3) > 0 {
+            statements.push(Statement::Operate(index(tc, LABELS), handling(tc)));
+        }
+        let latest = self.names[self.names.len() - 1];
+        statements.push(if self.can_call && tc.draw_silent(gs::booleans()) {
+            Statement::Call(Way::Direct, [latest, self.name(tc)], handling(tc))
+        } else {
+            let body = vec![Statement::Operate(index(tc, LABELS), handling(tc))];
+            Statement::Each(visit(tc, true), latest, body)
+        });
+        statements
     }
 
     /// Generates names for slices, and then statements that use one of the names.
@@ -372,7 +590,7 @@ impl Place {
             12 => Statement::Choose(self.statements(tc, false), self.statements(tc, false)),
             13 => {
                 let (then, otherwise) = (self.statements(tc, false), self.statements(tc, false));
-                Statement::IfEmpty(self.name(tc), then, otherwise)
+                Statement::Test(Question::draw(tc), self.name(tc), then, otherwise)
             }
             14 => {
                 let (success, failure) = (self.statements(tc, false), self.statements(tc, false));
@@ -389,6 +607,7 @@ enum Flow {
     Break(usize),
     Continue(usize),
     Return(bool),
+    Panic,
 }
 
 struct Machine<'a> {
@@ -409,11 +628,12 @@ impl Machine<'_> {
         !self.decide()
     }
 
-    fn call(&mut self, function: &Function, lengths: [usize; 2]) -> bool {
+    fn call(&mut self, function: &Function, lengths: [usize; 2]) -> Ending {
         let mut variables: Vec<_> = function.parameters.into_iter().zip(lengths).collect();
         match self.statements(&function.statements, &mut variables) {
-            Flow::Next => true,
-            Flow::Return(is_success) => is_success,
+            Flow::Next | Flow::Return(true) => Ending::Success,
+            Flow::Return(false) => Ending::Failure,
+            Flow::Panic => Ending::Panic,
             Flow::Break(_) | Flow::Continue(_) => unreachable!("only loops contain jumps"),
         }
     }
@@ -448,7 +668,7 @@ impl Machine<'_> {
                 Flow::Break(0) => break,
                 Flow::Break(target) => return Flow::Break(target - 1),
                 Flow::Continue(target) => return Flow::Continue(target - 1),
-                returned @ Flow::Return(_) => return returned,
+                end @ (Flow::Return(_) | Flow::Panic) => return end,
             }
         }
         Flow::Next
@@ -470,10 +690,11 @@ impl Machine<'_> {
             Statement::Operate(label, handling) => after(self.operate(*label), handling),
             Statement::Call(way, arguments, handling) => {
                 let callee = self.callee.expect("the generator knows whether it exists");
-                after(
-                    self.call(callee, way.received(*arguments).map(length)),
-                    handling,
-                )
+                match self.call(callee, way.received(*arguments).map(length)) {
+                    Ending::Success => Flow::Next,
+                    Ending::Failure => after(false, handling),
+                    Ending::Panic => Flow::Panic,
+                }
             }
             Statement::Match(label, success, failure) => {
                 let branch = if self.operate(*label) {
@@ -495,14 +716,39 @@ impl Machine<'_> {
                 let branch = if self.decide() { then } else { otherwise };
                 self.statements(branch, variables)
             }
-            Statement::IfEmpty(slice, then, otherwise) => {
-                let branch = if length(*slice) == 0 { then } else { otherwise };
-                self.statements(branch, variables)
+            Statement::Test(question, slice, then, otherwise) => {
+                let is_true = question.is_true(length(*slice));
+                self.statements(if is_true { then } else { otherwise }, variables)
+            }
+            Statement::Split(_, slice, name, then, otherwise) => {
+                let Some(others) = length(*slice).checked_sub(1) else {
+                    return self.statements(otherwise, variables);
+                };
+                variables.push((*name, others));
+                let flow = self.statements(then, variables);
+                variables.pop();
+                flow
+            }
+            Statement::SplitOrReturn(slice, name, is_success) => {
+                let Some(others) = length(*slice).checked_sub(1) else {
+                    return Flow::Return(*is_success);
+                };
+                variables.push((*name, others));
+                Flow::Next
+            }
+            Statement::Index(slice, position) if *position >= length(*slice) => Flow::Panic,
+            Statement::Index(..) => Flow::Next,
+            Statement::Bind(_, Value::From(slice, count) | Value::Until(slice, count))
+                if *count > length(*slice) =>
+            {
+                Flow::Panic
             }
             Statement::Bind(name, value) => {
                 let value = match value {
                     Value::Name(slice) | Value::Typed(slice) => length(*slice),
                     Value::Tail(slice) => length(*slice).saturating_sub(1),
+                    Value::From(slice, count) => length(*slice) - count,
+                    Value::Until(_, count) => *count,
                     Value::Either(first, _) if self.decide() => length(*first),
                     Value::Either(_, second) => length(*second),
                 };
@@ -543,10 +789,10 @@ impl Function {
             depth: if can_call { 0 } else { 2 },
             can_call,
         };
-        let statements = if tc.draw_silent(gs::booleans()) {
-            place.focused(tc)
-        } else {
-            place.statements(tc, false)
+        let statements = match index(tc, 4) {
+            0 => place.focused(tc),
+            1 => place.statements(tc, false),
+            _ => place.refined(tc),
         };
         Self {
             parameters,
@@ -567,10 +813,10 @@ impl Function {
                 position: 0,
                 trace: String::new(),
             };
-            let is_success = machine.call(self, lengths);
+            let ending = machine.call(self, lengths);
             Execution {
                 lengths,
-                is_success,
+                ending,
                 trace: machine.trace,
             }
         });
@@ -659,26 +905,27 @@ fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) 
             block(then, loops),
             block(otherwise, loops),
         ),
-        Statement::IfEmpty(slice, then, otherwise) => format!(
-            "if {}.is_empty() {} else {}\n",
-            NAMES[*slice],
+        Statement::Test(question, slice, then, otherwise) => format!(
+            "if {} {} else {}\n",
+            question.render(NAMES[*slice]),
             block(then, loops),
             block(otherwise, loops),
         ),
-        Statement::Bind(name, value) => {
-            let (ty, value) = match value {
-                Value::Name(slice) => ("", NAMES[*slice].to_owned()),
-                Value::Typed(slice) => (": &[_]", NAMES[*slice].to_owned()),
-                Value::Tail(slice) => ("", format!("&{0}[{0}.len().min(1)..]", NAMES[*slice])),
-                Value::Either(first, second) => {
-                    let (first, second) = (NAMES[*first], NAMES[*second]);
-                    let choice =
-                        format!("if env.store().decide() {{ {first} }} else {{ {second} }}");
-                    ("", choice)
-                }
-            };
-            format!("let {}{ty} = {value};\n", NAMES[*name])
+        Statement::Split(split, slice, name, then, otherwise) => {
+            let names = [slice, name].map(|name| NAMES[*name]);
+            split.render(names, [block(then, loops), block(otherwise, loops)])
         }
+        Statement::SplitOrReturn(slice, name, is_success) => {
+            let [slice, name] = [slice, name].map(|name| NAMES[*name]);
+            let result = if *is_success { "Ok" } else { "Err" };
+            format!(
+                "let Some((_, {name})) = {slice}.split_last() else {{ return {result}(()); }};\n"
+            )
+        }
+        Statement::Index(slice, position) => {
+            format!("let _ = &{}[{position}];\n", NAMES[*slice])
+        }
+        Statement::Bind(name, value) => format!("let {}{};\n", NAMES[*name], value.render()),
         Statement::Exchange(first, second) => {
             let [first, second] = [first, second].map(|name| NAMES[*name]);
             format!("let ({first}, {second}) = ({second}, {first});\n")
@@ -797,6 +1044,14 @@ impl Bound {
             Self::AtMost(number) => count <= number.value(lengths),
             Self::AtLeast(number) => count >= number.value(lengths),
             Self::Unlimited => true,
+        }
+    }
+
+    /// Whether more of these effects could still lead to an allowed number.
+    fn allows_more(self, count: usize, lengths: [usize; 2]) -> bool {
+        match self {
+            Self::Exactly(number) | Self::AtMost(number) => count <= number.value(lengths),
+            Self::AtLeast(_) | Self::Unlimited => true,
         }
     }
 
@@ -924,8 +1179,10 @@ impl Contract {
         outcome: Option<usize>,
         label: usize,
     ) -> (Number, Number) {
-        let is_relevant = |execution: &&Execution| {
-            outcome.is_none_or(|outcome| execution.is_success == (outcome == 0))
+        let is_relevant = |execution: &&Execution| match execution.ending {
+            Ending::Success => outcome != Some(1),
+            Ending::Failure => outcome != Some(0),
+            Ending::Panic => false,
         };
         let observed = executions.iter().filter(is_relevant);
         let observed = observed.map(|execution| (execution.lengths, execution.count(label)));
@@ -974,11 +1231,20 @@ impl Contract {
     }
 
     /// Whether the contract allows an execution.
+    ///
+    /// A function that panics must not have exceeded the contract until then, for at least one of the outcomes that
+    /// it could have had.
     #[must_use]
     pub fn allows(&self, execution: &Execution) -> bool {
-        let bounds = self.bounds[usize::from(!execution.is_success)];
-        let mut bounds = bounds.into_iter().enumerate();
-        bounds.all(|(label, bound)| bound.allows(execution.count(label), execution.lengths))
+        let is_allowed = |outcome: usize, allows: fn(Bound, usize, [usize; 2]) -> bool| {
+            let mut bounds = self.bounds[outcome].into_iter().enumerate();
+            bounds.all(|(label, bound)| allows(bound, execution.count(label), execution.lengths))
+        };
+        match execution.ending {
+            Ending::Success => is_allowed(0, Bound::allows),
+            Ending::Failure => is_allowed(1, Bound::allows),
+            Ending::Panic => (0..2).any(|outcome| is_allowed(outcome, Bound::allows_more)),
+        }
     }
 
     /// Writes the grade as `#[effect]` does, so that another function can state the same one.

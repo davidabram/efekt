@@ -653,3 +653,99 @@ fn without_guard(pattern: &Pat) -> &Pat {
         _ => pattern,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+
+    /// The result of a condition for a slice with this length, if the macro understands it.
+    fn is_true(condition: &Expr, length: u64) -> Option<bool> {
+        fn evaluate(condition: &Condition) -> bool {
+            match condition {
+                Condition::Known(is_true) => *is_true,
+                Condition::Not(condition) => !evaluate(condition),
+                Condition::And(left, right) => evaluate(left) && evaluate(right),
+                _ => unreachable!("the length is known"),
+            }
+        }
+        let (comparison, is_opposite) = Comparison::of(condition)?;
+        let condition = comparison.of_size(Size::Constant(length));
+        Some(evaluate(&condition) != is_opposite)
+    }
+
+    #[test]
+    #[expect(clippy::len_zero, reason = "these are the comparisons to test")]
+    fn comparisons_with_literals_mean_what_they_say() {
+        macro_rules! conditions {
+            ($items:ident => $($condition:expr),* $(,)?) => {
+                $({
+                    let condition: Expr = parse_quote!($condition);
+                    for length in 0..6_usize {
+                        let elements = vec![(); length];
+                        let $items = &elements[..];
+                        let expected = $condition;
+                        assert_eq!(is_true(&condition, length as u64), Some(expected));
+                    }
+                })*
+            };
+        }
+        conditions!(items =>
+            items.is_empty(),
+            items.len() == 0,
+            items.len() != 2,
+            items.len() < 3,
+            items.len() <= 3,
+            items.len() > 3,
+            items.len() >= 3_usize,
+            2 == items.len(),
+            2 != items.len(),
+            0 < items.len(),
+            (4) <= (items.len()),
+            1 > items.len(),
+            0x4 >= items.len(),
+        );
+    }
+
+    #[test]
+    fn other_conditions_are_unknown() {
+        let conditions: [Expr; 8] = [
+            parse_quote!(items.len() > limit),
+            parse_quote!(items.len() == others.len()),
+            parse_quote!(items.len() + 1 > 2),
+            parse_quote!(items.len() > 1_u8),
+            parse_quote!(items.len() % 2),
+            parse_quote!(items.iter().is_empty(1)),
+            parse_quote!(items.len() > 1_000_000_000_000_000_000),
+            parse_quote!(items.capacity() > 1),
+        ];
+        for condition in conditions {
+            assert!(is_true(&condition, 1).is_none());
+        }
+    }
+
+    #[test]
+    fn a_part_is_as_long_as_its_bounds_say() {
+        let parts = |index: Expr| {
+            let bounds = Bounds::of(&index)?;
+            let size = bounds.part.map(|part| {
+                let size = part.of_size(Size::Constant(9));
+                size.map(|size| match size {
+                    Size::Constant(length) => length,
+                    Size::Slice { .. } => unreachable!("the whole length is known"),
+                })
+            });
+            Some((bounds.required, size.flatten()))
+        };
+        assert_eq!(parts(parse_quote!(..)), Some((0, Some(9))));
+        assert_eq!(parts(parse_quote!(2..)), Some((2, Some(7))));
+        assert_eq!(parts(parse_quote!(..3)), Some((3, Some(3))));
+        assert_eq!(parts(parse_quote!(..=3)), Some((4, Some(4))));
+        assert_eq!(parts(parse_quote!(1..3)), Some((3, Some(2))));
+        assert_eq!(parts(parse_quote!(4)), Some((5, None)));
+        assert_eq!(parts(parse_quote!(3..1)), None);
+        assert_eq!(parts(parse_quote!(start..)), None);
+        assert_eq!(parts(parse_quote!(..items.len())), None);
+    }
+}

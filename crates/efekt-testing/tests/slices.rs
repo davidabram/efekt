@@ -180,8 +180,11 @@ fn the_model_agrees_with_programs_that_run() {
                  let world = World {{ script }};\n\
                  let numbers = [0; {LENGTH}];\n\
                  let effect = user{index}(&numbers[..first], 0, &numbers[..second]);\n\
-                 let result = block_on(effect.run_with(&world)).is_ok();\n\
-                 println!(\"{index} {{first}} {{second}} {{result}} {{}}\", world.script.trace.borrow());\n\
+                 let run = std::panic::AssertUnwindSafe(|| block_on(effect.run_with(&world)));\n\
+                 let ending = match std::panic::catch_unwind(run) {{\n\
+                     Ok(Ok(())) => \"Success\", Ok(Err(())) => \"Failure\", Err(_) => \"Panic\",\n\
+                 }};\n\
+                 println!(\"{index} {{first}} {{second}} {{ending}} {{}}\", world.script.trace.borrow());\n\
                  }} }} }}\n",
             );
         }
@@ -189,7 +192,8 @@ fn the_model_agrees_with_programs_that_run() {
         for (index, case) in batch.iter().enumerate() {
             source.push_str(&case.user(index));
         }
-        let output = compiler.run_crate(&format!("{source}fn main() {{\n{calls}}}\n"))?;
+        let hook = "std::panic::set_hook(Box::new(|_| {}));\n";
+        let output = compiler.run_crate(&format!("{source}fn main() {{\n{hook}{calls}}}\n"))?;
         let of = |index: usize| {
             let prefix = format!("{index} ");
             let lines = output.lines();
@@ -205,10 +209,10 @@ fn the_model_agrees_with_programs_that_run() {
         let describe = |execution: &Execution| {
             let Execution {
                 lengths: [first, second],
-                is_success,
+                ending,
                 trace,
             } = execution;
-            format!("{first} {second} {is_success} {trace}")
+            format!("{first} {second} {ending:?} {trace}")
         };
         let expected: Vec<_> = expected.iter().map(describe).collect();
         assert_eq!(output, expected, "{}{}", case.helper(0), case.user(0));
