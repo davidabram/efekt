@@ -244,4 +244,55 @@ pub async fn decided_by_another_name() -> Result<u32, ()> {
     }
 }
 
+/// Nothing depends on the outcome, but the condition has an effect of its own.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+pub async fn looks_after_an_operation() -> Result<u32, ()> {
+    let result = extra().await;
+    if {
+        let _ = extra().await;
+        result.is_ok()
+    } {}
+    result
+}
+
+/// The second operation depends on the outcome of the first one.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+pub async fn looks_before_an_operation() -> Result<u32, ()> {
+    let result = extra().await;
+    if result.is_ok() && extra().await == Ok(1) {}
+    result
+}
+
+/// The arms of the `match` have no effects, in contrast to its value.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+pub async fn matches_after_an_operation() -> Result<u32, ()> {
+    let result = extra().await;
+    match {
+        let _ = extra().await;
+        result
+    } {
+        Ok(_) | Err(()) => {}
+    }
+    result
+}
+
+/// Only one of the branches is empty.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+pub async fn looks_with_an_alternative() -> Result<u32, ()> {
+    let result = extra().await;
+    if result.is_ok() {
+    } else {
+        let _ = extra().await;
+    }
+    result
+}
+
 fn main() {}

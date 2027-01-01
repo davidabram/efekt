@@ -834,6 +834,68 @@ fn a_block_can_decide_with_a_variable_of_its_own() {
     }
 }
 
+/// The effects of the branch belong to the result that matters first. That is the one that is returned.
+#[test]
+fn a_look_without_consequences_changes_nothing() {
+    check! {
+        (on_ok(Read = exactly(4), Write = at_most(1)), on_err(Read = between(1, 4)))
+        [Some((4..=4, 0..=1)), Some((1..=4, 0..=0))];
+        not_at_all {
+            let first = batch().await;
+            let _second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            first
+        }
+        by_an_empty_branch {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if second.is_ok() {}
+            first
+        }
+        by_values {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            let _ = if second.is_ok() { 1 } else { 2 };
+            first
+        }
+        by_a_message {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if let Err(()) = &second { eprintln!("not saved"); }
+            first
+        }
+        by_a_match {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            match second { Ok(_) => {} Err(()) => eprintln!("not saved") }
+            first
+        }
+        by_matches {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if !matches!(second, Ok(())) { eprintln!("not saved"); }
+            first
+        }
+        by_several_conditions {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if second.is_ok() && first.is_ok() || (second.is_err()) {}
+            first
+        }
+        by_a_block {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if { let third = second; third.is_ok() } {}
+            first
+        }
+        within_a_branch {
+            let first = batch().await;
+            let second = if first.is_ok() && chosen().await.unwrap_or(false) { save(1).await } else { Err(()) };
+            if first.is_err() { if second.is_ok() {} }
+            first
+        }
+    }
+}
+
 #[test]
 fn a_value_can_decide_that_depends_on_a_variable() {
     check! {

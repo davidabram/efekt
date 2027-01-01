@@ -239,6 +239,13 @@ impl Bindings {
         self.uses.entry(result).or_default().push(self.position);
         Some(self.position)
     }
+
+    /// Records that nothing depends on the outcome at this position after all.
+    pub fn disregard(&mut self, result: usize, position: usize) {
+        if let Some(positions) = self.uses.get_mut(&result) {
+            positions.retain(|other| *other != position);
+        }
+    }
 }
 
 impl VisitMut for Bindings {

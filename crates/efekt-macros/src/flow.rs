@@ -901,12 +901,25 @@ impl Tracer {
     }
 
     fn branch(&mut self, condition: Condition, then: Steps, otherwise: Steps) {
-        match condition {
-            Condition::Evaluate(steps) if then.is_empty() && otherwise.is_empty() => {
-                self.append(steps);
-            }
-            condition => self.push(Kind::If(condition, then, otherwise)),
+        let is_empty = then.is_empty() && otherwise.is_empty();
+        if !(is_empty && self.look(&condition)) {
+            self.push(Kind::If(condition, then, otherwise));
         }
+    }
+
+    /// Describes a condition on which nothing depends, if that is possible without the condition.
+    ///
+    /// Such a look at a result must not count as a use. Otherwise, a message in the log could decide to
+    /// which result the effects belong where several ways meet.
+    fn look(&mut self, condition: &Condition) -> bool {
+        let Some((steps, uses)) = condition.unconditional() else {
+            return false;
+        };
+        for (result, position) in uses {
+            self.bindings.disregard(result, position);
+        }
+        self.append(steps);
+        true
     }
 
     /// Describes a `match`, whose value goes into the sink if there is one.
@@ -949,11 +962,13 @@ impl Tracer {
             Branch { conditions, steps }
         });
         let arms: Vec<_> = arms.collect();
+        let is_idle = |arm: &Branch| arm.conditions.is_empty() && arm.steps.is_empty();
+        let is_idle = !arms.is_empty() && arms.iter().all(is_idle);
         if let Some((condition, reaches)) = outcome {
-            self.push(Kind::Select(
-                condition,
-                reaches.into_iter().zip(arms).collect(),
-            ));
+            if !(is_idle && self.look(&condition)) {
+                let arms = reaches.into_iter().zip(arms).collect();
+                self.push(Kind::Select(condition, arms));
+            }
         } else if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
             self.push(Kind::Either(arms));
         }

@@ -203,6 +203,29 @@ impl Condition {
         }
     }
 
+    /// The steps of the condition and its uses of stored results, if every step happens in any case.
+    ///
+    /// Then the condition is nothing but these steps where nobody needs its value.
+    pub fn unconditional(&self) -> Option<(Steps, Vec<(usize, usize)>)> {
+        match self {
+            Self::Evaluate(steps) => Some((steps.clone(), Vec::new())),
+            Self::Known(_) => Some(Default::default()),
+            Self::Stored { result, position } => Some((Steps::new(), vec![(*result, *position)])),
+            Self::Not(condition) | Self::Matches(condition, _) => condition.unconditional(),
+            Self::After(first, condition) => {
+                let (steps, uses) = condition.unconditional()?;
+                Some((first.iter().cloned().chain(steps).collect(), uses))
+            }
+            Self::And(left, right) | Self::Or(left, right) => {
+                let (steps, mut uses) = left.unconditional()?;
+                let (others, more) = right.unconditional()?;
+                uses.extend(more);
+                others.is_empty().then_some((steps, uses))
+            }
+            Self::Succeeds { .. } | Self::Outcome { .. } => None,
+        }
+    }
+
     fn parts(&self) -> Vec<&Steps> {
         match self {
             Self::Evaluate(steps) | Self::Outcome { steps, .. } => vec![steps],
