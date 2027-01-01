@@ -392,7 +392,8 @@ pub mod __private {
 /// | `between(M, N)` | `M` or more | At most `N` |
 /// | `unlimited` | | |
 ///
-/// `M` and `N` are integer literals. `#[effects()]` allows no effects.
+/// `M` and `N` are integer literals, or depend on the [lengths of slices](#lengths). `#[effects()]` allows
+/// no effects.
 ///
 /// ## Successes and errors
 ///
@@ -486,6 +487,40 @@ pub mod __private {
 ///     Ok(sum)
 /// }
 /// ```
+///
+/// ## Lengths
+///
+/// If a parameter is written as `name: &[T]`, a number can contain `name.len()`. Numbers can be added, and
+/// multiplied with a literal. The contract holds for every length, including 0:
+///
+/// ```
+/// # use efekt::{effect, service};
+/// # pub struct Read;
+/// # #[service]
+/// # pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(on_ok(Read = exactly(ids.len())), on_err(Read = at_most(ids.len())))]
+/// async fn load_all(ids: &[u64]) -> Result<u64, String> {
+///     let mut sum = 0;
+///     for id in ids {
+///         sum += env.database().find_user(*id).await?;
+///     }
+///     Ok(sum)
+/// }
+///
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(Read = at_most(admins.len() * 2 + guests.len()))]
+/// async fn load_groups(admins: &[u64], guests: &[u64]) -> Result<u64, String> {
+///     Ok(load_all(admins).await? + load_all(guests).await? + load_all(admins).await?)
+/// }
+/// ```
+///
+/// In such a function, `for id in ids`, `for id in ids.iter()` and `for index in 0..ids.len()` run
+/// `ids.len()` times. A caller replaces the lengths by those of its own parameters if it calls and awaits
+/// the function directly. For all other arguments, such as `&ids[1..]`, and for combinators, the effects can
+/// occur any number of times. The same is true for a loop over a slice within another one.
 ///
 /// ## What can be awaited
 ///

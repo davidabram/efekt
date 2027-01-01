@@ -652,13 +652,14 @@ These are the loops whose iterations it knows:
 | `for id in 0..(2 + 3)`, `0..2 * BATCH`                | The result of `+`, `-`, `*`, `/` and `%`           |
 | `for id in 0..BATCH`, `1..=limits::MAX`, `0..u8::MAX` | The value of the constant, in any crate            |
 | `for id in [1, 2, 3]`                                 | The number of elements                             |
+| `for id in ids`, `ids.iter()`, `0..ids.len()`         | `ids.len()`, if [the contract depends on a length](#count-once-for-each-element) |
 
 The compiler evaluates the constants, so they can be as complex as you like. A range with constants has
 to contain at least one literal, like the `0` in `0..BATCH`. More than 10,000,000,000 iterations count
 as unknown.
 
-All others can have any number of iterations: `while`, `loop`, and `for` with a variable, a function
-argument, a generic parameter, a function call, or an iterator such as `(0..4).rev()`. An operation in
+All others can have any number of iterations: `while`, `loop`, and `for` with another variable, a generic
+parameter, a function call, or an iterator such as `(0..4).rev()`. An operation in
 such a loop needs `unlimited` or `at_least(N)`, unless the loop ends right after it:
 
 ```rust
@@ -705,8 +706,124 @@ error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<4>>`, 
   |                                                  ^ the function can end here
 ```
 
-`between(1, 4)` is right here. `exactly(4)` is a number in the code. A count that depends on a value, as
-in `exactly(ids.len())`, is [not possible yet](#planned).
+`between(1, 4)` is right here.
+
+#### Count once for each element
+
+A number can depend on the lengths of slices. The compiler checks the contract for every length,
+including 0, and nothing counts at run time:
+
+```rust
+use efekt::{effect, service};
+
+pub struct Read;
+pub struct Write;
+pub struct Network;
+
+pub struct Item { id: u64, notify: bool }
+
+#[service]
+pub trait Database {
+    #[emits(Read)]
+    async fn read(&self, id: u64) -> Result<u64, String>;
+    #[emits(Write)]
+    async fn write(&self, id: u64) -> Result<(), String>;
+}
+
+#[service]
+pub trait Mailer {
+    #[emits(Network)]
+    async fn send(&self, id: u64) -> Result<(), String>;
+}
+
+#[effect]
+#[requires(Database, Mailer)]
+#[effects(
+    Read = exactly(items.len()),
+    Write = exactly(items.len() * 2),
+    Network = at_most(items.len() + 1),
+)]
+async fn process(items: &[Item]) -> Result<(), String> {
+    for item in items {
+        let _ = env.database().read(item.id).await;
+        let _ = env.database().write(item.id).await;
+        let _ = env.database().write(item.id).await;
+        if item.notify {
+            let _ = env.mailer().send(item.id).await;
+        }
+    }
+    Ok(())
+}
+
+/// Stops at the first error, so there can be fewer reads, or none at all if the slice is empty.
+#[effect]
+#[requires(Database)]
+#[effects(on_ok(Read = exactly(ids.len())), on_err(Read = at_most(ids.len())))]
+async fn read_all(ids: &[u64]) -> Result<u64, String> {
+    let mut sum = 0;
+    for id in ids {
+        sum += env.database().read(*id).await?;
+    }
+    Ok(sum)
+}
+
+/// Callers use the lengths of their own slices, whatever the parameters of the other function are called.
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(2 * users.len() + orders.len()))]
+async fn read_groups(users: &[u64], orders: &[u64]) -> Result<u64, String> {
+    Ok(read_all(orders).await? + read_all(users).await? + read_all(users).await?)
+}
+```
+
+- **What can be counted.** Parameters that are written as `name: &[T]`, without `mut`. Such a function can
+  have up to 12 parameters, none of them with `impl Trait` or `#[cfg]`.
+- **Numbers.** Literals, `name.len()`, `+`, and `*` with a literal on one side. They can occur in every
+  bound: `exactly(users.len() + orders.len())`, `between(ids.len(), ids.len() * 2)`. The order and the
+  spelling make no difference. `-`, `/`, `%` and the product of two lengths are errors.
+- **Comparison.** One number is at most another one only if that is true for all lengths. So `1` is not at
+  most `ids.len()`, because the slice could be empty, and two slices never have the same length just because
+  their names or types look alike.
+- **Loops.** `for id in ids`, `for id in ids.iter()` and `for index in 0..ids.len()` run once for each
+  element. Loops with a known number of iterations can be around and within them. A loop over a slice within
+  another one has no upper limit that could be written down, so it needs `unlimited` or `at_least`.
+- **Names.** After `let all = ids;`, both names mean the same slice. Whatever else has the name `ids`
+  does not count as the slice: a part such as `&ids[1..]`, an inner variable, or one that is `mut`.
+- **Calls.** If the contract of another function depends on a length, call and await it directly, as in
+  `read_all(users).await`, with a parameter of the own function. For anything else, as in
+  `read_all(&users[1..])`, a combinator or a closure, the compiler only knows that the effects can occur any
+  number of times. The function can be in another crate.
+
+If a contract is wrong, the compiler shows the numbers as types. `items_len` stands for `items.len()`:
+
+```rust,compile_fail
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(ids.len()))]
+async fn read_all_and_one_more(ids: &[u64]) -> Result<(), String> {
+    for id in ids {
+        env.database().read(*id).await?;
+    }
+    env.database().read(0).await?;
+    Ok(())
+}
+```
+
+```text
+error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Linear<Times<0>, Each<ids_len, Times<1>>>>`, but may occur `Linear<Times<1>, Each<ids_len, Times<1>>>`
+  |     env.database().read(0).await?;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
+```
+
+The declared number is `0 + 1 * ids.len()`, and the other one is `1 + 1 * ids.len()`. Within a loop, a third
+part is subtracted: `Linear<Times<1>, Each<ids_len, Times<1>>, Times<1>>` is the limit before the last
+iteration is complete.
+
+[`examples/symbolic-effects`](examples/symbolic-effects) uses such contracts across two crates.
 
 **Unknown effects.** A function without `#[effects]` works as before, and nothing is known about it.
 This is not the same as `#[effects()]`, which allows no effects. A function with a contract cannot
@@ -806,7 +923,8 @@ There are four kinds of statements, and only two of them are checked:
 | `#[requires(Database)]`: the function uses it        | The compiler                                  |
 | `#[effects(Read = exactly(1))]`: this is how often   | The compiler, given the statements below      |
 | `#[emits(Read)]`, `untracked`, `assume_grade`        | Nobody. These are what everything builds on   |
-| "Reads once for each item"                           | Nobody yet, see [planned](#planned)           |
+| `#[effects(Read = exactly(ids.len()))]`: once for each element | The compiler, in the same way       |
+| "Reads once for each page that the server has"       | Nobody yet, see [planned](#planned)           |
 
 If `find_user` reads twice, every contract that depends on `#[emits(Read)]` is wrong. An
 implementation of a service also must not do anything before its future is polled.
@@ -853,7 +971,9 @@ Some correct contracts are rejected as well, because the compiler only sees the 
   `result` is not known, and in `match result { other => … }` it is.
 - `if let Err(Missing) = result { … }` counts as a pattern that might not match, because `Missing` could be
   a constant. If it is a `struct` without fields, use `Err(_)` or `result.is_err()`. A constant whose name
-  begins with a lowercase letter, as in `Ok(limit)`, is an error there. Write a path such as `self::limit`.
+  begins with a lowercase letter, as in `Ok(limit)`, is an error if the pattern decides about effects. Write
+  a path such as `self::limit`. It is only accepted in an `if let` without `else` whose body does nothing but
+  perform operations, if the contract consists of `at_most` and `unlimited`.
 - If an operation returns a reference to a `Result`, that is not its outcome. If effects depend on
   it, or if the contract has `on_ok` or `on_err`, `match entry { … }` for a `&mut` and `entry.is_ok()` for
   any reference are errors. Write `match *entry { … }` and `(*entry).is_ok()`.
@@ -865,7 +985,13 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - `on_err` cannot distinguish kinds of errors.
 - An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
   if the loop is within another loop.
-- A number cannot depend on a value, as in `exactly(ids.len())`.
+- A number can only depend on [the lengths of slices](#count-once-for-each-element). The compiler also does
+  not use that a slice has an element while a loop visits it. If a loop ends after its first read, declare
+  `at_most(1)`, because `at_most(ids.len())` is rejected. If the iteration that ends a loop does more than the
+  others, the limit has to allow that for an empty slice as well, as in `at_most(ids.len() + 1)`.
+- In a block that contains an item with an attribute macro, such as another function with `#[effect]`, no name
+  counts as a slice or a stored result. The attribute could declare the same name. Move the item out of the
+  function.
 
 If two services of a function have accessors with the same name, calling that accessor is an error, as
 it is without a contract. Choose another name with `#[service(accessor = "...")]`, or use each service
@@ -1659,10 +1785,11 @@ cargo run --release -p efekt --example compile_scaling -- check debug release in
 
 None of this exists yet:
 
-- Counts that depend on values, such as `Read = exactly(ids.len())`. `#[effects]` and `grade!` accept
-  only literals now, so there is room for expressions.
-- Optional verification of such counts with Verus. It could also check what is trusted today: that
-  the implementations of a service do what `#[emits]` says.
+- Counts that depend on more than the lengths of slices: other collections and iterators, products of
+  lengths, and conditions on the arguments.
+- Optional verification of such counts with Verus.
+  [The checker](docs/effect-checker.md#what-verus-could-prove) has a list of what it could prove. It could
+  also check what is trusted today: that the implementations of a service do what `#[emits]` says.
 
 All have to respect what makes the numbers above possible. A grade is an associated type. It adds no
 data to a plan or a computation, no future around an effect, and no type that names the effect it

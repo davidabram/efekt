@@ -38,6 +38,10 @@ accepts neither an ungraded operation nor an ordinary future.
 4. `grade/flow.rs`, `grade/outcome.rs` and `grade/iteration.rs` in `efekt` give these functions their
    types. A state is a list of effects, each with a least and a greatest number of occurrences.
    `grade/count.rs` does the arithmetic.
+5. If the contract depends on the length of a slice, `symbols.rs` finds out which slices there are, and how
+   callers see them. `number.rs` parses the numbers. `grade/linear.rs` does the arithmetic with them, and
+   `grade/arguments.rs` replaces the lengths in the contract of a function that is called.
+   [More about that](#contracts-that-depend-on-lengths).
 
 The macro knows the order but no types, and the compiler knows the types. So everything whose order
 depends on types has to be rejected.
@@ -262,7 +266,8 @@ These things look obvious and are not:
   continue with both. Functions without groups need such a check
   only if an outcome decides, because the type of an operation is enough for `?`.
 - **`Ok(limit)` only matches some values** if `limit` is a constant. Such a name counts as a variable if
-  `let limit @ _ = ();` compiles. Names that begin with a capital letter always count as constants, and
+  `let limit @ _ = ();` compiles. That is not necessary for an `if let` without `else` if the contract only
+  has upper limits and the body only performs operations: values that do not match have fewer effects then. Names that begin with a capital letter always count as constants, and
   guards as something that might be false.
 - **`.map(..)` can be a method of a trait.** The own methods of `Result` come before those of any trait,
   but only for a `Result` by value. A trait for `&Result` can define a `map` that turns an error into a
@@ -403,8 +408,8 @@ programs, so that a change of this list is noticed.
 | Substitute the expression for the variable | Would perform the operation later or twice |
 
 The pairs defer the decision between two ranges until the outcome is known, and keep what is known about
-outcomes apart from the names of variables. The ranges are types, so nothing here calculates numbers in the macro. A future bound such as
-`exactly(items.len())` would be another kind of bound, and the pairs would contain it like any other.
+outcomes apart from the names of variables. The ranges are types, so nothing here calculates numbers in the
+macro. Numbers such as `items.len()` are part of ranges like any other.
 
 ### Compatibility
 
@@ -419,7 +424,7 @@ outcomes apart from the names of variables. The ranges are types, so nothing her
 - Contracts that were accepted before results in variables were followed still are, with an exception. Names
   that look like something else are an error now if a function with groups looks at such a result, or if an
   outcome decides about effects in a function without groups. They have always been one for operations in
-  functions with groups: a constant like `limit` in `Ok(limit)`, a trait with a method `is_ok` or
+  functions with groups: a constant like `limit` in `Ok(limit)`, with the exception above, a trait with a method `is_ok` or
   `map` that comes before the one of `Result`, and another macro named `matches!`. Use the path of the
   constant, or another name. The same applies to an operation that returns a reference to a `Result`, if
   the function matches a `&mut` or calls a method such as `is_ok`. Dereference the variable there.
@@ -435,6 +440,142 @@ outcomes apart from the names of variables. The ranges are types, so nothing her
 | Only the names `Ok` and `Err` | Accepts wrong contracts |
 | A more precise grade for `succeed` and `fail` | It would not be `()`, which existing signatures state |
 | A different upper limit until the end | Nobody knows the outcome, so it can only be the greater one |
+
+## Contracts that depend on lengths
+
+```rust,ignore
+#[effects(Read = exactly(items.len() * 2 + 1))]
+async fn process(items: &[Item], users: &[User]) -> Result<(), Error>
+```
+
+> For all lengths of all slices, every execution satisfies the contract with these lengths.
+
+Each slice has a length that is one natural number as long as the function runs, because nobody can change a
+`&[T]` or the variable that holds it. Nothing else is known about these numbers, not even that one of them is
+not zero.
+
+### Numbers
+
+| In the contract | Type |
+|---|---|
+| `1` | `Times<1>`, as before |
+| `items.len() * 2 + 1` | `Linear<Times<1>, Each<items_len, Times<2>, Each<users_len, Times<0>>>>` |
+
+`Linear<C, T, D>` is `C + T - D`. `T` lists **all** slices of the function in the order of its parameters, so
+equal numbers have equal types, and two numbers can be added and compared part by part. The macro turns an
+expression into this form, and rejects everything that has none. Digits are added and multiplied as always,
+so the work depends on the number of digits, and nothing overflows. Literals that do not fit into `u64` are
+errors of the macro.
+
+- `C + k1 * n1 + k2 * n2 <= C' + k1' * n1 + k2' * n2` holds for all lengths exactly if `C <= C'`, `k1 <= k1'` and
+  `k2 <= k2'`. The comparison therefore accepts everything that is true, and needs no solver. Anything else is
+  `Unordered`, which fulfills no bound.
+- If two ways meet whose numbers are not comparable, the state contains the greater one of each part as the
+  upper limit, and the smaller one as the lower limit. `max(n, 1)` becomes `n + 1`. That is always safe.
+
+### Loops over slices
+
+A loop runs `n` times, and `n` can be 0. In the table [above](#loops), the upper limit in the body is
+`greatest + (n - 1) * b`. That is what `D` is for: `greatest + n * b - b`. The body only runs if `n` is at
+least 1, so this is never negative. After the loop, there is no `D`.
+
+- A `break`, `?` or `return` can happen in any iteration. So its lower limit is the one before the loop, and
+  its upper limit that of the body.
+- A constant number of iterations multiplies a `Linear`. If the number of iterations is a length and so is what
+  happens in each of them, the product is not a `Linear`. The upper limit is then `WithoutLimit`, and the lower
+  one only contains the constant part of an iteration.
+- The body never knows that `n >= 1`. So `for id in ids { read(id).await; break; }` performs at most 1, but not
+  at most `ids.len()`.
+
+### Which slice
+
+The macro sees only names. `items` could be the parameter, an inner variable, a constant, or something from
+a macro. Two things have to agree before a loop or an argument counts as a slice:
+
+1. **`Bindings` finds the parameter** as the innermost name, by the rules for
+   [results in variables](#which-variable).
+2. **The compiler finds the companion.** Next to each slice is a variable `__efekt_length_items` of the type
+   `Length<U>`, whose name has the origin of the name of the slice. The generated code uses it with the origin
+   of the name at that place. `U` is the length as a list like `T` above.
+
+`let other = items;` creates another companion with the same type, unless `other` is `mut`, has a type that is
+not `&[T]`, or a `#[cfg]` could remove the statement. Everything else has no companion: parts of slices,
+variables from patterns, and the values of blocks.
+
+`iterated(iterator, companion, slot)` accepts only `&[T]`, `slice::Iter<T>` and `Range<usize>`. The iterator is
+`items`, `items.iter()` or `0..items.len()`, where `items` has a type that is written as `&[T]`. The own methods
+of slices come before those of any trait, so nobody can define another `len` or `iter` for them. Ranges such
+as `0..=items.len()` are left out.
+
+The type of a length is an empty `enum` in the generated function. Two functions never share one, even if
+their parameters have the same name. It is called `items_len` only because of the messages.
+
+### What callers know
+
+Names of parameters mean nothing to callers, and closures or function pointers do not even have them. So
+the signature contains positions:
+
+```rust,ignore
+Grade = Depends<
+    (&'a [Item], &'b [User]),
+    (Occurs<Read, Exactly<Linear<Times<1>, Each<Argument<0>, Times<2>>>>>, ()),
+>
+```
+
+For `process(all, users).await`, the macro generates `called(process, process(all, users), (L0, (L1, ())), slot)`.
+`L0` is the companion of `all`, or `Unmeasured` if there is none. `Apply` replaces each `Argument<I>` by the
+list in `LI`, multiplied by its factor, and adds everything. With `Unmeasured`, the number is anything from 0
+to `WithoutLimit`. This only uses the type of the function, so it makes no difference in which crate it is,
+or under which name.
+
+**A call is not always the call of the function with the contract.** `second(users, read_all(orders))` returns
+an effect whose contract is about `orders`, and `users` is at position 0. Three things rule that out:
+
+- `Depends` contains the types of all parameters, and `called` requires that `process` has exactly those. A
+  function that receives the effect would have a parameter whose type contains itself.
+- A closure such as `|a, b| copy(b, a)` has the right types. So the macro uses `called` only if the function is
+  the name of an item: a path with several segments, or a name that no pattern in the function introduces.
+- An item has to state the contract in its signature. `grade!` and `#[emits]` cannot express one about lengths,
+  so only `#[effect]` does. Writing `Depends` by hand is like `assume_grade`.
+
+The types of the parameters are in the return type, so their lifetimes need names. The macro adds `'__efekt_0`
+and so on, also for a return type that borrows from the only one of them. That is why `impl Trait` is not
+possible for parameters here. Existing signatures do not change, because only contracts with a length are
+affected.
+
+Everything else that receives a `Depends` treats all lengths as unknown: combinators, `provide_to`,
+`check_grade`, and functions whose own contract contains no length.
+
+### What it costs to count lengths
+
+Contracts without a length generate the same code as before. `cargo check` for 200 functions, in milliseconds:
+
+| | Without a contract | With a contract |
+|---|---|---|
+| Three operations in a constant loop, `exactly(3)` | 466 | 1,033 |
+| One loop, `exactly(ids.len())` | 453 | 1,198 |
+| Two calls of such a function, `exactly(ids.len() * 2)` | 536 | 1,416 |
+| A loop in a loop, `exactly(ids.len() * 1_000_000)` | 493 | 2,984 |
+
+The last one takes longer because of its seven digits, and not because of its value. The futures have the same
+size with and without the contract.
+
+### What Verus could prove
+
+None of this exists. These are obligations that the types cannot express, and that the checker rejects or
+counts as unknown today:
+
+| Obligation | Example |
+|---|---|
+| Nonlinear numbers | `for user in users { for order in orders { … } }` performs `users.len() * orders.len()` |
+| Loops that depend on data | `while let Some(page) = next(page).await` ends after `pages` iterations |
+| Loop invariants | `total` is the number of effects so far, which shows that `n >= 1` in the body |
+| Conditions on arguments | If `ids` is not empty, at least one effect occurs |
+| Relations between lengths | `left.len() == right.len()`, or `part.len() <= all.len()` for a part |
+| Inequalities that need a case distinction | At most `max(ids.len(), 1)`, where the checker only finds `ids.len() + 1` |
+
+Such a proof would be about a model of the function, and not about the code that runs. It would need a way
+back into a contract that is as visible as `assume_grade`. Nothing in the checker is prepared for it.
 
 ## Rules for the types
 
