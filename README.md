@@ -1517,25 +1517,26 @@ corresponds to `Effect<A, E, R>`.
   operation in a zero-sized slot, and describes the control flow of the body as function calls:
 
   ```rust,ignore
-  let slot0 = Slot::NEW;
-  let slot1 = Slot::NEW;
-  let future = async move {
-      let env = <__Env as HasDatabase>::track(&environment, ());
-      let first = Perform::perform(recorded(load_user(first), slot0), &environment).await?;
-      let second = Perform::perform(recorded(load_user(second), slot1), &environment).await?;
-      Ok((first, second))
-  };
-  if false {
-      let state = start::<(Occurs<Read, Between<Times<1>, Times<2>>>, ())>();
-      let state = after(&state, &slot0);
-      within_budget(&state, &slot0);
-      can_end(&state);
-      let state = after(&state, &slot1);
-      within_budget(&state, &slot1);
-      can_end(&state);
-      can_end(&state);
+  async move {
+      type Contract = (Occurs<Read, Between<Times<1>, Times<2>>>, ());
+      let (contract, (slot0, (slot1, ()))) = link::<Contract, (_, (_, ()))>();
+      let result = {
+          let env = <__Env as HasDatabase>::track(&environment, ());
+          let first = recorded(load_user(first), &environment, slot0).await?;
+          let second = recorded(load_user(second), &environment, slot1).await?;
+          Ok((first, second))
+      };
+      if false {
+          let _ = impossible();
+          let state = begin(contract);
+          let state = spend(state, slot0);
+          can_end(state);
+          let state = spend(state, slot1);
+          can_end(state);
+          can_end(state);
+      }
+      (environment, result)
   }
-  future
   ```
 
   A state is a type with the least and the greatest number of occurrences of each label. The trait
@@ -1773,13 +1774,15 @@ drop(program.0.start());
 - In an effectful function, avoid macros other than the standard ones above if the function is nested
   deeply. They keep the body in a future of its own.
 
-These commands print the numbers of this section. The last one takes a few minutes, and accepts
-`--efekt PATH` to measure another checkout of `crates/efekt`:
+These commands print the numbers of this section. The last two take a few minutes, and accept
+`--efekt PATH` to measure another checkout of `crates/efekt`. `verification_cost` measures
+[what contracts cost](docs/effect-checker.md#what-a-contract-costs):
 
 ```sh
 cargo run --release -p efekt --example future_size
 cargo run --release -p efekt --example scaling
 cargo run --release -p efekt --example compile_scaling -- check debug release incremental
+cargo run --release -p efekt --example verification_cost -- check incremental
 ```
 
 `cargo test -p efekt --test representation` checks the growth of futures and the use of the stack.

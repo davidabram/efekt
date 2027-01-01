@@ -27,8 +27,9 @@ accepts neither an ungraded operation nor an ordinary future.
 ## How it works
 
 1. `flow.rs` in `efekt-macros` walks through the body once, in the order of evaluation. It wraps the
-   operand of each `.await` in `recorded(operation, slot)`, which gives the slot the type of the grade.
-   The result is a small tree of `Steps`: operations, exits, jumps, branches, blocks and loops.
+   operand of each `.await` in `recorded(operation, environment, slot)`, which starts the operation and
+   gives the slot the type of its grade. `flow/slots.rs` declares the slots. The result is a small tree of
+   `Steps`: operations, exits, jumps, branches, blocks and loops.
 2. `flow/iterations.rs` finds out how often a `for` runs its body, and wraps the iterator in
    `counted(iterator, slot)`. `flow/outcomes.rs` finds out whether a value is `Ok` or `Err`, and
    `flow/bindings.rs` which variable holds which result. `flow/steps.rs` defines the tree.
@@ -103,8 +104,8 @@ For `n` iterations, each of which adds between `a` and `b` occurrences to a stat
 
 | State | Least | Greatest |
 |---|---|---|
-| Anywhere in the body, `within` | `least` | `greatest + (n - 1) * b` |
-| After all iterations, `completed` | `least + n * a` | `greatest + n * b` |
+| Anywhere in the body, the first result of `repeat` | `least` | `greatest + (n - 1) * b` |
+| After all iterations, the second one | `least + n * a` | `greatest + n * b` |
 | If the number is not known | `least` | `greatest`, or unlimited if `b` is not 0 |
 
 The first row holds for every iteration, so the budget is checked on every prefix, and each `break`, `?`
@@ -125,6 +126,11 @@ exponentially. Loops without a jump need only the numbers of the inner loops, an
 A single iteration of a loop that cannot be reached also starts as unreachable. This is only known for
 the outermost loop, because the inner ones are described before it. Hence the rule that an effect in an
 inner loop that never runs has to be declared.
+
+A body that only performs operations, one after the other, needs none of this. Each operation then occurs
+`n` times as often, and `spend_each` adds that at once. The greatest number only grows, so the state after
+the last operation is also the limit for everything before. Such a loop is part of the code around it. If
+that is never reached, its effects do not have to be declared.
 
 ### Numbers of iterations
 
@@ -530,13 +536,15 @@ Grade = Depends<
 For `process(all, users).await`, the macro generates this:
 
 ```rust,ignore
-let callee = Slot::NEW;
-called(callee, callee(process, callee)(all, users), (L0, (L1, ())), slot).await
+let mut callee;
+called({ callee = process; callee }(all, users), environment, callee, (L0, (L1, ())), slot).await
 ```
 
-The function `callee` returns `process`, and tells the variable `callee` its type. So the parameters that are
-compared are those of the function that is called, with the same generic arguments. `L0` is the companion of `all`, or `Unmeasured` if there is none. `Apply` replaces each `Argument<I>` by the
-list in `LI`, multiplied by its factor, and adds everything. With `Unmeasured`, the number is anything from 0
+Both mentions of `callee` have the same type. So the parameters that are compared are those of the function
+that is called, with the same generic arguments. `L0` is the companion of `all`, or `Unmeasured` if there is
+none. `Apply` checks the parameters, and returns `Applied<L, G>`: the contract `G` for the lengths `L`. Only
+the description evaluates it. `Measure` replaces each `Argument<I>` by the list in `LI`, multiplied by its
+factor, and adds everything. With `Unmeasured`, the number is anything from 0
 to `WithoutLimit`. This only uses the type of the function, so it makes no difference in which crate it is,
 or under which name.
 
@@ -565,17 +573,8 @@ Everything else that receives a `Depends` treats all lengths as unknown: combina
 
 ### What it costs to count lengths
 
-Contracts without a length generate the same code as before. `cargo check` for 200 functions, in milliseconds:
-
-| | Without a contract | With a contract |
-|---|---|---|
-| Three operations in a constant loop, `exactly(3)` | 466 | 1,033 |
-| One loop, `exactly(ids.len())` | 453 | 1,198 |
-| Two calls of such a function, `exactly(ids.len() * 2)` | 536 | 1,416 |
-| A loop in a loop, `exactly(ids.len() * 1_000_000)` | 493 | 2,984 |
-
-The last one takes longer because of its seven digits, and not because of its value. The futures have the same
-size with and without the contract.
+The numbers are [below](#what-a-contract-costs). A large factor takes longer because of its digits, and not
+because of its value. The futures have the same size with and without the contract.
 
 ### What Verus could prove
 
@@ -607,18 +606,77 @@ back into a contract that is as visible as `assume_grade`. Nothing in the checke
 - Accessors of different services are compared by name in `accessor.rs`, because Rust would choose the
   first one.
 
+### What the borrow checker has to see
+
+The description is in `if false { let _ = impossible(); ... }`. That function returns a type without values,
+so no path leads past the call. The compiler checks the types there, but not the borrows, which saves much of
+the time. Code after a `return` would be as cheap at first. But the compiler does not keep the results for
+functions that contain such code, and would check all of them again after each edit.
+
+The types are enough for everything except one thing: `Lent<'a>` and `Lent<'b>` are two labels, and only the
+borrow checker can tell them apart.
+
+So one call is before the body, where the borrow checker sees it:
+
+```rust,ignore
+let (contract, (slot0, (slot1, ()))) = link::<Contract, (_, (_, ()))>();
+```
+
+It requires `G: DeclaredIn<Contract, I>` for each slot, where `G` is the grade of the operation and `I` lists
+the positions of its labels in the contract. The description infers the same `I`, because `Charge` finds each
+label at its position in the state. So the numbers are counted for exactly those labels that the borrow
+checker has compared. `graded_lifetimes.rs` in the compile-fail tests fails without this call.
+
+Two positions are special:
+
+- `Nowhere` is for an operation that is never performed, which can have any label. `Charge` has it only for
+  the state `Unreachable`. If the description mentions an operation several times, each mention has its own
+  position, because one of them can be unreachable and another one not.
+- `Undeclared` is for a label that the contract does not have. `DeclaredIn` accepts it, and no state does. The
+  only purpose is that the message names the label.
+
+**The grade is stated twice if it depends on a slice.** The types that stand for the lengths are declared in
+the body, where they can hide a label of the same name. The argument of `graded` is in their scope, and has to
+be the grade in the signature. Without it, a function could promise one effect and perform another one.
+
 ## What it costs
 
-Everything happens at compile time. The description is in a branch that never runs, and the optimizer
-removes it. Five functions that store results, with contracts for each outcome, have the same
-instructions as with flat contracts, and as with the version before results in variables were followed.
+Everything happens at compile time. The description is in a branch that never runs, and the compiler drops
+it. Five functions that store results, with contracts for each outcome, have the same instructions as with
+flat contracts, and as with the version before results in variables were followed.
+
+### What a contract costs
+
+`cargo check` for programs of 200 functions, in milliseconds. "Before" is the version that described every
+function in code that the borrow checker saw, too. Each row is the sum of two or three programs, and the last
+column is about the time that the contracts add:
+
+| | Without contracts | Before | Now | Saved |
+|---|---|---|---|---|
+| Constant numbers | 1,298 | 3,035 | 2,136 | 50 % |
+| Lengths of slices | 1,598 | 4,866 | 3,119 | 52 % |
+| Functions that call each other | 1,929 | 4,195 | 3,279 | 39 % |
+| Branches, and loops with an exit | 1,356 | 3,183 | 2,406 | 42 % |
+| Contracts for each outcome | 1,091 | 2,567 | 2,034 | 35 % |
+| Calls of another crate | 1,009 | 2,983 | 2,351 | 31 % |
+| A factor of 1,000,000 | 935 | 4,595 | 1,947 | 72 % |
+| All of them | 9,216 | 25,424 | 17,272 | 49 % |
+
+These are the lower medians of two runs, and runs differ by a few percent. The compiler executes 53 percent
+fewer instructions for the contracts, which does not depend on what else the computer does. After an edit of a
+single function, the contracts add 52 percent less time than before.
+
+What remains is mostly the type checker. Every operation is a generic call whose labels have to be found in
+the contract, and a call of a function with slices also compares the types of all parameters. A loop with an
+exit is described as a whole, and its function is checked again after each edit.
 
 ### Flat contracts
 
 Contracts without groups pay for outcomes that they do not have. Since outcomes exist, `cargo check` took
-up to 17 percent longer for them. Most of that is gone. Milliseconds, with an empty program at about 45:
+up to 17 percent longer for them. Most of that is gone. Milliseconds, with an empty program at about 45, and
+measured before the changes above:
 
-| `cargo check` | Before outcomes | With outcomes | Now |
+| `cargo check` | Before outcomes | With outcomes | Afterwards |
 |---|---|---|---|
 | 40 functions that await each other | 214 | 234 | 220 |
 | 40 operations in one function | 121 | 142 | 125 |
@@ -631,7 +689,7 @@ up to 17 percent longer for them. Most of that is gone. Milliseconds, with an em
 
 - **One call for each operation.** `attempt` adds the effects for both outcomes and compares them with the
   budget. The compiler has to find the labels of the operation in the contract only once.
-- **One associated type for two states.** `Split::Output` is a pair. The compiler infers the position of
+- **One associated type for two states.** `Divide::Output` is a pair. The compiler infers the position of
   each label for every projection again, so two of them meant that everything was inferred twice.
 - **One state if the outcomes do not differ.** `Dependent` tells that for a grade, and `Attempt` then adds the
   effects once. This is the same code as for grades with outcomes, not a second checker: both use
