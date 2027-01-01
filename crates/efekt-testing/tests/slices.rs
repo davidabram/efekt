@@ -8,6 +8,7 @@ use efekt_testing::profile::settings;
 use efekt_testing::search;
 use efekt_testing::slices::{
     Contract, DECIDE, DECLARATIONS, Execution, Function, LENGTH, SCRIPTS, Statements, WORLD,
+    forwarding,
 };
 use efekt_testing::subject::compiler;
 use hegel::TestCase;
@@ -39,7 +40,8 @@ impl Case {
 
     fn helper(&self, index: usize) -> String {
         let (function, contract) = &self.helper;
-        function.render(&format!("helper{index}"), contract, "")
+        let name = format!("helper{index}");
+        function.render(&name, contract, "") + &forwarding(&name, contract)
     }
 
     fn user(&self, index: usize) -> String {
@@ -127,10 +129,11 @@ fn contracts_that_can_be_violated_are_rejected() {
             .count()
     };
     let is_accepted = |decision: &Decision| *decision == Decision::Accepted;
-    let is_rejected = |decision: &Decision| matches!(decision, Decision::Rejected(_));
+    let is_rejected = |decision: &Decision| matches!(decision, Decision::Rejected(message) if is_about_effects(message));
+    let is_invalid = |decision: &Decision| matches!(decision, Decision::Rejected(message) if !is_about_effects(message));
     println!(
         "{} programs in two crates; violated: {} rejected, {} accepted; fulfilled: {} accepted, \
-         {} rejected; {} undecided",
+         {} rejected; {} undecided; {} invalid",
         cases.len(),
         count(true, is_rejected),
         count(true, is_accepted),
@@ -139,6 +142,10 @@ fn contracts_that_can_be_violated_are_rejected() {
         decisions
             .iter()
             .filter(|decision| **decision == Decision::Undecided)
+            .count(),
+        decisions
+            .iter()
+            .filter(|decision| is_invalid(decision))
             .count(),
     );
     let failures = cases

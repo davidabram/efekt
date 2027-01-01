@@ -128,6 +128,7 @@ pub fn is_about_effects(message: &str) -> bool {
         "finite effect bound",
         "effect count mismatch",
         "undeclared effect",
+        "cannot tell which slices",
     ];
     reasons.iter().any(|reason| message.contains(reason))
 }

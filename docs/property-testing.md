@@ -222,7 +222,9 @@ something else, and one in which two variables look the same because of a macro.
 - **`slices`** is about contracts that depend on the lengths of slices. It has a generator and an interpreter
   of its own in `slices.rs`. Each function takes two slices, and can call one in another crate that uses the
   same names for other parameters. Names are used again for the same slice, for the other one, for a part of
-  one, and for variables that change. The interpreter runs a function for all pairs of lengths from 0 to 3,
+  one, and for variables that change. Tuples exchange names, and `#[cfg]` removes some of the new ones. Half of
+  the calls are not direct ones: a function without `#[effect]` states the same grade and exchanges the
+  arguments, a closure does the same, or a generic function returns the effect. The interpreter runs a function for all pairs of lengths from 0 to 3,
   with 40 sequences of decisions each. The contract is then wrong by one in a single place, or confuses the
   two slices. Programs that the compiler accepts also run, and have to do the same as in the interpreter.
   Another property writes the same number in different ways, and lets a function do that many operations:

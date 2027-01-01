@@ -34,6 +34,7 @@ pub trait Store {
     #[emits()]
     fn decide(&self) -> bool;
 }
+pub fn second<A, B>(_: A, value: B) -> B { value }
 ";
 
 /// What a crate that runs functions needs in addition.
@@ -126,13 +127,62 @@ pub enum Handling {
     Propagate,
 }
 
+/// How a function calls the other one.
+#[derive(Clone, Copy, Debug)]
+pub enum Way {
+    /// `helper(items, 0, others)`
+    Direct,
+    /// A function without `#[effect]` that states the same grade, but exchanges the arguments.
+    Forwarded,
+    /// A closure that exchanges the arguments.
+    Closure,
+    /// A function that returns its second argument, and has the same first one as the call.
+    Returned,
+}
+
+impl Way {
+    fn draw(tc: &TestCase) -> Self {
+        match index(tc, 12) {
+            0..4 => Self::Forwarded,
+            4 => Self::Closure,
+            5 => Self::Returned,
+            _ => Self::Direct,
+        }
+    }
+
+    /// The arguments that the other function receives.
+    fn received(self, [first, second]: [usize; 2]) -> [usize; 2] {
+        match self {
+            Self::Direct => [first, second],
+            Self::Forwarded | Self::Closure | Self::Returned => [second, first],
+        }
+    }
+
+    /// Writes the call of the function with this path, and what has to come before it.
+    fn render(self, [first, second]: [&str; 2], callee: &str) -> (String, String) {
+        let exchanged = format!("{callee}({second}, 0, {first})");
+        match self {
+            Self::Direct => (String::new(), format!("{callee}({first}, 0, {second})")),
+            Self::Forwarded => {
+                let call = format!("{callee}_forwarded({first}, 0, {second})");
+                (String::new(), call)
+            }
+            Self::Closure => (
+                format!("let exchange = |first, second| {callee}(second, 0, first);\n"),
+                format!("exchange({first}, {second})"),
+            ),
+            Self::Returned => (String::new(), format!("second({first}, {exchanged})")),
+        }
+    }
+}
+
 /// A part of a function.
 #[derive(Clone, Debug)]
 pub enum Statement {
     /// Performs the effect with this index.
     Operate(usize, Handling),
     /// Calls the other function.
-    Call([usize; 2], Handling),
+    Call(Way, [usize; 2], Handling),
     /// Performs an effect, and continues differently after an error.
     Match(usize, Vec<Statement>, Vec<Statement>),
     /// Visits a slice.
@@ -145,6 +195,10 @@ pub enum Statement {
     IfEmpty(usize, Vec<Statement>, Vec<Statement>),
     /// Introduces a variable.
     Bind(usize, Value),
+    /// Gives two slices the names of each other.
+    Exchange(usize, usize),
+    /// Introduces a variable, if this is true. Otherwise, `#[cfg]` removes the statement.
+    Conditional(bool, usize, usize),
     /// Introduces a variable, and then assigns another slice to it.
     Reassign(usize, usize, usize),
     /// Opens a scope.
@@ -245,7 +299,13 @@ impl Place {
             let names = index(tc, 3);
             statements.extend((0..names).map(|_| self.choose(tc, 3 + index(tc, 2))));
             statements.push(if self.can_call && index(tc, 3) > 0 {
-                self.choose(tc, 2)
+                let latest = self.names[self.names.len() - 1];
+                let arguments = match index(tc, 3) {
+                    0 => [latest, self.name(tc)],
+                    1 => [self.name(tc), latest],
+                    _ => [self.name(tc), self.name(tc)],
+                };
+                Statement::Call(Way::draw(tc), arguments, handling(tc))
             } else {
                 let body = vec![Statement::Operate(index(tc, LABELS), handling(tc))];
                 Statement::Each(visit(tc, !self.can_call), self.name(tc), body)
@@ -257,13 +317,30 @@ impl Place {
     fn choose(&mut self, tc: &TestCase, choice: usize) -> Statement {
         match choice {
             0 | 1 => Statement::Operate(index(tc, LABELS), handling(tc)),
-            2 if self.can_call => Statement::Call([self.name(tc), self.name(tc)], handling(tc)),
+            2 if self.can_call => {
+                let arguments = [self.name(tc), self.name(tc)];
+                Statement::Call(Way::draw(tc), arguments, handling(tc))
+            }
             2 => Statement::Operate(0, Handling::Ignore),
             4 if self.can_call => {
                 let (first, second) = (self.name(tc), self.name(tc));
                 let name = index(tc, NAMES.len());
                 self.names.push(name);
                 Statement::Reassign(name, first, second)
+            }
+            3 | 4 if self.can_call && index(tc, 4) == 0 => {
+                let (first, second) = (self.name(tc), self.name(tc));
+                if first != second && tc.draw_silent(gs::booleans()) {
+                    return Statement::Exchange(first, second);
+                }
+                let is_present = tc.draw_silent(gs::booleans());
+                let name = if is_present {
+                    index(tc, NAMES.len())
+                } else {
+                    second
+                };
+                self.names.push(name);
+                Statement::Conditional(is_present, name, first)
             }
             3 | 4 => {
                 let value = match index(tc, if self.can_call { 6 } else { 4 }) {
@@ -391,9 +468,12 @@ impl Machine<'_> {
         };
         match statement {
             Statement::Operate(label, handling) => after(self.operate(*label), handling),
-            Statement::Call(arguments, handling) => {
+            Statement::Call(way, arguments, handling) => {
                 let callee = self.callee.expect("the generator knows whether it exists");
-                after(self.call(callee, arguments.map(length)), handling)
+                after(
+                    self.call(callee, way.received(*arguments).map(length)),
+                    handling,
+                )
             }
             Statement::Match(label, success, failure) => {
                 let branch = if self.operate(*label) {
@@ -427,6 +507,14 @@ impl Machine<'_> {
                     Value::Either(_, second) => length(*second),
                 };
                 variables.push((*name, value));
+                Flow::Next
+            }
+            Statement::Exchange(first, second) => {
+                variables.extend([(*first, length(*second)), (*second, length(*first))]);
+                Flow::Next
+            }
+            Statement::Conditional(is_present, name, slice) => {
+                variables.extend(is_present.then(|| (*name, length(*slice))));
                 Flow::Next
             }
             Statement::Reassign(name, first, second) => {
@@ -504,6 +592,17 @@ impl Function {
     }
 }
 
+/// Writes a function that states the contract of another one in its signature, but exchanges the arguments.
+#[must_use]
+pub fn forwarding(name: &str, contract: &Contract) -> String {
+    let grade = contract.grade();
+    format!(
+        "pub fn {name}_forwarded<'a, R: HasStore>(first: &'a [u64], number: u8, second: &'a [u64])\n\
+         -> efekt::Effect<impl efekt::Computation<R, Output = (), Error = (), Grade = {grade}>> {{\n\
+         {name}(second, number, first)\n}}\n"
+    )
+}
+
 fn statements(list: &[Statement], callee: &str, loops: usize, source: &mut String) {
     for item in list {
         statement(item, callee, loops, source);
@@ -525,9 +624,9 @@ fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) 
         Statement::Operate(label, handling) => {
             perform(&format!("env.store().{}()", METHODS[*label]), handling)
         }
-        Statement::Call([first, second], handling) => {
-            let (first, second) = (NAMES[*first], NAMES[*second]);
-            perform(&format!("{callee}({first}, 0, {second})"), handling)
+        Statement::Call(way, arguments, handling) => {
+            let (preparation, call) = way.render(arguments.map(|name| NAMES[name]), callee);
+            preparation + &perform(&call, handling)
         }
         Statement::Match(label, success, failure) => format!(
             "match env.store().{}().await {{\nOk(()) => {}\nErr(()) => {}\n}}\n",
@@ -580,6 +679,15 @@ fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) 
             };
             format!("let {}{ty} = {value};\n", NAMES[*name])
         }
+        Statement::Exchange(first, second) => {
+            let [first, second] = [first, second].map(|name| NAMES[*name]);
+            format!("let ({first}, {second}) = ({second}, {first});\n")
+        }
+        Statement::Conditional(is_present, name, slice) => {
+            let condition = if *is_present { "all" } else { "any" };
+            let [name, slice] = [name, slice].map(|name| NAMES[*name]);
+            format!("#[cfg({condition}())]\nlet {name} = {slice};\n")
+        }
         Statement::Reassign(name, first, second) => {
             let [name, first, second] = [name, first, second].map(|name| NAMES[*name]);
             format!("let mut {name} = {first};\n{name} = {second};\n")
@@ -618,6 +726,28 @@ impl Number {
     fn parts(&mut self) -> [&mut usize; 3] {
         let [first, second] = &mut self.factors;
         [&mut self.constant, first, second]
+    }
+
+    /// Writes the type that stands for the number. `last` is the last slice that the contract depends on.
+    fn to_type(self, last: usize) -> String {
+        let digits = |number: usize| {
+            let digits = number.to_string();
+            let digits = digits
+                .chars()
+                .map(|digit| format!("efekt::grade::Times<{digit}"));
+            let count = number.to_string().len();
+            digits.rev().collect::<Vec<_>>().join(", ") + &">".repeat(count)
+        };
+        let constant = digits(self.constant);
+        if self.factors == [0; 2] {
+            return constant;
+        }
+        let factors = [self.factors[0], 0, self.factors[1]];
+        let terms = (0..=2 * last).rfold("()".to_owned(), |rest, position| {
+            let factor = digits(factors[position]);
+            format!("efekt::grade::Each<efekt::grade::Argument<{position}>, {factor}, {rest}>")
+        });
+        format!("efekt::grade::Linear<{constant}, {terms}>")
     }
 
     /// Writes the number in a way that depends on `spelling`.
@@ -668,6 +798,23 @@ impl Bound {
             Self::AtLeast(number) => count >= number.value(lengths),
             Self::Unlimited => true,
         }
+    }
+
+    fn number(self) -> Number {
+        match self {
+            Self::Exactly(number) | Self::AtMost(number) | Self::AtLeast(number) => number,
+            Self::Unlimited => Number::default(),
+        }
+    }
+
+    fn to_type(self, last: usize) -> String {
+        let name = match self {
+            Self::Exactly(_) => "Exactly",
+            Self::AtMost(_) => "AtMost",
+            Self::AtLeast(_) => "AtLeast",
+            Self::Unlimited => return "efekt::grade::Unlimited".to_owned(),
+        };
+        format!("efekt::grade::{name}<{}>", self.number().to_type(last))
     }
 
     /// Writes the bound in a way that depends on `spelling`.
@@ -832,6 +979,28 @@ impl Contract {
         let bounds = self.bounds[usize::from(!execution.is_success)];
         let mut bounds = bounds.into_iter().enumerate();
         bounds.all(|(label, bound)| bound.allows(execution.count(label), execution.lengths))
+    }
+
+    /// Writes the grade as `#[effect]` does, so that another function can state the same one.
+    fn grade(&self) -> String {
+        let numbers = || self.bounds.iter().flatten().map(|bound| bound.number());
+        let last = (0..2).rfind(|slice| numbers().any(|number| number.factors[*slice] > 0));
+        let [success, failure] = self.bounds;
+        let grade = (0..LABELS).rfold("()".to_owned(), |rest, label| {
+            let last = last.unwrap_or(0);
+            let [success, failure] = [success, failure].map(|bounds| bounds[label].to_type(last));
+            let bound = if self.is_split {
+                format!("efekt::grade::OnOutcome<{success}, {failure}>")
+            } else {
+                success
+            };
+            let label = ["Read", "Write"][label];
+            format!("(efekt::grade::Occurs<{label}, {bound}>, {rest})")
+        });
+        match last {
+            Some(_) => format!("efekt::grade::Depends<(&'a [u64], u8, &'a [u64]), {grade}>"),
+            None => grade,
+        }
     }
 
     fn render(&self, names: [&str; 2]) -> String {
