@@ -379,6 +379,9 @@ fn alias(program: &mut Program) {
 
 /// Whether the compiler might not follow a variable only because of its name.
 ///
+/// If it does after a change, it can accept more. But it also relies on more, for example that the names
+/// in a pattern are no constants.
+///
 /// That happens if a macro has an argument with the name of one of its own variables, which `#[effect]`
 /// cannot tell apart. It also happens if a pattern introduces a variable, and another one has the same
 /// name, because a pattern has no place for a companion.
@@ -414,10 +417,14 @@ fn is_preserved(
     after: &Decision,
 ) -> bool {
     let is_accepted = *after == Decision::Accepted;
-    let relies_on_names = changes.contains(&Change::Split) || changes.contains(&Change::Look);
+    let relies_on_names = |change: &_| match change {
+        Change::Split | Change::Look => true,
+        Change::Name | Change::Scope => depends_on_names(subject),
+        _ => false,
+    };
     match (before, after) {
         (Decision::Accepted, Decision::Rejected(message) | Decision::Undecided(message))
-            if relies_on_names && is_about_names(message) =>
+            if changes.iter().any(relies_on_names) && is_about_names(message) =>
         {
             return true;
         }

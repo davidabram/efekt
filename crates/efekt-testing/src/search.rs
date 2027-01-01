@@ -20,7 +20,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(60);
 
 /// How many failures are printed before one of them is shrunk. They can have different causes, and the
 /// first one must not hide the others.
-const EXAMPLES: usize = 3;
+const EXAMPLES: usize = 10;
 
 /// Generates cases.
 #[must_use]
