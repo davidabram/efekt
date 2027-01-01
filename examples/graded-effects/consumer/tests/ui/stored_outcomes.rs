@@ -50,6 +50,18 @@ async fn swaps_the_outcomes(user: &User) -> Result<Vec<User>, ServiceError> {
     users
 }
 
+/// The other crate has already saved a user after an error.
+#[effect]
+#[requires(Database)]
+#[effects(Read = between(1, 2), Write = exactly(1))]
+async fn saves_after_the_wrong_outcome(user: &User) -> Result<bool, ServiceError> {
+    let both = or_save(load_both(0, 1), user).await;
+    if both.is_err() {
+        let _ = domain::save_user(user).await;
+    }
+    both.map(|(first, second)| first == second)
+}
+
 /// The new variable holds another result.
 #[effect]
 #[requires(Database)]

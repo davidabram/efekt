@@ -162,38 +162,6 @@ async fn dependent() -> Result<u32, ()> {
     second
 }
 
-/// Reads once if it fails.
-#[effect]
-#[requires(Store)]
-#[effects(on_ok(), on_err(Read = exactly(1)))]
-async fn attempt() -> Result<u32, ()> {
-    let _ = env.store().read().await;
-    Err(())
-}
-
-/// The contract is accepted if it lists both outcomes, even though they are equal.
-#[effect]
-#[requires(Store)]
-#[effects(Read = exactly(1))]
-async fn without_outcomes_in_the_contract() -> Result<u32, ()> {
-    let result = attempt().await;
-    if result.is_ok() {
-        let _ = env.store().read().await;
-    }
-    result
-}
-
-#[effect]
-#[requires(Store)]
-#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
-async fn with_equal_outcomes_in_the_contract() -> Result<u32, ()> {
-    let result = attempt().await;
-    if result.is_ok() {
-        let _ = env.store().read().await;
-    }
-    result
-}
-
 /// Someone else introduces another variable with the same name.
 macro_rules! function {
     ($name:ident, $variable:ident) => {

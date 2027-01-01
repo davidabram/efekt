@@ -60,6 +60,8 @@ pub struct Bindings {
     pub relevant: BTreeSet<usize>,
     /// The results that should be in `relevant`.
     pub missed: BTreeSet<usize>,
+    /// The results that should be in `relevant` if anything depends on them.
+    pub considered: BTreeSet<usize>,
     /// Where the outcome of each result matters.
     pub uses: Uses,
     /// The number of uses so far.
@@ -229,9 +231,12 @@ impl Bindings {
 
     /// Records that the outcome of a result matters here, and returns the position of this use.
     ///
-    /// Returns nothing if the result has not been followed.
-    pub fn inspect(&mut self, result: usize) -> Option<usize> {
-        if !self.relevant.contains(&result) {
+    /// Returns nothing if the result has not been followed, unless it is not certain yet that anything
+    /// depends on it.
+    pub fn inspect(&mut self, result: usize, is_tentative: bool) -> Option<usize> {
+        if is_tentative {
+            self.considered.insert(result);
+        } else if !self.relevant.contains(&result) {
             self.missed.insert(result);
             return None;
         }
@@ -487,22 +492,4 @@ pub fn evidence(expression: &Expr, stored: Stored, reliance: Reliance) -> TokenS
         }
     };
     quote!(#companion #others)
-}
-
-/// Whether a body contains any variable that could hold a result to be followed.
-pub fn can_store(body: &mut Block) -> bool {
-    struct Search(bool);
-
-    impl VisitMut for Search {
-        fn visit_local_mut(&mut self, local: &mut syn::Local) {
-            self.0 |= local.init.is_some() && variable_of(&local.pat).is_some();
-            visit_mut::visit_local_mut(self, local);
-        }
-
-        fn visit_item_mut(&mut self, _: &mut Item) {}
-    }
-
-    let mut search = Search(false);
-    search.visit_block_mut(body);
-    search.0
 }

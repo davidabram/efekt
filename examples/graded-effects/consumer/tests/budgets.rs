@@ -253,7 +253,9 @@ fn both_outcomes_stay_within_their_budget() {
 /// The results are in variables while the workflow is suspended, and it still runs on other threads.
 #[test]
 fn workflows_that_store_results_stay_within_their_budget() {
-    use application::strict::{load_and_compare, load_and_save, load_or_save};
+    use application::strict::{
+        load_and_always_save, load_and_compare, load_and_save, load_or_save,
+    };
 
     const USER: &User = &User {
         id: 9,
@@ -283,5 +285,9 @@ fn workflows_that_store_results_stay_within_their_budget() {
     assert_eq!(
         observe!(load_or_save(USER), 6),
         [vec![(6, 0)], failures.to_vec()],
+    );
+    assert_eq!(
+        observe!(load_and_always_save(USER), 3),
+        [vec![(2, 1), (2, 1)], vec![(1, 1), (2, 1)]],
     );
 }

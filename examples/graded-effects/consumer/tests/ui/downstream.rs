@@ -118,6 +118,19 @@ async fn keeps_results(user: &User) -> Result<usize, ServiceError> {
     changes.or(Ok(users))
 }
 
+/// Writes twice: another crate does so after an error, and this function after a success.
+#[effect]
+#[requires(Users)]
+#[effects(Lookup = at_most(6), prelude::Write = exactly(2))]
+async fn needs_no_outcomes_in_its_contract(user: &User) -> Result<usize, ServiceError> {
+    let both = domain::strict::or_save(domain::strict::load_both(0, 1), user).await;
+    let other = application::strict::load_and_save(4, user).await;
+    match both {
+        Ok((first, _)) => domain::save_user(&first).await.map(|()| 2),
+        Err(error) => other.map(|users| users.len()).map_err(|_| error),
+    }
+}
+
 /// The number of effects and the environment are those of the caller.
 #[effect(env = "env: R")]
 #[effects(on_ok(Lookup = between(1, 2)), on_err(Lookup = exactly(2)))]
@@ -155,6 +168,7 @@ fn main() {
         .and_then(|_| generic_loop([1, 2, 3]))
         .and_then(|_| strict_and_store(&User { id: 1, active: true }))
         .and_then(|_| keeps_results(&User { id: 1, active: true }))
+        .and_then(|_| needs_no_outcomes_in_its_contract(&User { id: 1, active: true }))
         .and_then(|_| twice(find(1), find(2)))
         .map(drop)
         .provide::<_, ()>(&env);

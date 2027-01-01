@@ -60,26 +60,33 @@ impl Flow {
     ) -> syn::Result<Self> {
         Parenthesize.visit_block_mut(body);
         let expected = Expressions::count(body);
-        let original = bindings::can_store(body).then(|| body.clone());
+        let original = body.clone();
         let mut relevant = BTreeSet::new();
+        let mut interest = if contract.is_by_outcome() {
+            Interest::Contract
+        } else {
+            Interest::Unknown
+        };
         let tracer = loop {
             let mut tracer = Tracer {
                 variables: Variables::of(signature, body, environment),
                 bindings: Bindings::of(signature, environment, relevant),
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
-                is_by_outcome: contract.is_by_outcome(),
+                interest,
                 ..Tracer::default()
             };
             tracer.function(body);
-            if tracer.bindings.missed.is_empty() {
+            let is_decisive = tracer.is_decisive && interest == Interest::Unknown;
+            if tracer.bindings.missed.is_empty() && !is_decisive {
                 break tracer;
             }
-            let Some(original) = &original else {
-                break tracer;
-            };
-            body.clone_from(original);
+            body.clone_from(&original);
             relevant = tracer.bindings.relevant;
             relevant.append(&mut tracer.bindings.missed);
+            if is_decisive {
+                interest = Interest::Decisions;
+                relevant.append(&mut tracer.bindings.considered);
+            }
         };
         match tracer.error {
             Some(error) => Err(error),
@@ -264,6 +271,21 @@ enum Usage {
 /// Each of them is described in both orders, so the description doubles with each level.
 const ORDERS: usize = 3;
 
+/// Why a description follows the outcomes of operations.
+///
+/// A contract for each outcome always needs that. For others, the first description leaves out the
+/// proofs, and only finds out whether an outcome decides about anything.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Interest {
+    /// Nobody knows yet whether anything depends on them.
+    #[default]
+    Unknown,
+    /// They decide what the function does. The contract is the same for both.
+    Decisions,
+    /// The contract is different for them.
+    Contract,
+}
+
 #[derive(Default)]
 struct Tracer {
     /// The declarations of the slots.
@@ -292,8 +314,9 @@ struct Tracer {
     insertions: Vec<(usize, Stmt)>,
     /// What the names in the current block have to refer to.
     proofs: Proofs,
-    /// Whether the contract makes a difference between a success and an error.
-    is_by_outcome: bool,
+    interest: Interest,
+    /// Whether an outcome decides about anything. Without proofs, the description is not valid then.
+    is_decisive: bool,
     is_unsafe: bool,
     /// The number of expressions that have been described.
     expressions: usize,
@@ -309,7 +332,7 @@ impl Tracer {
     /// knows where it is stored. So the function is described again if it turns out to matter.
     fn function(&mut self, body: &mut Block) {
         let end = end_of(body);
-        if self.is_by_outcome {
+        if self.is_refined() {
             self.tail(body, Sink::Return);
         } else {
             self.block(body);
@@ -510,6 +533,7 @@ impl Tracer {
                     tracer.expression(alternative);
                     tracer.push(Kind::Diverge);
                 });
+                self.rest_on(&condition);
                 self.push(Kind::If(condition, Steps::new(), alternative));
                 self.bindings.introduce(pat, None);
                 return;
@@ -703,7 +727,7 @@ impl Tracer {
             }
             Expr::Match(selection) => self.selection(selection, None),
             Expr::Return(exit) => {
-                if self.is_by_outcome
+                if self.is_refined()
                     && let Some(value) = &mut exit.expr
                 {
                     self.result(value, Sink::Return);
@@ -732,6 +756,7 @@ impl Tracer {
                     });
                 });
                 if !body.is_empty() || !condition.is_unknown() {
+                    self.rest_on(&condition);
                     self.repeat(scope, Head::While(condition), body);
                 }
             }
@@ -924,8 +949,19 @@ impl Tracer {
     fn branch(&mut self, condition: Condition, then: Steps, otherwise: Steps) {
         let is_empty = then.is_empty() && otherwise.is_empty();
         if !(is_empty && self.look(&condition)) {
+            self.rest_on(&condition);
             self.push(Kind::If(condition, then, otherwise));
         }
+    }
+
+    /// Whether names have to be proved, so that outcomes can be followed.
+    fn is_refined(&self) -> bool {
+        self.interest != Interest::Unknown
+    }
+
+    /// Records that what happens depends on a condition.
+    fn rest_on(&mut self, condition: &Condition) {
+        self.is_decisive |= condition.is_about_outcome();
     }
 
     /// Describes a condition on which nothing depends, if that is possible without the condition.
@@ -988,6 +1024,7 @@ impl Tracer {
         if let Some((condition, reaches)) = outcome {
             if !(is_idle && self.look(&condition)) {
                 let arms = reaches.into_iter().zip(arms).collect();
+                self.rest_on(&condition);
                 self.push(Kind::Select(condition, arms));
             }
         } else if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
@@ -1610,6 +1647,87 @@ mod tests {
         ];
         for body in others {
             assert!(!has_proof(trace_outcomes(body).unwrap()));
+        }
+    }
+
+    /// The first description is only complete if no outcome decides about anything.
+    #[test]
+    fn a_contract_without_outcomes_relies_on_names_only_if_they_matter() {
+        let is_proved = |body: &str| {
+            let body = trace(syn::parse_str(body).unwrap()).unwrap().0;
+            let body = compact(body);
+            body.contains("is_variant") || body.contains("type_of")
+        };
+        let decisions = [
+            "{ let result = load().await; if result.is_err() { load().await?; } }",
+            "{ let result = load().await; if result.is_err() && skip { return; } }",
+            "{ let result = load().await; for id in ids { if result.is_err() { continue; } } }",
+            "{ let result = load().await; while result.is_ok() { load().await?; } }",
+            "{ let result = load().await; let Ok(value) = result else { return; }; }",
+            "{ match load().await { Ok(_) => {} Err(_) => { load().await?; } } }",
+            "{ match load().await { Ok(value) => value, Err(_) => return } }",
+            "{ let value = if let Ok(value) = load().await { value } else { return }; }",
+            "{ let result = load().await; if result.is_err() { load().await?; } Err(1)? }",
+            "{ Err(1)?; }",
+            "{ let result = Ok(1); result? }",
+        ];
+        for body in decisions {
+            assert!(is_proved(body), "{body}");
+        }
+        let others = [
+            "{ let result = load().await; if result.is_err() { log(1); } result }",
+            "{ let result = load().await; if let Err(error) = &result { log(error); } result }",
+            "{ let result = load().await; result? }",
+            "{ let result = load().await; matches!(result, Ok(_)) }",
+            "{ if let Err(error) = load().await { log(error); } Ok(1) }",
+            "{ match load().await { Ok(value) => value, Err(_) => 0 } }",
+            "{ let result = Ok(1); load().await?; result }",
+            "{ if ready { load().await?; } return Ok(1); }",
+        ];
+        for body in others {
+            assert!(!is_proved(body), "{body}");
+        }
+    }
+
+    /// Without a difference between the outcomes, nobody has to know which one the function has.
+    #[test]
+    fn a_contract_without_outcomes_does_not_rely_on_what_is_returned() {
+        let body: Block = parse_quote!({
+            let result = load().await;
+            if result.is_err() {
+                return Err(load().await?);
+            }
+            Ok(1)
+        });
+        let proofs = |(body, _): (Block, Flow)| compact(body).matches("is_variant").count();
+        assert_eq!(proofs(trace(body.clone()).unwrap()), 0);
+        assert_ne!(proofs(trace_outcomes(body).unwrap()), 0);
+    }
+
+    /// Looking at a result has no cost if nothing follows from it.
+    #[test]
+    fn an_outcome_without_consequences_is_not_followed() {
+        let simple = calls(parse_quote!({
+            let result = load().await;
+            result
+        }));
+        assert_eq!(simple, ["start", "after", "within_budget", "can_end"]);
+        for body in [
+            parse_quote!({
+                let result = load().await;
+                if result.is_err() {
+                    log(1);
+                }
+                result
+            }),
+            parse_quote!({
+                match load().await {
+                    Ok(value) => value,
+                    Err(_) => 0,
+                }
+            }),
+        ] {
+            assert_eq!(calls(body), simple);
         }
     }
 

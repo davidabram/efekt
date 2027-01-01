@@ -83,6 +83,7 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_ambiguous_accessor.rs");
     cases.compile_fail("tests/ui/graded_compound_assignment_order.rs");
     cases.compile_fail("tests/ui/graded_conditional_compilation.rs");
+    cases.compile_fail("tests/ui/graded_flat_outcomes.rs");
     cases.compile_fail("tests/ui/graded_outcome_names.rs");
     cases.compile_fail("tests/ui/graded_stored_names.rs");
     cases.compile_fail("tests/ui/graded_invalid_number.rs");

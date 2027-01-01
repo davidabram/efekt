@@ -103,3 +103,17 @@ pub async fn load_or_save(user: &User) -> Result<usize, ServiceError> {
     let (first, second) = both?;
     Ok(batch?.len() + usize::from(first.active) + usize::from(second.active))
 }
+
+/// Saves a user in any case. After an error, the other crate has already done so.
+///
+/// The contract makes no difference between the outcomes, but it relies on those of the other crate.
+#[effect]
+#[requires(Database)]
+#[effects(Lookup = between(1, 2), Write = exactly(1))]
+pub async fn load_and_always_save(user: &User) -> Result<(User, User), ServiceError> {
+    let both = strict::or_save(strict::load_both(0, 1), user).await;
+    if both.is_ok() {
+        let _ = domain::save_user(user).await;
+    }
+    both
+}

@@ -20,7 +20,7 @@ use syn::{
 
 use super::bindings::{self, Matches, Reliance as Evidence, Stored};
 use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step};
-use super::{Guards, Place, Tracer, attributes};
+use super::{Guards, Interest, Place, Tracer, attributes};
 use crate::names;
 
 /// What happens with a `Result`.
@@ -226,6 +226,14 @@ impl Tracer {
             && !self.preview(&call.receiver).is_reference
     }
 
+    /// Whether it matters that a call creates a success or an error.
+    ///
+    /// If it does not, nothing should rely on the name.
+    fn is_constructor(&self, call: &ExprCall, sink: Sink) -> bool {
+        let is_relevant = self.interest == Interest::Contract || !matches!(sink, Sink::Return);
+        is_relevant && constructor(call).is_some()
+    }
+
     /// Whether [`result`](Self::result) might be able to tell the outcomes of an expression apart.
     fn has_outcomes(&mut self, expression: &Expr) -> bool {
         self.preview(expression).has_outcomes
@@ -250,7 +258,7 @@ impl Tracer {
         match expression {
             Expr::Await(_) => known(true),
             Expr::Block(block) if block.label.is_none() => self.preview_block(&block.block),
-            Expr::Call(call) => known(self.is_by_outcome && constructor(call).is_some()),
+            Expr::Call(call) => known(constructor(call).is_some()),
             Expr::Group(group) => self.preview(&group.expr),
             Expr::If(branch) => {
                 let Some((_, otherwise)) = &branch.else_branch else {
@@ -367,8 +375,9 @@ impl Tracer {
                 self.expressions += 1;
                 self.tail(&mut block.block, sink);
             }
-            Expr::Call(call) if self.is_by_outcome && constructor(call).is_some() => {
+            Expr::Call(call) if self.is_constructor(call, sink) => {
                 self.expressions += 1;
+                self.is_decisive = true;
                 if let Some((path, is_success)) = constructor(call) {
                     self.prove_variant(&path.clone(), is_success);
                     let place = Place::of(call);
@@ -401,7 +410,9 @@ impl Tracer {
             }
             Expr::MethodCall(call) if self.keeps_outcome(call) => {
                 self.expressions += 1;
-                if let Some(stored) = self.bindings.find(&call.receiver) {
+                if let Some(stored) = self.bindings.find(&call.receiver)
+                    && !self.is_tentative(sink)
+                {
                     let reliance = if call.method == "as_ref" {
                         Evidence::Borrowed(&call.method)
                     } else {
@@ -446,14 +457,22 @@ impl Tracer {
             Sink::Branch { .. } => Evidence::Pattern,
             Sink::Return | Sink::Propagate(_) | Sink::Store(_) => Evidence::Name,
         };
-        self.rely(expression, stored, reliance);
+        if !self.is_tentative(sink) {
+            self.rely(expression, stored, reliance);
+        }
         self.expression(expression);
         self.inspect(stored.result, sink, place);
     }
 
+    /// Whether this description only finds out if anything depends on an outcome that decides.
+    fn is_tentative(&self, sink: Sink) -> bool {
+        !self.is_refined() && matches!(sink, Sink::Branch { .. })
+    }
+
     /// Describes what follows from the outcome of a stored result.
     fn inspect(&mut self, result: usize, sink: Sink, place: Place) {
-        let Some(position) = self.bindings.inspect(result) else {
+        let is_tentative = self.is_tentative(sink);
+        let Some(position) = self.bindings.inspect(result, is_tentative) else {
             self.deliver(None, sink, place);
             return;
         };
@@ -480,7 +499,7 @@ impl Tracer {
     ///
     /// Returns nothing without describing anything if it does not.
     pub fn inspection(&mut self, expression: &mut Expr) -> Option<Condition> {
-        if !self.is_by_outcome || !attributes(expression).is_empty() {
+        if !attributes(expression).is_empty() {
             return None;
         }
         let call = match expression {
@@ -491,7 +510,9 @@ impl Tracer {
                 let count = self.expressions;
                 let condition = self.match_outcome(&pattern, &mut value)?;
                 self.expressions = count;
-                self.require(&bindings::is_standard(&path));
+                if self.is_refined() {
+                    self.require(&bindings::is_standard(&path));
+                }
                 self.expression(expression);
                 return Some(condition);
             }
@@ -507,9 +528,11 @@ impl Tracer {
         if !call.args.is_empty() {
             return None;
         }
-        self.rely(&call.receiver, stored, Evidence::Borrowed(&call.method));
+        if self.is_refined() {
+            self.rely(&call.receiver, stored, Evidence::Borrowed(&call.method));
+        }
         self.expression(expression);
-        let position = self.bindings.inspect(stored.result)?;
+        let position = self.bindings.inspect(stored.result, !self.is_refined())?;
         let condition = Condition::Stored {
             result: stored.result,
             position,
@@ -617,7 +640,7 @@ impl Tracer {
     ///
     /// Returns nothing without describing anything if it does not.
     pub fn match_outcome(&mut self, pattern: &Pat, value: &mut Expr) -> Option<Condition> {
-        if !self.is_by_outcome || has_guard(pattern) || !self.has_outcomes(value) {
+        if has_guard(pattern) || !self.has_outcomes(value) {
             return None;
         }
         let mut reliance = Reliance::default();
@@ -639,7 +662,7 @@ impl Tracer {
         patterns: impl Iterator<Item = (&'a Pat, bool)>,
         value: &mut Expr,
     ) -> Option<(Condition, Vec<Reach>)> {
-        if !self.is_by_outcome || !self.has_outcomes(value) {
+        if !self.has_outcomes(value) {
             return None;
         }
         let mut reliance = Reliance::default();
@@ -673,6 +696,7 @@ impl Tracer {
         Some((self.outcome(value), reaches))
     }
 
+    /// Requires that the paths in a pattern are variants, unless the description is not valid anyway.
     fn prove(&mut self, reliance: &Reliance) {
         for (path, is_success) in &reliance.paths {
             self.prove_variant(path, *is_success);
@@ -681,6 +705,9 @@ impl Tracer {
 
     /// Requires that names in a pattern are variables, and not constants.
     fn prove_variables(&mut self, reliance: &Reliance) {
+        if !self.is_refined() {
+            return;
+        }
         for name in &reliance.variables {
             let key = name.to_string();
             let check = quote!(let #name @ _ = (););
@@ -693,6 +720,9 @@ impl Tracer {
     /// The path can lead through an alias that determines the type of the error, so that type is left
     /// open. No such value can be created, but the other variant is enough to tell both apart.
     fn prove_variant(&mut self, path: &Path, is_success: bool) {
+        if !self.is_refined() {
+            return;
+        }
         let mut path = path.clone();
         for segment in &mut path.segments {
             segment.arguments = PathArguments::None;

@@ -193,6 +193,21 @@ impl Condition {
         matches!(self, Self::Evaluate(steps) if steps.is_empty())
     }
 
+    /// Whether the outcome of an operation or of a stored result has an influence.
+    pub fn is_about_outcome(&self) -> bool {
+        match self {
+            Self::Evaluate(_) | Self::Known(_) => false,
+            Self::Not(condition) | Self::After(_, condition) => condition.is_about_outcome(),
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.is_about_outcome() || right.is_about_outcome()
+            }
+            Self::Succeeds { .. }
+            | Self::Stored { .. }
+            | Self::Outcome { .. }
+            | Self::Matches(..) => true,
+        }
+    }
+
     /// The stored result whose outcome decides, if nothing else does.
     pub fn stored(&self) -> Option<usize> {
         match self {
@@ -222,7 +237,17 @@ impl Condition {
                 uses.extend(more);
                 others.is_empty().then_some((steps, uses))
             }
-            Self::Succeeds { .. } | Self::Outcome { .. } => None,
+            Self::Succeeds { slot, place } => {
+                let step = Step {
+                    conditions: Vec::new(),
+                    kind: Kind::Perform {
+                        slot: slot.clone(),
+                        place: *place,
+                    },
+                };
+                Some((vec![step], Vec::new()))
+            }
+            Self::Outcome { .. } => None,
         }
     }
 
