@@ -5,7 +5,7 @@ use core::task::{Context, Poll, ready};
 use pin_project_lite::pin_project;
 
 use crate::Effect;
-use crate::grade::{self, Ungraded};
+use crate::grade::{self, Depends, Ungraded};
 
 const COMPLETED: &str = "an effect was polled after it completed";
 
@@ -172,6 +172,24 @@ impl<R, F: Build<R>, G> Planned for Suspended<F, R, G> {
     type Plan = F;
     type Grade = G;
 }
+
+/// An effect that comes from the function whose parameters its contract is about.
+///
+/// [`Depends`] tells what a contract means for the parameters of a function, but not for which function that
+/// is true. A function without `#[effect]` could return the effect of another one, which it has called with
+/// other arguments. The grade would be the same. So `#[effect]` also promises this trait, and nothing else
+/// does: a type `impl Computation` only has the traits that the signature states.
+#[diagnostic::on_unimplemented(
+    message = "cannot tell which slices this effect is about",
+    label = "the function that returns this effect has no contract of its own",
+    note = "only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its \
+            arguments; a `Grade` in a signature does not, because the effect can come from another function"
+)]
+pub trait Checked {}
+
+impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+
+impl<C: Planned + Checked> Checked for Effect<C> {}
 
 impl<R, F: Build<R>, G> Computation<R> for Suspended<F, R, G> {
     type Output = F::Output;

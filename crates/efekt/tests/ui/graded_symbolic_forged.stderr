@@ -1,0 +1,249 @@
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:50:5
+   |
+50 |     exchanged(users, orders).await
+   |     ---------^^^^^^^^^^^^^^^
+   |     |
+   |     the function that returns this effect has no contract of its own
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64], &[u64]), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+note: required by a bound in `efekt::__private::called`
+  --> src/grade/arguments.rs
+   |
+   | pub fn called<F, A, O, L>(
+...
+   |     O::Grade: Apply<A, L, O>,
+   |               ^^^^^^^^^^^^^^ required by this bound in `called`
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:46:1
+   |
+46 | #[effect]
+   | ^^^^^^^^^ the function that returns this effect has no contract of its own
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64], &[u64]), (efekt::__private::Length<Each<exchanged_arguments::users_len, Times<1>, Each<exchanged_arguments::orders_len, Times<0>>>>, (efekt::__private::Length<Each<exchanged_arguments::users_len, Times<0>, Each<exchanged_arguments::orders_len, Times<1>>>>, ())), Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:63:5
+   |
+63 |     rest(ids).await
+   |     ----^^^^^
+   |     |
+   |     the function that returns this effect has no contract of its own
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+note: required by a bound in `efekt::__private::called`
+  --> src/grade/arguments.rs
+   |
+   | pub fn called<F, A, O, L>(
+...
+   |     O::Grade: Apply<A, L, O>,
+   |               ^^^^^^^^^^^^^^ required by this bound in `called`
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:59:1
+   |
+59 | #[effect]
+   | ^^^^^^^^^ the function that returns this effect has no contract of its own
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), (efekt::__private::Length<Each<part_of_an_argument::ids_len, Times<1>>>, ()), Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:88:5
+   |
+88 |     Exchanging::load(users, orders).await
+   |     ----------^^^^^^^^^^^^^^^^^^^^^
+   |     |
+   |     the function that returns this effect has no contract of its own
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64], &[u64]), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+note: required by a bound in `efekt::__private::called`
+  --> src/grade/arguments.rs
+   |
+   | pub fn called<F, A, O, L>(
+...
+   |     O::Grade: Apply<A, L, O>,
+   |               ^^^^^^^^^^^^^^ required by this bound in `called`
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:84:1
+   |
+84 | #[effect]
+   | ^^^^^^^^^ the function that returns this effect has no contract of its own
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64], &[u64]), (efekt::__private::Length<Each<method_of_a_trait::users_len, Times<1>, Each<method_of_a_trait::orders_len, Times<0>>>>, (efekt::__private::Length<Each<method_of_a_trait::users_len, Times<0>, Each<method_of_a_trait::orders_len, Times<1>>>>, ())), Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64], &[u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: cannot tell which slices this effect is about
+   --> tests/ui/graded_symbolic_forged.rs:101:5
+    |
+101 |     assumed(ids).await
+    |     -------^^^^^
+    |     |
+    |     the function that returns this effect has no contract of its own
+    |     required by a bound introduced by this call
+    |
+    = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+    = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+   --> src/computation.rs
+    |
+    | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+    |
+    | impl<C: Planned + Checked> Checked for Effect<C> {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+    = note: required for `Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+    = note: required for `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+note: required by a bound in `efekt::__private::called`
+   --> src/grade/arguments.rs
+    |
+    | pub fn called<F, A, O, L>(
+...
+    |     O::Grade: Apply<A, L, O>,
+    |               ^^^^^^^^^^^^^^ required by this bound in `called`
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/graded_symbolic_forged.rs:98:1
+   |
+98 | #[effect]
+   | ^^^^^^^^^ the function that returns this effect has no contract of its own
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), (efekt::__private::Length<Each<assumption::ids_len, Times<1>>>, ()), Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Grade = Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>>>>`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` is not a contract
+   --> tests/ui/graded_symbolic_forged.rs:108:25
+    |
+108 |     Effect::succeed(()).check_grade()
+    |                         ^^^^^^^^^^^ unsatisfied trait bound
+    |
+    = help: the trait `grade::flow::Contract` is not implemented for `Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>`
+    = note: a contract is a list of labels with their bounds, as in `grade!(Read = exactly(1))`
+help: the following other types implement trait `grade::flow::Contract`
+   --> src/grade/flow.rs
+    |
+    | impl Contract for () {
+    | ^^^^^^^^^^^^^^^^^^^^ `()`
+...
+    | impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(Occurs<L, B>, G)`
+    = note: required for `Effect<impl Computation<R, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = ()>>` to implement `grade::flow::Satisfies<Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>, ()>`
+note: required by a bound in `Effect::<C>::check_grade`
+   --> src/effect.rs
+    |
+    | impl<C: Planned> Effect<C> {
+...
+    |     pub fn check_grade<R, G, I>(
+...
+    |         Self: Satisfies<G, I>,
+    |               ^^^^^^^^^^^^^^^ required by this bound in `Effect::<C>::check_grade`
+
+error[E0277]: cannot tell which slices this effect is about
+   --> tests/ui/graded_symbolic_forged.rs:123:5
+    |
+123 |     call_exchanged(users, orders, read_first).await
+    |     --------------^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |     |
+    |     returns the effect of another function
+    |     required by a bound introduced by this call
+    |
+    = help: the trait `grade::arguments::Parameters<(&'static [u64], &'static [u64])>` is not implemented for `(&'static [u64], &'static [u64], _)`
+    = note: the contract of this effect depends on the arguments of the function with the parameters `(&'static [u64], &'static [u64])`; await a call of that function directly, as in `load_all(items).await`
+help: the trait `grade::arguments::Apply<A, L, O>` is conditionally implemented for `Depends<P, G>`
+   --> src/grade/arguments.rs
+    |
+    | impl<P, A: Parameters<P>, L, G: Measure<L>, O: Checked> Apply<A, L, O> for Depends<P, G> {
+    | ^^^^^^^^^^^-------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |            |
+    |            unsatisfied requirement introduced here: `(&'static [u64], &'static [u64], _): grade::arguments::Parameters<(&'static [u64], &'static [u64])>`
+    = note: required for `Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&'static [u64], &'static [u64], _), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked>>`
+note: required by a bound in `efekt::__private::called`
+   --> src/grade/arguments.rs
+    |
+    | pub fn called<F, A, O, L>(
+...
+    |     O::Grade: Apply<A, L, O>,
+    |               ^^^^^^^^^^^^^^ required by this bound in `called`

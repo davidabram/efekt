@@ -14,6 +14,7 @@ use super::{
     AndThen, AtLeast, AtMost, Between, Depends, Each, Exactly, Linear, Occurs, OnOutcome, Optional,
     OrElse, Then, Times, Ungraded, Unlimited, WithoutLimit,
 };
+use crate::computation::Checked;
 use crate::perform::Graded;
 
 /// The length of a slice, which a variable next to that of the slice stands for.
@@ -48,20 +49,20 @@ pub struct Unmeasured;
 /// `second(users, load_all(orders))`: the type of that effect would have to contain itself.
 ///
 /// A closure could have the same parameters and use them in another order. The macro therefore only calls
-/// this if `function` is the name of an item. An item has to state the contract that it returns, and only
-/// the macro writes [`Depends`].
+/// this if `function` is the name of an item. An item has to state what it returns, and only the macro
+/// states [`Checked`].
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "it only exists for its type")]
 pub fn called<F, A, O, L>(
     function: F,
     operation: O,
     lengths: L,
-    slot: Slot<<O::Grade as Apply<A, L>>::Output>,
+    slot: Slot<<O::Grade as Apply<A, L, O>>::Output>,
 ) -> O
 where
     F: Function<A, Output = O>,
     O: Graded,
-    O::Grade: Apply<A, L>,
+    O::Grade: Apply<A, L, O>,
 {
     let _ = (function, lengths, slot);
     operation
@@ -89,14 +90,15 @@ macro_rules! functions {
 
 functions!(A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11);
 
-/// The grade of a function with parameters of the types `A` whose arguments have the lengths `L`.
+/// The grade of the operation `O`, which a function with parameters of the types `A` returns for arguments
+/// with the lengths `L`.
 #[diagnostic::on_unimplemented(
     message = "cannot establish the effect count: ungraded operation inside a graded function",
     label = "nothing is known about the effects of this operation",
     note = "an effect has a grade if its function has `#[effects(...)]`, or if its signature states \
             a `Grade`"
 )]
-pub trait Apply<A, L> {
+pub trait Apply<A, L, O> {
     type Output;
 }
 
@@ -113,7 +115,7 @@ impl<A> Parameters<A> for A {}
 
 macro_rules! constant {
     ($([$($parameter:ident)*] $grade:ty),* $(,)?) => {
-        $(impl<$($parameter,)* A, L> Apply<A, L> for $grade { type Output = Self; })*
+        $(impl<$($parameter,)* A, L, O> Apply<A, L, O> for $grade { type Output = Self; })*
     };
 }
 
@@ -127,7 +129,7 @@ constant! {
     [] Ungraded,
 }
 
-impl<P, A: Parameters<P>, L, G: Measure<L>> Apply<A, L> for Depends<P, G> {
+impl<P, A: Parameters<P>, L, G: Measure<L>, O: Checked> Apply<A, L, O> for Depends<P, G> {
     type Output = G::Output;
 }
 

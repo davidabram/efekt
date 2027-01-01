@@ -132,6 +132,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     let grade = contract
         .as_ref()
         .map(|Contract { grade, .. }| quote!(, Grade = #grade));
+    let origin = contract.as_ref().and_then(Contract::origin);
     sig.asyncness = None;
     sig.output = parse_quote! {
         -> ::efekt::Effect<
@@ -141,7 +142,7 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
                 Error = #error,
                 Plan = impl ::core::marker::Sized
                 #grade
-            >
+            > #origin
         >
     };
     let parameters = sig.inputs.iter_mut().enumerate();
@@ -215,8 +216,8 @@ fn expand_body(
 struct Contract {
     /// The grade as a type, which callers see.
     grade: TokenStream,
-    /// The types that stand for the lengths of slices.
-    symbols: TokenStream,
+    /// The types that stand for the lengths of slices, if the contract depends on any.
+    symbols: Option<TokenStream>,
     flow: Flow,
 }
 
@@ -236,14 +237,20 @@ impl Contract {
         let symbols = Symbols::of(signature, &grade)?;
         let flow = Flow::trace(signature, environment, body, &grade, symbols.as_ref())?;
         let (grade, symbols) = match symbols {
-            Some(symbols) => (symbols.exported(&grade), symbols.types()),
-            None => (grade.into_token_stream(), TokenStream::new()),
+            Some(symbols) => (symbols.exported(&grade), Some(symbols.types())),
+            None => (grade.into_token_stream(), None),
         };
         Ok(Some(Self {
             grade,
             symbols,
             flow,
         }))
+    }
+
+    /// States that the contract is about the parameters of this function, if it depends on any.
+    fn origin(&self) -> Option<TokenStream> {
+        let is_symbolic = self.symbols.is_some();
+        is_symbolic.then(|| quote!(+ ::efekt::__private::Checked))
     }
 
     /// Creates the effect from its future. The checks have types, but they never run.

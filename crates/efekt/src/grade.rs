@@ -111,6 +111,10 @@ pub enum Argument<const POSITION: usize> {}
 ///
 /// Callers that await the function directly replace each [`Argument`] by what they know about the slice at
 /// that position. For everything else, such as combinators, it can be any number.
+///
+/// Only [`#[effect]`](macro@crate::effect) can state that for its own function. If another function has this
+/// grade in its signature, for example because it returns the effect of a function with such a contract,
+/// nobody knows which of its arguments the contract is about. Callers then cannot use the lengths of theirs.
 pub struct Depends<A, G>(PhantomData<(A, G)>);
 
 /// Marks a contract that has the same bounds for both outcomes.

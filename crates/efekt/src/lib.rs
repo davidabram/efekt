@@ -228,6 +228,7 @@ pub use efekt_macros::Environment;
 #[doc(hidden)]
 pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
+    pub use crate::computation::Checked;
     pub use crate::effect::{graded, suspended};
     pub use crate::grade::arguments::{Length, Unmeasured, called};
     pub use crate::grade::flow::{

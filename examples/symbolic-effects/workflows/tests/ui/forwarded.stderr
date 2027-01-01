@@ -1,0 +1,48 @@
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/forwarded.rs:21:5
+   |
+21 |     load_others(ids).await
+   |     -----------^^^^^
+   |     |
+   |     the function that returns this effect has no contract of its own
+   |     required by a bound introduced by this call
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<_, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> $WORKSPACE/crates/efekt/src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<_, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), _, Effect<impl Computation<_, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>>>`
+note: required by a bound in `efekt::__private::called`
+  --> $WORKSPACE/crates/efekt/src/grade/arguments.rs
+   |
+   | pub fn called<F, A, O, L>(
+...
+   |     O::Grade: Apply<A, L, O>,
+   |               ^^^^^^^^^^^^^^ required by this bound in `called`
+
+error[E0277]: cannot tell which slices this effect is about
+  --> tests/ui/forwarded.rs:17:1
+   |
+17 | #[effect]
+   | ^^^^^^^^^ the function that returns this effect has no contract of its own
+   |
+   = help: the trait `efekt::__private::Checked` is not implemented for `impl Computation<&__Env, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>`
+   = note: only a function with `#[effect]` and `#[effects(...)]` tells what its contract means for its arguments; a `Grade` in a signature does not, because the effect can come from another function
+help: the following other types implement trait `efekt::__private::Checked`
+  --> $WORKSPACE/crates/efekt/src/computation.rs
+   |
+   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   |
+   | impl<C: Planned + Checked> Checked for Effect<C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
+   = note: required for `Effect<impl Computation<&__Env, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>>` to implement `efekt::__private::Checked`
+   = note: required for `Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>` to implement `grade::arguments::Apply<(&[u64],), (efekt::__private::Length<Each<ids_len, Times<1>>>, ()), Effect<impl Computation<&__Env, Output = Vec<User>, Error = records::Error> + Planned<Grade = Depends<(&[u64],), (Occurs<records::Read<User>, OnOutcome<Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>>, ())>>>>`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -85,6 +85,87 @@ async fn removed_alias(ids: &[u64], others: &[u64]) -> Result<(), String> {
 #[effect]
 #[requires(Store)]
 #[effects(Read = exactly(ids.len()))]
+async fn conditional_alias(ids: &[u64], others: &[u64]) -> Result<(), String> {
+    let chosen = others;
+    #[cfg_attr(all(), cfg(any()))]
+    let chosen = ids;
+    read_all(chosen).await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn exchanged_names(ids: &[u64], others: &[u64]) -> Result<(), String> {
+    let (ids, others) = (others, ids);
+    let _ = others;
+    read_all(ids).await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn hidden_by_a_constant(ids: &[u64]) -> Result<(), String> {
+    let result = read_all(ids).await;
+    #[expect(non_upper_case_globals)]
+    const ids: &[u64] = &[1];
+    result
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(users.len()), Write = exactly(orders.len()))]
+async fn same_argument_twice(users: &[u64], orders: &[u64]) -> Result<(), String> {
+    let _ = users;
+    copy(orders, orders).await
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(users.len()), Write = at_most(orders.len()))]
+async fn one_unknown_argument(users: &[u64], orders: &[u64]) -> Result<(), String> {
+    let twice = [orders, orders].concat();
+    copy(users, &twice).await
+}
+
+struct Claims;
+
+impl Iterator for Claims {
+    type Item = u64;
+
+    fn next(&mut self) -> Option<u64> {
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (1, Some(1))
+    }
+}
+
+impl ExactSizeIterator for Claims {}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn claimed_length(ids: &[u64]) -> Result<(), String> {
+    for id in Claims.take(ids.len()) {
+        let _ = env.store().read(&id).await;
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn without_the_first(ids: &[u64]) -> Result<(), String> {
+    for index in 1..ids.len() {
+        let _ = env.store().read(&ids[index]).await;
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
 async fn part_of_a_slice(ids: &[u64]) -> Result<(), String> {
     for id in ids.iter().skip(1) {
         let _ = env.store().read(id).await;
