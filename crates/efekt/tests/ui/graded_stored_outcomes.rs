@@ -295,4 +295,50 @@ pub async fn looks_with_an_alternative() -> Result<u32, ()> {
     result
 }
 
+/// Both outcomes lead to the end of the block.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn in_a_conditional_block() -> Result<u32, ()> {
+    #[cfg(all())]
+    {
+        let result = load().await;
+        if result.is_ok() {
+            let _ = extra().await;
+        }
+        result?;
+    }
+    Ok(1)
+}
+
+/// The function only returns early in another configuration.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn after_a_disabled_block() -> Result<u32, ()> {
+    let result = load().await;
+    #[cfg(any())]
+    {
+        result?;
+        let other = extra().await;
+        other?;
+    }
+    if result.is_err() {
+        let _ = extra().await;
+    }
+    result
+}
+
+/// The operation in the condition is evaluated if the function does not know the outcome.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))]
+pub async fn in_a_condition_that_is_evaluated() -> Result<u32, ()> {
+    let result = load().await;
+    if let Err(()) = result
+        && let Ok(_) = extra().await
+    {}
+    result
+}
+
 fn main() {}

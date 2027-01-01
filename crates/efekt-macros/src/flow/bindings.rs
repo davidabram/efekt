@@ -63,7 +63,7 @@ pub struct Bindings {
     /// Where the outcome of each result matters.
     pub uses: Uses,
     /// The number of uses so far.
-    position: usize,
+    pub position: usize,
 }
 
 impl Bindings {

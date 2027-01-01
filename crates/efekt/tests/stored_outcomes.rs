@@ -929,6 +929,80 @@ fn a_condition_that_is_never_evaluated_needs_no_declaration() {
 }
 
 #[test]
+fn a_conditional_block_has_variables_of_its_own() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        with_a_result_from_outside {
+            let result = batch().await;
+            #[cfg(all())]
+            {
+                result?;
+                if result.is_err() { save(1).await?; }
+            }
+            result
+        }
+        with_a_copy {
+            let result = batch().await;
+            #[cfg(all())]
+            {
+                let other = result;
+                if other.is_ok() { return result; }
+                if result.is_ok() { save(1).await?; }
+            }
+            result
+        }
+    }
+    check! {
+        (on_ok(Read = exactly(4), Write = exactly(1)), on_err(Read = between(1, 4)))
+        [Some((4..=4, 1..=1)), Some((1..=4, 0..=0))];
+        in_a_block {
+            #[cfg(all())]
+            {
+                let result = batch().await;
+                result?;
+            }
+            let _ = save(1).await;
+            Ok(1)
+        }
+        in_a_value {
+            #[cfg(all())]
+            let _value = { let result = batch().await; result? };
+            let _ = save(1).await;
+            Ok(1)
+        }
+        with_a_known_outcome {
+            let result = batch().await;
+            #[cfg(all())]
+            {
+                if result.is_ok() { let _ = save(1).await; }
+                ({ let other = Err::<(), ()>(()); if result.is_ok() { return result; } other })?;
+            }
+            save(1).await?;
+            save(1).await?;
+            result
+        }
+        in_several_configurations {
+            #[cfg(all())]
+            {
+                let result = batch().await;
+                #[cfg(any())]
+                { let result = save(1).await; result?; }
+                #[cfg(all())]
+                { let other = result; if other.is_err() { return other; } }
+                result?;
+            }
+            #[cfg(any())]
+            {
+                let result = save(1).await;
+                if result.is_err() { return Err(()); }
+            }
+            let _ = save(1).await;
+            Ok(1)
+        }
+    }
+}
+
+#[test]
 fn a_value_can_decide_that_depends_on_a_variable() {
     check! {
         (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;

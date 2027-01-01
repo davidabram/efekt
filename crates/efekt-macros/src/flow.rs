@@ -368,6 +368,27 @@ impl Tracer {
         (number, steps)
     }
 
+    /// Describes something that not every compilation contains, if the attributes say so.
+    ///
+    /// Each step gets the conditions. If it depends on an outcome, all of them become a single one.
+    /// Otherwise, no step could rely on what another one has found out.
+    fn conditional(&mut self, attributes: &[Attribute], describe: impl FnOnce(&mut Self)) {
+        if !attributes.iter().any(capture::is_condition) {
+            describe(self);
+            return;
+        }
+        self.with_conditions(attributes, |tracer| {
+            let uses = tracer.bindings.position;
+            let steps = tracer.part(describe);
+            if steps.len() > 1 && tracer.bindings.position > uses {
+                let conditions = Vec::new();
+                tracer.push(Kind::Either(vec![Branch { conditions, steps }]));
+            } else {
+                tracer.append(steps);
+            }
+        });
+    }
+
     fn with_conditions<'a>(
         &mut self,
         attributes: impl IntoIterator<Item = &'a Attribute>,
@@ -440,7 +461,7 @@ impl Tracer {
         match statement {
             Stmt::Local(local) => {
                 let attributes = local.attrs.clone();
-                self.with_conditions(&attributes, |tracer| tracer.local(local));
+                self.conditional(&attributes, |tracer| tracer.local(local));
             }
             Stmt::Expr(expression, _) => self.expression(expression),
             Stmt::Macro(StmtMacro {
@@ -618,7 +639,7 @@ impl Tracer {
     fn expression(&mut self, expression: &mut Expr) {
         self.expressions += 1;
         let attributes = attributes(expression).to_vec();
-        self.with_conditions(&attributes, |tracer| tracer.evaluate(expression));
+        self.conditional(&attributes, |tracer| tracer.evaluate(expression));
     }
 
     /// Describes an expression, in the order in which its parts are evaluated.
@@ -770,7 +791,7 @@ impl Tracer {
             Expr::Struct(value) => {
                 for field in &mut value.fields {
                     let attributes = field.attrs.clone();
-                    self.with_conditions(&attributes, |tracer| tracer.expression(&mut field.expr));
+                    self.conditional(&attributes, |tracer| tracer.expression(&mut field.expr));
                 }
                 self.expressions(value.rest.as_deref_mut());
             }
