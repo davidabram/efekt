@@ -23,8 +23,9 @@ use syn::{
 };
 
 use super::attributes;
+use super::iterations::within_parentheses;
 use super::slices::{Form, Measured, Size};
-use super::steps::Uses;
+use super::steps::{Condition, Uses};
 use crate::{capture, names, symbols};
 
 /// A variable that holds a result.
@@ -40,6 +41,17 @@ pub struct Stored {
     pub origin: Option<Position>,
 }
 
+/// What is known about the lengths of slices because of the value of a variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fact {
+    /// The variable is a slice with this length.
+    List(Size, Form),
+    /// The variable is a length itself.
+    Length(Size),
+    /// The variable is a `bool`. The number identifies what it says about lengths.
+    Predicate(usize),
+}
+
 /// A statement, as the number of its block and its position there.
 pub type Position = (usize, usize);
 
@@ -49,8 +61,8 @@ struct Name {
     text: Option<String>,
     context: Option<String>,
     stored: Option<Stored>,
-    /// The length if this is a slice, with a variable next to it that stands for the length.
-    size: Option<(Size, Form)>,
+    /// What the variable says about a length. Another variable next to it then proves which one it is.
+    fact: Option<Fact>,
 }
 
 /// The names that can be used at the current place, and what is known about the stored results.
@@ -69,6 +81,8 @@ pub struct Bindings {
     pub uses: Uses,
     /// The number of uses so far.
     pub position: usize,
+    /// What the variables that are a [`Fact::Predicate`] say about lengths. Nothing happens in these conditions.
+    predicates: Vec<Condition>,
 }
 
 impl Bindings {
@@ -114,7 +128,7 @@ impl Bindings {
             text: name.map(|name| name.unraw().to_string()),
             context: name.and_then(context),
             stored: None,
-            size: None,
+            fact: None,
         });
     }
 
@@ -188,36 +202,79 @@ impl Bindings {
         }
     }
 
-    /// Records that the last variable with this name is a slice whose length is known.
-    pub fn measure(&mut self, name: &Ident, size: Size, form: Form) {
+    /// Records what the last variable with this name says about a length.
+    pub fn learn(&mut self, name: &Ident, fact: Fact) {
         let text = name.unraw().to_string();
         let mut names = self.names.iter_mut().rev();
         if let Some(name) = names.find(|other| other.text.as_ref() == Some(&text)) {
-            name.size = Some((size, form));
+            name.fact = Some(fact);
         }
     }
 
-    /// The length of the slice that an expression refers to, if it is known.
+    /// Returns what a variable with this value says about lengths.
+    pub fn predicate(&mut self, condition: Condition) -> Fact {
+        self.predicates.push(condition);
+        Fact::Predicate(self.predicates.len() - 1)
+    }
+
+    /// What the variable that an expression refers to says about a length, and the variable next to it.
     ///
-    /// The variable next to that of the slice is the proof that the name means the slice: it has the same
-    /// origin.
-    pub fn measured(&self, expression: &Expr) -> Option<Measured> {
-        if !attributes(expression).is_empty() {
+    /// That one is the proof that the name means the right variable: it has the same origin.
+    fn fact(&self, expression: &Expr) -> Option<(Fact, Ident)> {
+        let Expr::Path(path) = within_parentheses(expression) else {
             return None;
+        };
+        let name = plain_name(path)?;
+        let innermost = self.innermost(name)?;
+        let fact = innermost.fact?;
+        let is_same = innermost.context == context(name) && !self.is_outdated(name);
+        is_same.then(|| (fact, symbols::length(name)))
+    }
+
+    /// Whether the variable next to one with this name could belong to an earlier one with the same origin.
+    ///
+    /// That is the case if a variable without a fact has hidden another one with a fact, which is still visible
+    /// next to it. If the last variable has another origin than it seems, nothing would tell the two apart.
+    fn is_outdated(&self, name: &Ident) -> bool {
+        let text = name.unraw().to_string();
+        let names = self.names.iter();
+        let names = names.filter(|other| other.text.as_ref().is_none_or(|other| *other == text));
+        names
+            .skip_while(|name| name.fact.is_none())
+            .any(|name| name.fact.is_none())
+    }
+
+    /// The length of the slice that an expression refers to, if it is known.
+    pub fn measured(&self, expression: &Expr) -> Option<Measured> {
+        match self.fact(expression)? {
+            (Fact::List(size, form), companion) => Some(Measured {
+                size,
+                form,
+                companion: Some(companion),
+            }),
+            _ => None,
         }
-        match expression {
-            Expr::Group(group) => self.measured(&group.expr),
-            Expr::Paren(parentheses) => self.measured(&parentheses.expr),
-            Expr::Path(path) => {
-                let name = plain_name(path)?;
-                let innermost = self.innermost(name)?;
-                let (size, form) = innermost.size?;
-                let is_same = innermost.context == context(name);
-                is_same.then(|| Measured {
-                    size,
-                    form,
-                    companion: Some(symbols::length(name)),
-                })
+    }
+
+    /// The length that an expression refers to, if it is a variable with the length of a slice.
+    pub fn length(&self, expression: &Expr) -> Option<Measured> {
+        match self.fact(expression)? {
+            (Fact::Length(size), companion) => Some(Measured {
+                size,
+                form: Form::Slice,
+                companion: Some(companion),
+            }),
+            _ => None,
+        }
+    }
+
+    /// What the variable that an expression refers to says about lengths, if it is a `bool`.
+    ///
+    /// The number identifies the variable, next to which there is another one.
+    pub fn condition(&self, expression: &Expr) -> Option<(Condition, usize, Ident)> {
+        match self.fact(expression)? {
+            (Fact::Predicate(number), companion) => {
+                Some((self.predicates[number].clone(), number, companion))
             }
             _ => None,
         }
@@ -461,7 +518,7 @@ pub fn companion(name: &Ident, number: usize) -> Stmt {
     }
 }
 
-/// Gives a slice another name, together with the variable for its length.
+/// Introduces the variable next to one that is a slice, a length or a condition.
 pub fn alias(name: &Ident, length: &Expr) -> Stmt {
     let name = symbols::length(name);
     parse_quote! {

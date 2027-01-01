@@ -7,9 +7,12 @@ use std::collections::BTreeMap;
 
 use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::{ToTokens, quote};
-use syn::{BinOp, Expr, ExprIndex, ExprLit, ExprReference, Lit, Pat, RangeLimits, Stmt};
+use syn::{
+    BinOp, Expr, ExprBinary, ExprGroup, ExprIndex, ExprLit, ExprParen, ExprReference, ExprUnary,
+    Lit, Pat, RangeLimits, Stmt, UnOp,
+};
 
-use super::bindings;
+use super::bindings::{self, Fact};
 use super::iterations::within_parentheses;
 use super::steps::{Condition, Kind};
 use super::{Place, Tracer, attributes, generated_call, named};
@@ -150,7 +153,7 @@ impl Size {
 }
 
 /// A literal without a suffix, or with the one of a length.
-fn literal(expression: &Expr) -> Option<u64> {
+pub fn literal(expression: &Expr) -> Option<u64> {
     let Expr::Lit(ExprLit {
         attrs,
         lit: Lit::Int(literal),
@@ -165,10 +168,28 @@ fn literal(expression: &Expr) -> Option<u64> {
 
 /// What a comparison says about the length of a slice.
 pub struct Comparison<'a> {
-    /// The slice, which has to be a variable.
-    pub slice: &'a Expr,
+    pub operand: Operand<'a>,
     operator: Operator,
     number: u64,
+}
+
+/// An expression that is a length if it refers to the right variable.
+#[derive(Clone, Copy)]
+pub enum Operand<'a> {
+    /// The variable is a slice, and the expression is a call of its method `len` or `is_empty`.
+    Slice(&'a Expr),
+    /// The variable is the length.
+    Length(&'a Expr),
+}
+
+impl<'a> Operand<'a> {
+    pub fn of(expression: &'a Expr) -> Option<Self> {
+        match within_parentheses(expression) {
+            Expr::MethodCall(call) => number::length_of(call).map(Self::Slice),
+            path @ Expr::Path(_) => Some(Self::Length(path)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -179,18 +200,14 @@ enum Operator {
 }
 
 impl<'a> Comparison<'a> {
-    /// Finds `items.is_empty()`, or a comparison of `items.len()` with a literal. The flag tells whether the
-    /// result is the opposite.
+    /// Finds `items.is_empty()`, or a comparison of `items.len()` or a variable with a literal. The flag tells
+    /// whether the result is the opposite.
     pub fn of(expression: &'a Expr) -> Option<(Self, bool)> {
-        let length = |expression: &'a Expr| match within_parentheses(expression) {
-            Expr::MethodCall(call) => number::length_of(call),
-            _ => None,
-        };
         match expression {
             Expr::MethodCall(call) => {
                 let slice = number::receiver_of(call, "is_empty")?;
                 let comparison = Self {
-                    slice,
+                    operand: Operand::Slice(slice),
                     operator: Operator::AtLeast,
                     number: 1,
                 };
@@ -198,9 +215,9 @@ impl<'a> Comparison<'a> {
             }
             Expr::Binary(operation) if operation.attrs.is_empty() => {
                 let (left, right) = (&*operation.left, &*operation.right);
-                let (slice, number, is_reversed) = match (length(left), length(right)) {
-                    (Some(slice), None) => (slice, literal(right)?, false),
-                    (None, Some(slice)) => (slice, literal(left)?, true),
+                let (operand, number, is_reversed) = match (Operand::of(left), Operand::of(right)) {
+                    (Some(operand), None) => (operand, literal(right)?, false),
+                    (None, Some(operand)) => (operand, literal(left)?, true),
                     _ => return None,
                 };
                 let (operator, number, is_opposite) = match (operation.op, is_reversed) {
@@ -221,7 +238,7 @@ impl<'a> Comparison<'a> {
                     _ => return None,
                 };
                 let comparison = Self {
-                    slice,
+                    operand,
                     operator,
                     number,
                 };
@@ -346,10 +363,10 @@ impl<'a> Access<'a> {
     }
 }
 
-/// A slice that a pattern gives a name.
+/// Something about lengths that a pattern gives a name.
 pub struct Named {
     name: Ident,
-    size: Size,
+    fact: Fact,
     /// The position of the name, see [`Bindings::position_of`](super::bindings::Bindings::position_of).
     position: usize,
 }
@@ -441,7 +458,7 @@ impl Tracer {
         matches!(measured.size, Size::Slice { skipped: 0, .. }) || self.is_mentioned(measured)
     }
 
-    fn is_mentioned(&self, measured: &Measured) -> bool {
+    pub fn is_mentioned(&self, measured: &Measured) -> bool {
         match measured.size {
             Size::Slice { slice, .. } => self.slices.mentioned.get(slice) == Some(&true),
             Size::Constant(_) => true,
@@ -479,7 +496,7 @@ impl Tracer {
     /// Returns nothing without describing anything if that does not matter for the contract.
     pub fn comparison(&mut self, expression: &mut Expr) -> Option<Condition> {
         let (comparison, is_opposite) = Comparison::of(expression)?;
-        let measured = self.bindings.measured(comparison.slice)?;
+        let measured = self.operand(comparison.operand)?;
         if !self.is_mentioned(&measured) {
             return None;
         }
@@ -493,6 +510,66 @@ impl Tracer {
         } else {
             condition
         })
+    }
+
+    /// The length of the variable in an expression.
+    pub fn operand(&self, operand: Operand) -> Option<Measured> {
+        match operand {
+            Operand::Slice(slice) => self.bindings.measured(slice),
+            Operand::Length(length) => self.bindings.length(length),
+        }
+    }
+
+    /// Describes a variable that holds the value of a condition about lengths. The condition has been evaluated
+    /// before, so nothing happens here.
+    ///
+    /// Returns nothing without describing anything if this is no such variable.
+    pub fn predicate(&mut self, expression: &mut Expr) -> Option<Condition> {
+        let (condition, number, companion) = self.bindings.condition(expression)?;
+        self.expression(expression);
+        if self.slices.is_divided {
+            let span = Place::of(expression).first.resolved_at(Span::call_site());
+            let value = std::mem::replace(expression, Expr::PLACEHOLDER);
+            let arguments = [value, named(companion), Self::number(number, span)];
+            *expression = generated_call("known", None, arguments, span);
+        }
+        Some(condition)
+    }
+
+    /// An expression whose type identifies a condition.
+    fn number(number: usize, span: Span) -> Expr {
+        let number = Literal::usize_unsuffixed(number).into_token_stream();
+        generated_call("fact", Some(number), [], span)
+    }
+
+    /// Whether a condition says something about a length that the contract depends on.
+    pub fn is_about_lengths(&self, condition: &Expr) -> bool {
+        if !attributes(condition).is_empty() {
+            return false;
+        }
+        match condition {
+            Expr::Binary(ExprBinary {
+                left,
+                op: BinOp::And(_) | BinOp::Or(_),
+                right,
+                ..
+            }) => self.is_about_lengths(left) || self.is_about_lengths(right),
+            Expr::Group(ExprGroup { expr, .. })
+            | Expr::Paren(ExprParen { expr, .. })
+            | Expr::Unary(ExprUnary {
+                op: UnOp::Not(_),
+                expr,
+                ..
+            }) => self.is_about_lengths(expr),
+            _ => {
+                let comparison = || {
+                    let (comparison, _) = Comparison::of(condition)?;
+                    self.operand(comparison.operand)
+                };
+                comparison().is_some_and(|measured| self.is_mentioned(&measured))
+                    || self.bindings.condition(condition).is_some()
+            }
+        }
     }
 
     /// Lets an expression compile only if the name of a slice means what the description takes it for.
@@ -550,8 +627,8 @@ impl Tracer {
         }
     }
 
-    /// The slices that a pattern names if it matches this value.
-    pub fn parts(&self, pattern: &Pat, value: &Expr) -> Vec<(Ident, Size)> {
+    /// What a pattern names if it matches this value.
+    pub fn parts(&self, pattern: &Pat, value: &Expr) -> Vec<(Ident, Fact)> {
         let parts = || {
             let (access, slice) = self.accessed(value)?;
             let pattern = without_guard(pattern);
@@ -576,48 +653,69 @@ impl Tracer {
             let parts = tuple.elems.iter().zip(parts).skip(skipped);
             let parts = parts.filter_map(|(name, part)| {
                 let name = bindings::variable_of(name)?.clone();
-                Some((name, part.of_size(slice.size)?))
+                Some((name, Fact::List(part.of_size(slice.size)?, Form::Slice)))
             });
             Some(parts.collect())
         };
         parts().unwrap_or_default()
     }
 
-    /// Finds the variables of these slices, after the pattern has introduced them.
-    pub fn named(&self, parts: Vec<(Ident, Size)>) -> Vec<Named> {
-        let named = parts.into_iter().filter_map(|(name, size)| {
+    /// Finds the variables in a pattern, after the pattern has introduced them.
+    pub fn named(&self, parts: Vec<(Ident, Fact)>) -> Vec<Named> {
+        let named = parts.into_iter().filter_map(|(name, fact)| {
             let position = self.bindings.position_of(&name)?;
             Some(Named {
                 name,
-                size,
+                fact,
                 position,
             })
         });
         named.collect()
     }
 
-    /// Returns the statements that introduce the variables for the lengths of these slices.
+    /// Returns the statements that introduce the variables next to these.
     ///
-    /// They have to be the first ones in the scope of the slices.
+    /// They have to be the first ones in the scope of the pattern.
     pub fn measure(&mut self, named: Vec<Named>) -> Vec<Stmt> {
         let mut statements = Vec::new();
         for Named {
             name,
-            size,
+            fact,
             position,
         } in named
         {
             if self.bindings.position_of(&name) == Some(position) {
-                let slice = Measured {
-                    size,
-                    form: Form::Slice,
-                    companion: None,
-                };
-                statements.push(bindings::alias(&name, &self.length(&slice, name.span())));
-                self.bindings.measure(&name, size, Form::Slice);
+                statements.push(self.learn(&name, fact, None));
             }
         }
         statements
+    }
+
+    /// Records what the last variable with this name says about a length, and returns the statement that
+    /// introduces the variable next to it. `source` is the one next to the variable with the same length.
+    pub fn learn(&mut self, name: &Ident, fact: Fact, source: Option<Ident>) -> Stmt {
+        let span = name.span();
+        let length = match fact {
+            Fact::List(size, form) => self.length(
+                &Measured {
+                    size,
+                    form,
+                    companion: source,
+                },
+                span,
+            ),
+            Fact::Length(size) => self.length(
+                &Measured {
+                    size,
+                    form: Form::Slice,
+                    companion: source,
+                },
+                span,
+            ),
+            Fact::Predicate(number) => Self::number(number, span),
+        };
+        self.bindings.learn(name, fact);
+        bindings::alias(name, &length)
     }
 
     /// Describes that the function only continues if a slice has enough elements.

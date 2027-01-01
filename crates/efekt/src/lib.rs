@@ -231,7 +231,7 @@ pub mod __private {
     pub use crate::computation::Checked;
     pub use crate::effect::{depending, graded, suspended};
     pub use crate::grade::arguments::{
-        Exact, Length, Unmeasured, applied, called, constant, known, part,
+        Exact, Length, Unmeasured, applied, called, constant, fact, known, part,
     };
     pub use crate::grade::collections::{SliceMethods, is_collection};
     pub use crate::grade::flow::{
@@ -553,6 +553,8 @@ pub mod __private {
 /// This includes `is_empty`, comparisons of `len` with a literal, `first`, `last`, `get`, `split_first`,
 /// `split_last` and `split_at`, positions and parts whose limits are literals, and that a loop over a slice only
 /// runs if there is an element.
+///
+/// The results can be in variables without `mut`, as in `let count = ids.len();` and `let is_empty = count == 0;`.
 ///
 /// Only the function with this contract tells which of its arguments it is about. A function without
 /// `#[effect]` that returns its effect can have passed on other slices, so it cannot be called in this way.

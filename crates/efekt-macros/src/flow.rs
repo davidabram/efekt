@@ -40,11 +40,11 @@ use syn::{
     Signature, Stmt, StmtMacro, Token, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
-use self::bindings::{Bindings, Position, Reliance, Stored};
+use self::bindings::{Bindings, Fact, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
 pub use self::slices::Form;
-use self::slices::{Measured, Named, Size, Slices};
+use self::slices::{Measured, Named, Operand, Size, Slices};
 use self::slots::Slot;
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
@@ -100,7 +100,7 @@ impl Flow {
             let names = symbols.into_iter().flat_map(Symbols::forms);
             for (slice, (name, form)) in names.enumerate() {
                 let size = Size::Slice { slice, skipped: 0 };
-                tracer.bindings.measure(name, size, form);
+                tracer.bindings.learn(name, Fact::List(size, form));
             }
             tracer.function(body);
             let is_decisive = tracer.is_decisive && interest == Interest::Unknown;
@@ -224,7 +224,7 @@ pub fn generated_call(
         if !args.is_empty() {
             args.push_punct(Token![,](span));
         }
-        args.push_value(argument);
+        args.push_value(without_parentheses(argument));
     }
     Expr::Call(ExprCall {
         attrs: Vec::new(),
@@ -232,6 +232,16 @@ pub fn generated_call(
         paren_token: Paren(span),
         args,
     })
+}
+
+/// The expression as an argument of a function, for which the compiler would call parentheses unnecessary.
+pub fn without_parentheses(expression: Expr) -> Expr {
+    match expression {
+        Expr::Paren(ExprParen { attrs, expr, .. }) if attrs.is_empty() => {
+            without_parentheses(*expr)
+        }
+        _ => expression,
+    }
 }
 
 /// The path of something in `efekt::__private`, with these generic arguments.
@@ -670,10 +680,17 @@ impl Tracer {
             ..
         }) = init
             && let Some(name) = bindings::variable_of(pat).cloned()
-            && let Some(stored) = self.store(expr)
         {
-            self.name(&name, stored);
-            return;
+            if let Some(stored) = self.store(expr) {
+                self.name(&name, stored);
+                return;
+            }
+            if is_certain && let Some((fact, source)) = self.fact(pat, expr) {
+                self.bindings.store(&name, None);
+                let alias = self.learn(&name, fact, source);
+                self.insertions.push((self.position.1 + 1, alias));
+                return;
+            }
         }
         let mut parts = Vec::new();
         if let Some(LocalInit { expr, diverge, .. }) = init {
@@ -692,31 +709,46 @@ impl Tracer {
                 self.introduce_parts(pat, parts);
                 return;
             }
-            let is_certain = is_certain && diverge.is_none();
-            let length = self.measured(expr).filter(|_| is_certain);
             self.expression(expr);
             if let Some((_, alternative)) = diverge {
                 self.aside(|tracer| tracer.expression(alternative));
-            }
-            if let Some((length, name)) = length.zip(bindings::slice_of(pat)) {
-                let alias = bindings::alias(name, &self.length(&length, name.span()));
-                self.insertions.push((self.position.1 + 1, alias));
-                self.bindings.store(name, None);
-                let form = if bindings::is_typed(pat) {
-                    Form::Slice
-                } else {
-                    length.form
-                };
-                self.bindings.measure(name, length.size, form);
-                return;
             }
         }
         self.pattern(pat);
         self.introduce_parts(pat, parts);
     }
 
+    /// Describes the value of a variable if it says something about a length. The name is that of the variable next
+    /// to one with the same length.
+    ///
+    /// Returns nothing without describing anything if it does not.
+    fn fact(&mut self, pattern: &Pat, value: &mut Expr) -> Option<(Fact, Option<Ident>)> {
+        if let Some(list) = self.measured(value) {
+            bindings::slice_of(pattern)?;
+            self.expression(value);
+            let form = if bindings::is_typed(pattern) {
+                Form::Slice
+            } else {
+                list.form
+            };
+            return Some((Fact::List(list.size, form), list.companion));
+        }
+        let length = Operand::of(value).and_then(|operand| self.operand(operand));
+        if let Some(length) = length.filter(|length| self.is_mentioned(length)) {
+            self.expression(value);
+            return Some((Fact::Length(length.size), length.companion));
+        }
+        if !self.is_about_lengths(value) {
+            return None;
+        }
+        let condition = self.condition(value, &mut Vec::new());
+        let fact = self.bindings.predicate(condition.about_lengths());
+        self.branch(condition, Steps::new(), Steps::new());
+        Some((fact, None))
+    }
+
     /// Adds the variables of a `let`, and measures the slices among them.
-    fn introduce_parts(&mut self, pattern: &mut Pat, parts: Vec<(Ident, Size)>) {
+    fn introduce_parts(&mut self, pattern: &mut Pat, parts: Vec<(Ident, Fact)>) {
         self.bindings.introduce(pattern, None);
         let named = self.named(parts);
         let next = self.position.1 + 1;
@@ -1163,6 +1195,9 @@ impl Tracer {
         if let Some(condition) = self.comparison(expression) {
             return condition;
         }
+        if let Some(condition) = self.predicate(expression) {
+            return condition;
+        }
         match expression {
             Expr::Binary(ExprBinary {
                 left,
@@ -1350,9 +1385,7 @@ impl Tracer {
             body,
             ..
         } = iteration;
-        let length = iterations::slice_of(expr)
-            .and_then(|slice| slices::place(slice, &|name| self.bindings.measured(name)))
-            .filter(|slice| self.is_exact(slice));
+        let length = self.visited(expr);
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
             tracer.with_names(|tracer| {
@@ -1382,6 +1415,15 @@ impl Tracer {
             };
         }
         self.repeat(scope, Head::For { slot, size }, body);
+    }
+
+    /// The slice whose elements an iterator visits once.
+    fn visited(&self, iterator: &Expr) -> Option<Measured> {
+        let length = match iterations::slice_of(iterator)? {
+            Operand::Slice(slice) => slices::place(slice, &|name| self.bindings.measured(name)),
+            Operand::Length(length) => self.bindings.length(length),
+        };
+        length.filter(|length| self.is_exact(length))
     }
 
     /// Describes a `break` or a `continue`.
@@ -1924,6 +1966,59 @@ mod tests {
         let symbols = symbols.as_ref();
         Flow::trace(&mut signature, &environment, &mut body, &contract, symbols).unwrap();
         compact(body).replace("::efekt::__private::", "")
+    }
+
+    #[test]
+    fn a_variable_that_says_something_about_a_length_is_proved_where_it_is_used() {
+        let body = rewritten_slices(parse_quote!({
+            let n = ids.len();
+            let some = n > 0;
+            if some {
+                read(ids[0]).await;
+            }
+            for index in 0..n {
+                read(ids[index]).await;
+            }
+        }));
+        for part in [
+            "let__efekt_length_n=known(",
+            "letsome=known(n>0,__efekt_length_n,",
+            "let__efekt_length_some=fact::<0>();",
+            "ifknown(some,__efekt_length_some,fact::<0>()){",
+            "visited(known(0..n,__efekt_length_n,",
+        ] {
+            assert!(body.contains(part), "{part} is not in {body}");
+        }
+    }
+
+    #[test]
+    fn a_variable_is_not_followed_if_its_proof_could_belong_to_another_one() {
+        let is_followed = |statements: TokenStream| {
+            let body = parse_quote!({
+                #statements
+                for index in 0..n {
+                    read(index).await;
+                }
+            });
+            let body = rewritten_slices(body);
+            body.contains("iterated(") || body.contains("visited(")
+        };
+        assert!(is_followed(quote!(let n = ids.len();)));
+        assert!(is_followed(quote!(let n = 3; let n = ids.len();)));
+        assert!(is_followed(
+            quote!(let n = ids.is_empty(); let n = ids.len();)
+        ));
+        assert!(!is_followed(quote!(let n = ids.len(); let n = 3;)));
+        assert!(!is_followed(
+            quote!(let n = ids.len(); let n = 3; let n = ids.len();)
+        ));
+        assert!(!is_followed(quote!(let mut n = ids.len();)));
+        assert!(!is_followed(quote!(let ref n = ids.len();)));
+        assert!(!is_followed(quote!(let n; n = ids.len();)));
+        assert!(!is_followed(quote!(#[cfg(test)] let n = ids.len();)));
+        assert!(!is_followed(quote!(let (n, _) = (ids.len(), 1);)));
+        assert!(!is_followed(quote!(let n = ids.len() as usize;)));
+        assert!(!is_followed(quote!(let n = ids.len().min(3);)));
     }
 
     #[test]

@@ -228,6 +228,36 @@ impl Condition {
         matches!(self, Self::Evaluate(steps) if steps.is_empty())
     }
 
+    /// What a value of this condition says about lengths after it has been evaluated.
+    ///
+    /// Whoever looks at the value again repeats nothing that has happened before. What else has decided about it is
+    /// not known there.
+    pub fn about_lengths(&self) -> Self {
+        let both = |left: &Self, right: &Self| {
+            let [left, right] = [left, right].map(|side| Box::new(side.about_lengths()));
+            (!left.is_unknown() || !right.is_unknown()).then_some((left, right))
+        };
+        match self {
+            Self::Known(_) | Self::Reaches { .. } => self.clone(),
+            Self::After(_, condition) => condition.about_lengths(),
+            Self::Not(condition) => match condition.about_lengths() {
+                condition if condition.is_unknown() => condition,
+                condition => Self::Not(Box::new(condition)),
+            },
+            Self::And(left, right) => {
+                both(left, right).map_or_else(Self::unknown, |(left, right)| Self::And(left, right))
+            }
+            Self::Or(left, right) => {
+                both(left, right).map_or_else(Self::unknown, |(left, right)| Self::Or(left, right))
+            }
+            Self::Evaluate(_)
+            | Self::Succeeds { .. }
+            | Self::Stored { .. }
+            | Self::Outcome { .. }
+            | Self::Matches(..) => Self::unknown(),
+        }
+    }
+
     /// Whether the outcome of an operation or of a stored result has an influence.
     pub fn is_about_outcome(&self) -> bool {
         match self {
@@ -390,4 +420,50 @@ pub fn depend_on_order(left: &Steps, right: &Steps) -> bool {
         | Kind::Forget(_) => false,
     };
     any(left, is_exit) && !right.is_empty() || any(right, is_exit) && !left.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use proc_macro2::Span;
+
+    use super::*;
+
+    #[test]
+    fn a_stored_condition_keeps_only_what_it_says_about_lengths() {
+        let reaches = |length| Box::new(Condition::Reaches { slice: 0, length });
+        let operation = || Condition::Succeeds {
+            slot: Ident::new("slot", Span::call_site()),
+            place: Place::at(Span::call_site()),
+        };
+        let steps = || {
+            let kind = Kind::Diverge;
+            let conditions = Vec::new();
+            vec![Step { conditions, kind }]
+        };
+        let conditions = [
+            Condition::And(reaches(1), Box::new(operation())),
+            Condition::Or(Box::new(Condition::Evaluate(steps())), reaches(2)),
+            Condition::Not(Box::new(Condition::After(steps(), reaches(3)))),
+        ];
+        for condition in conditions {
+            let about = condition.about_lengths();
+            assert!(about.parts().into_iter().all(Vec::is_empty));
+            assert!(!about.is_unknown() && !about.is_about_outcome());
+            let mut lengths = [Vec::new(), Vec::new()];
+            condition.for_each_length(&mut |slice, length| lengths[0].push((slice, length)));
+            about.for_each_length(&mut |slice, length| lengths[1].push((slice, length)));
+            assert_eq!(lengths[0], lengths[1]);
+        }
+        let others = [
+            operation(),
+            Condition::Evaluate(steps()),
+            Condition::Not(Box::new(operation())),
+            Condition::And(Box::new(operation()), Box::new(Condition::unknown())),
+        ];
+        assert!(
+            others
+                .iter()
+                .all(|other| other.about_lengths().is_unknown())
+        );
+    }
 }

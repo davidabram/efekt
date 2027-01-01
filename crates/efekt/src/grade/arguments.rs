@@ -58,6 +58,15 @@ pub const fn constant<const LENGTH: u64>() -> Length<Constant<LENGTH>> {
     Length(PhantomData)
 }
 
+/// Takes the place of a length for a variable that is a `bool`. The number identifies what it says about lengths.
+pub struct Fact<const NUMBER: usize>;
+
+/// Stands for the variable with this number, like a length for a slice.
+#[must_use]
+pub const fn fact<const NUMBER: usize>() -> Length<Fact<NUMBER>> {
+    Length(PhantomData)
+}
+
 /// Returns a value that says something about the length of a slice.
 ///
 /// The first length belongs to the variable that the user has named, and has the same scope and origin. The second

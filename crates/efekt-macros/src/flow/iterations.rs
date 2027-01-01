@@ -16,6 +16,7 @@ use syn::{
     Signature, Type, UnOp, parse_quote_spanned,
 };
 
+use super::slices::Operand;
 use crate::{names, number};
 
 /// Names that can refer to something that only exists at runtime.
@@ -197,21 +198,22 @@ impl Count {
 ///
 /// The type of the variable decides whether that is true, and `efekt::__private::iterated` only accepts the
 /// right types. Other ranges are left out, because `items.len() + 1` can overflow.
-pub fn slice_of(iterator: &Expr) -> Option<&Expr> {
+pub fn slice_of(iterator: &Expr) -> Option<Operand<'_>> {
     match within_parentheses(iterator) {
-        slice @ (Expr::Path(_) | Expr::Reference(_)) => Some(slice),
-        slice @ Expr::MethodCall(call) => number::receiver_of(call, "iter").or(Some(slice)),
+        slice @ (Expr::Path(_) | Expr::Reference(_)) => Some(Operand::Slice(slice)),
+        slice @ Expr::MethodCall(call) => {
+            let slice = number::receiver_of(call, "iter").unwrap_or(slice);
+            Some(Operand::Slice(slice))
+        }
         Expr::Range(range) if range.attrs.is_empty() => {
             let is_first = matches!(
                 within_parentheses(range.start.as_deref()?),
                 Expr::Lit(ExprLit { attrs, lit: Lit::Int(literal) })
                     if attrs.is_empty() && literal.base10_parse::<u8>().is_ok_and(|first| first == 0)
             );
-            let Expr::MethodCall(call) = within_parentheses(range.end.as_deref()?) else {
-                return None;
-            };
             let is_half_open = matches!(range.limits, RangeLimits::HalfOpen(_));
-            number::length_of(call).filter(|_| is_first && is_half_open)
+            let length = Operand::of(range.end.as_deref()?)?;
+            (is_first && is_half_open).then_some(length)
         }
         _ => None,
     }
