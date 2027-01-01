@@ -10,7 +10,8 @@ use core::marker::PhantomData;
 #[must_use = "operations do nothing until they are awaited"]
 pub struct Operation<F: IntoFuture, G> {
     future: F,
-    grade: PhantomData<fn() -> G>,
+    /// This makes the type invariant, so the labels keep their lifetimes.
+    grade: PhantomData<fn(G) -> G>,
 }
 
 impl<F: IntoFuture, G> Operation<F, G> {

@@ -19,11 +19,14 @@ use crate::{Effect, Planned};
 ///
 /// `I` lists where its labels are in the contract. A slot is also the contract itself, or the state in which a
 /// `break` leaves a block. Then there is no `I`.
-pub struct Slot<G, I = ()>(pub PhantomData<fn() -> (G, I)>);
+///
+/// The second field makes the type invariant. So a label keeps its lifetimes on the way from the operation to the
+/// contract, even if it could have shorter or longer ones.
+pub struct Slot<G, I = ()>(pub PhantomData<fn() -> (G, I)>, PhantomData<fn(G)>);
 
 impl<G, I> Slot<G, I> {
     /// A slot whose grade is inferred.
-    pub const NEW: Self = Self(PhantomData);
+    pub const NEW: Self = Self(PhantomData, PhantomData);
 }
 
 impl<G, I> Clone for Slot<G, I> {

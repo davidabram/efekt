@@ -1,0 +1,104 @@
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetime_variance.rs:38:1
+   |
+38 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'a` must outlive `'static`
+39 | #[effects(Longer<'static> = exactly(1))]
+40 | async fn claims_the_longest<'a>(book: &'a u64) -> Result<u64, String> {
+   |                             -- lifetime `'a` defined here
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Longer<'static>, Exactly<Times<1>>>, ())>` captures data from argument `book`, you can add an explicit `'a` lifetime bound
+   |
+38 | #[effect] + 'a
+   |           ++++
+help: to declare that `impl Sized` captures data from argument `book`, you can add an explicit `'a` lifetime bound
+   |
+38 | #[effect] + 'a
+   |           ++++
+
+error[E0597]: `other` does not live long enough
+  --> tests/ui/graded_lifetime_variance.rs:48:12
+   |
+44 | #[effect]
+   | --------- assignment requires that `other` is borrowed for `'a`
+45 | #[effects(Longer<'a> = exactly(1))]
+46 | async fn claims_a_longer_one<'a>(_book: &'a u64) -> Result<u64, String> {
+   |                              -- lifetime `'a` defined here
+47 |     let other = 1;
+   |         ----- binding `other` declared here
+48 |     longer(&other).await
+   |            ^^^^^^ borrowed value does not live long enough
+49 | }
+   | - `other` dropped here while still borrowed
+
+error[E0521]: borrowed data escapes outside of function
+  --> tests/ui/graded_lifetime_variance.rs:55:5
+   |
+51 | #[effect]
+   | ---------
+   | |
+   | `__efekt_parameter0` is only valid in the function body
+   | in this attribute macro expansion
+...
+54 | async fn claims_less_than_the_longest<'a>(_book: &'a u64) -> Result<u64, String> {
+   |                                       -- lifetime `'a` defined here
+55 |     env.library().longest().await
+   |     ^^^
+   |     |
+   |     `__efekt_parameter0` escapes the function body here
+   |     argument requires that `'a` must outlive `'static`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0521]: borrowed data escapes outside of function
+  --> tests/ui/graded_lifetime_variance.rs:62:5
+   |
+58 | #[effect]
+   | ---------
+   | |
+   | `__efekt_parameter0` is only valid in the function body
+   | in this attribute macro expansion
+...
+61 | async fn claims_less_than_the_shortest<'a>(_book: &'a u64) -> Result<u64, String> {
+   |                                        -- lifetime `'a` defined here
+62 |     env.library().shortest().await
+   |     ^^^
+   |     |
+   |     `__efekt_parameter0` escapes the function body here
+   |     argument requires that `'a` must outlive `'static`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetime_variance.rs:65:1
+   |
+65 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+66 | #[effects(Shorter<'a> = exactly(1))]
+67 | async fn claims_another_one<'a, 'b>(_book: &'a u64, other: &'b u64) -> Result<u64, String> {
+   |                             --  -- lifetime `'b` defined here
+   |                             |
+   |                             lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetime_variance.rs:71:1
+   |
+71 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'__efekt_0` must outlive `'static`
+72 | #[effects(Longer<'static> = exactly(books.len()))]
+73 | async fn for_each_book(books: &[u64]) -> Result<u64, String> {
+   |                               - lifetime `'__efekt_0` defined here
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64],), (Occurs<Longer<'static>, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked` captures data from argument `books`, you can add an explicit `'__efekt_0` lifetime bound
+   |
+71 | #[effect] + '__efekt_0
+   |           ++++++++++++
+help: to declare that `impl Sized` captures data from argument `books`, you can add an explicit `'__efekt_0` lifetime bound
+   |
+71 | #[effect] + '__efekt_0
+   |           ++++++++++++

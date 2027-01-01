@@ -64,6 +64,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_budget_exceeded.rs");
     cases.compile_fail("tests/ui/graded_bypass.rs");
     cases.compile_fail("tests/ui/graded_count_mismatch.rs");
+    cases.compile_fail("tests/ui/graded_lifetime_variance.rs");
     cases.compile_fail("tests/ui/graded_lifetimes.rs");
     cases.compile_fail("tests/ui/graded_loops.rs");
     cases.compile_fail("tests/ui/graded_generics.rs");
