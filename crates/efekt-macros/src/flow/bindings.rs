@@ -413,6 +413,14 @@ pub fn slice_of(pattern: &Pat) -> Option<&Ident> {
     }
 }
 
+/// Whether the pattern of a `let` states a type.
+pub fn is_typed(pattern: &Pat) -> bool {
+    match pattern {
+        Pat::Paren(pattern) => is_typed(&pattern.pat),
+        _ => matches!(pattern, Pat::Type(_)),
+    }
+}
+
 /// The name in a path that can be a variable.
 fn plain_name(path: &ExprPath) -> Option<&Ident> {
     let ExprPath {

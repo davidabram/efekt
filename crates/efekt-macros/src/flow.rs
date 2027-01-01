@@ -697,8 +697,11 @@ impl Tracer {
                 let alias = bindings::alias(name, &self.length(&length, name.span()));
                 self.insertions.push((self.position.1 + 1, alias));
                 self.bindings.store(name, None);
-                let is_typed = !matches!(pat, Pat::Ident(_));
-                let form = if is_typed { Form::Slice } else { length.form };
+                let form = if bindings::is_typed(pat) {
+                    Form::Slice
+                } else {
+                    length.form
+                };
                 self.bindings.measure(name, length.size, form);
                 return;
             }

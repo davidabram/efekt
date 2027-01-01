@@ -537,7 +537,7 @@ impl Tracer {
         let Expr::MethodCall(call) = expression else {
             return;
         };
-        let list = self.bindings.measured(&call.receiver);
+        let list = measured(&call.receiver, &|name| self.bindings.measured(name));
         if let Some(list) = list.filter(|list| self.is_mentioned(list)) {
             self.require(&list.form.evidence(&call.receiver, &call.method));
         }
