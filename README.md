@@ -538,6 +538,40 @@ another pattern introduces it. This is safe as well: its effects count for both 
 [`workflows.rs`](examples/outcomes/src/workflows.rs) contains more examples, among them a transaction,
 a retry and a loop.
 
+**Outcomes without `on_ok` and `on_err`.** What a function does can depend on an outcome although its own
+contract is the same for both. This one reads four times if the batch is complete, and twice if not:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database {
+#     #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>;
+# }
+# #[effect]
+# #[requires(Database)]
+# #[effects(on_ok(Read = exactly(4)), on_err(Read = exactly(1)))]
+# async fn load_batch() -> Result<u64, String> {
+#     let first = env.database().find_user(0).await?;
+#     for id in 1..4 { let _ = env.database().find_user(id).await; }
+#     Ok(first)
+# }
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(4))]
+async fn load_batch_or_user() -> Result<u64, String> {
+    let batch = load_batch().await;
+    if batch.is_err() {
+        return env.database().find_user(7).await;
+    }
+    batch
+}
+```
+
+`on_ok(Read = at_most(4)), on_err(Read = at_most(4))` means the same, and is accepted for the same functions.
+The compiler only follows outcomes in functions whose effects depend on them. All others compile as fast as
+without this.
+
 **Branches.** After an `if` or `match`, the compiler continues with the range that covers all
 branches that can reach this point. It does not remember which one it was, except that it still
 knows which effects belong to which outcome of a variable that the function looks at later.
@@ -820,17 +854,14 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - `if let Err(Missing) = result { … }` counts as a pattern that might not match, because `Missing` could be
   a constant. If it is a `struct` without fields, use `Err(_)` or `result.is_err()`. A constant whose name
   begins with a lowercase letter, as in `Ok(limit)`, is an error there. Write a path such as `self::limit`.
-- If an operation returns a reference to a `Result`, that is not its outcome. In a function with `on_ok` or
-  `on_err`, `match entry { … }` for a `&mut` and `entry.is_ok()` for any reference are errors. Write
-  `match *entry { … }` and `(*entry).is_ok()`.
+- If an operation returns a reference to a `Result`, that is not its outcome. If effects depend on
+  it, or if the contract has `on_ok` or `on_err`, `match entry { … }` for a `&mut` and `entry.is_ok()` for
+  any reference are errors. Write `match *entry { … }` and `(*entry).is_ok()`.
 - `load().await.is_ok()` does not tell the outcome, but `let result = load().await;` and then
   `result.is_ok()` does.
 - An operation whose existence depends on one result, and whose own result is needed later, counts with
   both of its outcomes. So do the effects in a loop, or in a labeled block that a `break` leaves, if they
   depend on a result from before it.
-- A contract without `on_ok` and `on_err` does not look at outcomes, except for `?`. If the number of effects
-  is the same only because branches after `Ok` and `Err` make up for a difference, list both groups, even
-  if they are equal.
 - `on_err` cannot distinguish kinds of errors.
 - An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
   if the loop is within another loop.

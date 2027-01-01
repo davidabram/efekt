@@ -217,16 +217,34 @@ A contract without groups uses `can_end`, and `after` for an operation without a
 depends on the outcome, or a `?` follows, is there a state for each of them. If the bounds of an operation
 are the same for both, the compiler calculates only one state, and uses it twice.
 
-Such a contract does not look at the outcomes that decide between branches or that a variable holds. Its
-state would hardly ever tell more, and following them has a cost. But there are cases:
+### Contracts without groups
+
+`Read = at_most(4)` means the same as `on_ok(Read = at_most(4)), on_err(Read = at_most(4))`, so both have to be
+accepted for the same functions:
 
 ```rust,ignore
-let result = attempt().await;        // writes once if it fails
-if result.is_ok() { write().await; } // writes once if it succeeded
+let result = load_batch().await;             // reads four times, or only once if it fails
+if result.is_err() { load_user().await; }    // reads a second time if it fails
+result
 ```
 
-`Write = exactly(1)` is right, but it is rejected, with `match attempt().await { … }` as well. Accepted is
-`on_ok(Write = exactly(1)), on_err(Write = exactly(1))`, which means the same.
+There are two independent questions. The contract only decides what the end of the function is compared with:
+`can_end`, or `can_succeed` and `can_fail`. Whether outcomes have to be followed depends on the body. That has
+a cost, and most functions would gain nothing. So `Tracer` begins without it, and only finds out whether an
+outcome **decides** about anything:
+
+- a branch with an effect or a jump after `match`, `if let`, `let … else`, `while let`, `is_ok()`, `is_err()`
+  or `matches!`, if the value is an operation or a variable with the result of one
+- a `?` after `Ok(..)` or `Err(..)`
+
+If so, it describes the function again, in the same way as one with groups. The first description relies on
+names that nobody has proven, so it is never used in this case. Otherwise, the first one is complete: if
+branches only calculate or write to the log, their states are the same for both outcomes. `?` after an
+operation or a variable needs no name, so functions with nothing else remain as they are.
+
+There is one difference to a function with groups. A returned `Ok(..)` or `Err(..)` has to fulfill the same
+bounds, so nothing relies on these names. They can belong to a function of a library. A returned variable is
+still followed, because its outcome can tell something about another result.
 
 ### Which outcomes are known
 
@@ -241,8 +259,8 @@ These things look obvious and are not:
 - **`Ok` and `Err` are names.** An import, a function or a constant can have them. A constant at the
   beginning of the block, where the names mean the same, contains
   `assert!(matches!(Result::Ok(()), Ok(_)))`. If it does not hold, that is an error and not a reason to
-  continue with both. Functions without groups need no such check, because the type of an operation is
-  enough for `?`.
+  continue with both. Functions without groups need such a check
+  only if an outcome decides, because the type of an operation is enough for `?`.
 - **`Ok(limit)` only matches some values** if `limit` is a constant. Such a name counts as a variable if
   `let limit @ _ = ();` compiles. Names that begin with a capital letter always count as constants, and
   guards as something that might be false.
@@ -398,9 +416,10 @@ outcomes apart from the names of variables. The ranges are types, so nothing her
 - `check_grade` compares each outcome. `exactly(2)` is good enough for `on_ok(.. = exactly(2))` and
   `on_err(.. = between(1, 2))`. The other direction is an error, because nobody checks it: a contract never
   becomes stronger.
-- Contracts that were accepted before results in variables were followed still are, with an exception. If a
-  function with groups looks at such a result, names that look like something else are an error now, as they
-  have always been for operations: a constant like `limit` in `Ok(limit)`, a trait with a method `is_ok` or
+- Contracts that were accepted before results in variables were followed still are, with an exception. Names
+  that look like something else are an error now if a function with groups looks at such a result, or if an
+  outcome decides about effects in a function without groups. They have always been one for operations in
+  functions with groups: a constant like `limit` in `Ok(limit)`, a trait with a method `is_ok` or
   `map` that comes before the one of `Result`, and another macro named `matches!`. Use the path of the
   constant, or another name. The same applies to an operation that returns a reference to a `Result`, if
   the function matches a `&mut` or calls a method such as `is_ok`. Dereference the variable there.
@@ -459,6 +478,23 @@ up to 17 percent longer for them. Most of that is gone. Milliseconds, with an em
 - **One state if the outcomes do not differ.** `Dependent` tells that for a grade, and `Attempt` then adds the
   effects once. This is the same code as for grades with outcomes, not a second checker: both use
   `Charge`, `Allows` and `WithinBudget`.
+
+Only functions in which an outcome decides have to be described twice. Median of 15 runs on the same machine
+in milliseconds, and the number of tokens that the macro generates for the whole program:
+
+| `cargo check` | Before | Now | Tokens before | Tokens now |
+|---|---|---|---|---|
+| 40 functions that await each other | 229 | 233 | 28,000 | the same |
+| 40 operations in one function | 148 | 148 | 14,085 | the same |
+| 32 branches in one function | 185 | 189 | 21,549 | the same |
+| 8 nested loops | 102 | 102 | 5,484 | the same |
+| 20 stored results that only the log looks at | 91 | 92 | 6,241 | the same |
+| One operation after an error | 65 | 66 | 3,870 | 4,031 |
+| 20 times `match` with an early return | 95 | 108 | 7,924 | 8,175 |
+| 20 stored results, and then an operation for each error | 128 | 185 | 9,081 | 15,611 |
+
+An empty program takes 56, and differences up to 4 are noise. The code is the same in the first five rows,
+because the first description is the one from before.
 
 What a grade consists of is always passed on as an associated type. An earlier version used type parameters
 that the compiler infers. That led to further messages about types that nobody has written whenever an
