@@ -88,6 +88,13 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_unknown_effect.rs");
 }
 
+#[cfg(feature = "alloc")]
+#[test]
+fn only_vectors_that_cannot_change_have_a_length() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/ui/graded_vectors.rs");
+}
+
 /// Every function in these programs can violate its contract when it runs.
 #[test]
 fn functions_that_can_violate_their_contract_do_not_compile() {
@@ -100,6 +107,8 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_stored_names.rs");
     cases.compile_fail("tests/ui/graded_invalid_number.rs");
     cases.compile_fail("tests/ui/graded_labels.rs");
+    cases.compile_fail("tests/ui/graded_length_evidence.rs");
+    cases.compile_fail("tests/ui/graded_lengths.rs");
 }
 
 #[test]

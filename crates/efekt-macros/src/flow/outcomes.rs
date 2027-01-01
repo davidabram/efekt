@@ -69,16 +69,16 @@ impl Proofs {
 
 /// The outcome of a path with the name of a variant of `Result`.
 fn variant(path: &Path) -> Option<bool> {
+    variant_of("Result", ["Ok", "Err"], path)
+}
+
+/// Whether a path has the name of the first variant of a type, or that of the second one.
+fn variant_of(ty: &str, variants: [&str; 2], path: &Path) -> Option<bool> {
     let mut segments = path.segments.iter().rev();
-    let is_success = match &*segments.next()?.ident.unraw().to_string() {
-        "Ok" => true,
-        "Err" => false,
-        _ => return None,
-    };
-    let is_plausible = segments
-        .next()
-        .is_none_or(|segment| segment.ident == "Result");
-    is_plausible.then_some(is_success)
+    let name = segments.next()?.ident.unraw().to_string();
+    let variant = variants.iter().position(|variant| *variant == name)?;
+    let is_plausible = segments.next().is_none_or(|segment| segment.ident == ty);
+    is_plausible.then_some(variant == 0)
 }
 
 /// Whether a path is a variant of `Result` that is called with a value.
@@ -121,9 +121,33 @@ impl Preview {
 /// What a pattern relies on to match every value of an outcome.
 #[derive(Default)]
 pub struct Reliance<'a> {
-    paths: Vec<(&'a Path, bool)>,
+    /// Whether the value is an `Option`, and not a `Result`.
+    is_optional: bool,
+    paths: Vec<(Path, bool)>,
     /// Names that are variables unless there is a constant with this name.
     variables: Vec<&'a Ident>,
+}
+
+impl Reliance<'_> {
+    fn variant(&self, path: &Path) -> Option<bool> {
+        if self.is_optional {
+            variant_of("Option", ["Some", "None"], path)
+        } else {
+            variant(path)
+        }
+    }
+
+    /// Which outcomes a pattern without fields matches. It can be `None`.
+    fn nothing(&mut self, path: &Path) -> Reach {
+        if !self.is_optional || self.variant(path) != Some(false) {
+            return Reach::UNKNOWN;
+        }
+        self.paths.push((path.clone(), false));
+        Reach {
+            failure: Extent::Everything,
+            ..Reach::NOTHING
+        }
+    }
 }
 
 /// Which outcomes a pattern matches.
@@ -132,8 +156,12 @@ fn reach<'a>(pattern: &'a Pat, reliance: &mut Reliance<'a>) -> Reach {
         Pat::Guard(PatGuard { pat, .. }) => reach(pat, reliance).with(Reach::UNKNOWN, Extent::min),
         Pat::Ident(pattern) => match &pattern.subpat {
             Some((_, pattern)) => reach(pattern, reliance),
+            None if pattern.by_ref.is_none() && pattern.mutability.is_none() => {
+                reliance.nothing(&pattern.ident.clone().into())
+            }
             None => Reach::UNKNOWN,
         },
+        Pat::Path(pattern) if pattern.qself.is_none() => reliance.nothing(&pattern.path),
         Pat::Or(alternatives) => {
             let cases = alternatives.cases.iter().map(|case| reach(case, reliance));
             cases.fold(Reach::NOTHING, |left, right| left.with(right, Extent::max))
@@ -141,11 +169,11 @@ fn reach<'a>(pattern: &'a Pat, reliance: &mut Reliance<'a>) -> Reach {
         Pat::Paren(pattern) => reach(&pattern.pat, reliance),
         Pat::Reference(pattern) => reach(&pattern.pat, reliance),
         Pat::TupleStruct(pattern) => {
-            let Some(is_success) = variant(&pattern.path).filter(|_| pattern.qself.is_none())
-            else {
+            let variant = reliance.variant(&pattern.path);
+            let Some(is_success) = variant.filter(|_| pattern.qself.is_none()) else {
                 return Reach::UNKNOWN;
             };
-            reliance.paths.push((&pattern.path, is_success));
+            reliance.paths.push((pattern.path.clone(), is_success));
             let mut variables = Vec::new();
             let is_complete = pattern
                 .elems
@@ -640,17 +668,27 @@ impl Tracer {
     ///
     /// Returns nothing without describing anything if it does not.
     pub fn match_outcome(&mut self, pattern: &Pat, value: &mut Expr) -> Option<Condition> {
-        if has_guard(pattern) || !self.has_outcomes(value) {
+        if has_guard(pattern) {
             return None;
         }
-        let mut reliance = Reliance::default();
+        let optional = self.optional(value);
+        if optional.is_none() && !self.has_outcomes(value) {
+            return None;
+        }
+        let mut reliance = Reliance {
+            is_optional: optional.is_some(),
+            ..Reliance::default()
+        };
         let reach = reach(pattern, &mut reliance);
         if reach.has_both() {
             return None;
         }
         self.prove(&reliance);
         self.prove_variables(&reliance);
-        let condition = self.outcome(value);
+        let condition = match optional {
+            Some((slice, required)) => self.presence(value, &slice, required),
+            None => self.outcome(value),
+        };
         Some(Condition::Matches(Box::new(condition), reach))
     }
 
@@ -695,10 +733,14 @@ impl Tracer {
         patterns: impl Iterator<Item = (&'a Pat, bool)>,
         value: &mut Expr,
     ) -> Option<(Condition, Vec<Reach>)> {
-        if !self.has_outcomes(value) {
+        let optional = self.optional(value);
+        if optional.is_none() && !self.has_outcomes(value) {
             return None;
         }
-        let mut reliance = Reliance::default();
+        let mut reliance = Reliance {
+            is_optional: optional.is_some(),
+            ..Reliance::default()
+        };
         let mut previous = Reach::NOTHING;
         let mut is_excluded = false;
         let reaches = patterns.map(|(pattern, is_conditional)| {
@@ -726,19 +768,43 @@ impl Tracer {
         if is_excluded {
             self.prove_variables(&reliance);
         }
-        Some((self.outcome(value), reaches))
+        let condition = match optional {
+            Some((slice, required)) => self.presence(value, &slice, required),
+            None => self.outcome(value),
+        };
+        Some((condition, reaches))
     }
 
     /// Requires that the paths in a pattern are variants, unless the description is not valid anyway.
+    ///
+    /// Only `Some` has fields, whatever the name is, so the types prove that already.
     fn prove(&mut self, reliance: &Reliance) {
         for (path, is_success) in &reliance.paths {
-            self.prove_variant(path, *is_success);
+            if !reliance.is_optional {
+                self.prove_variant(path, *is_success);
+            } else if !is_success {
+                self.prove_nothing(path);
+            }
         }
+    }
+
+    /// Requires that a path is `None`. A variable with this name would match everything.
+    fn prove_nothing(&mut self, path: &Path) {
+        let span = Place::of(path).last;
+        let name = path.to_token_stream().to_string().replace(' ', "");
+        let message = format!("`{name}` is not the variant of `core::option::Option` here");
+        let is_variant = names::variable("is_variant", Span::call_site());
+        let assertion = quote_spanned!(span=> ::core::assert!(#is_variant, #message));
+        let check = quote! {
+            let #is_variant = !::core::matches!(::core::option::Option::Some(()), #path);
+            #assertion;
+        };
+        self.proofs.add(name, &self.conditions, &check);
     }
 
     /// Requires that names in a pattern are variables, and not constants.
     fn prove_variables(&mut self, reliance: &Reliance) {
-        if !self.is_refined() {
+        if !self.is_refined() && !reliance.is_optional {
             return;
         }
         for name in &reliance.variables {

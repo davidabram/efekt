@@ -68,6 +68,7 @@ pub fn declare(
         mentions,
         symbols: names,
     } = description;
+    let evidence = symbols.map_or_default(Symbols::evidence);
     let lengths = symbols.map_or_default(Symbols::lengths);
     let mut shared: Vec<_> = lengths
         .into_iter()
@@ -135,7 +136,7 @@ pub fn declare(
             #(#others)*
             #(#slices)*
         },
-        checks: quote!(#checks #skipped),
+        checks: quote!(#checks #skipped #evidence),
         symbols: names,
     }
 }

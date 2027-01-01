@@ -18,7 +18,7 @@ async fn mutable(mut ids: &[u64]) -> Result<(), String> {
 
 #[effect]
 #[effects(Read = exactly(ids.len()))]
-async fn vector(ids: &Vec<u64>) -> Result<(), String> {
+async fn queue(ids: &std::collections::VecDeque<u64>) -> Result<(), String> {
     Ok(())
 }
 

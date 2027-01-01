@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use proc_macro2::{Ident, Literal, Span};
+use proc_macro2::{Ident, Literal, Span, TokenStream};
 use quote::{ToTokens, quote};
-use syn::{BinOp, Expr, ExprIndex, ExprLit, ExprReference, Lit, RangeLimits};
+use syn::{BinOp, Expr, ExprIndex, ExprLit, ExprReference, Lit, Pat, RangeLimits, Stmt};
 
+use super::bindings;
 use super::iterations::within_parentheses;
 use super::steps::{Condition, Kind};
 use super::{Place, Tracer, attributes, generated_call, named};
@@ -23,10 +24,81 @@ pub enum Size {
     Constant(u64),
 }
 
+/// What holds the elements of a slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// `&[T]`, whose own methods come before all others.
+    Slice,
+    /// `Vec<T>` or a reference to it.
+    Vector { is_owned: bool },
+    /// `[T; N]` or a reference to it.
+    Array { is_owned: bool },
+}
+
+impl Form {
+    /// The form of a reference, unless this is a reference already.
+    fn borrowed(self) -> Option<Self> {
+        match self {
+            Self::Vector { is_owned: true } => Some(Self::Vector { is_owned: false }),
+            Self::Array { is_owned: true } => Some(Self::Array { is_owned: false }),
+            _ => None,
+        }
+    }
+
+    /// Requires that a method is the one of a slice, for each type on which the compiler looks for another one
+    /// before it gets there. Nothing is necessary for a method that it finds first.
+    fn evidence(self, value: &Expr, method: &Ident) -> TokenStream {
+        let name = method.to_string();
+        let (is_owned, is_own, is_array) = match self {
+            Self::Slice => return TokenStream::new(),
+            Self::Vector { is_owned } => {
+                let own = ["as_slice", "is_empty", "len"];
+                (is_owned, own.contains(&&*name), false)
+            }
+            Self::Array { is_owned } => (is_owned, name == "as_slice", true),
+        };
+        if !METHODS.contains(&&*name) {
+            return TokenStream::new();
+        }
+        let candidates = [
+            (is_owned || !is_own, quote!(&#value)),
+            (!is_own, quote!(&&#value)),
+            (!is_own && is_array && !is_owned, quote!(&*#value)),
+        ];
+        let candidates = candidates
+            .into_iter()
+            .filter(|(is_possible, _)| *is_possible);
+        let checks = candidates.map(|(_, candidate)| {
+            quote! {
+                ::efekt::__private::is_inherent(&{
+                    use ::efekt::__private::SliceMethods as _;
+                    ::efekt::__private::like(#candidate).#method()
+                });
+            }
+        });
+        checks.collect()
+    }
+}
+
+/// The methods of a slice that say something about its length.
+const METHODS: [&str; 10] = [
+    "as_slice",
+    "first",
+    "get",
+    "is_empty",
+    "iter",
+    "last",
+    "len",
+    "split_at",
+    "split_first",
+    "split_last",
+];
+
 /// A slice whose length is known.
 #[derive(Clone)]
 pub struct Measured {
     pub size: Size,
+    pub form: Form,
     /// The variable next to that of the slice, unless the expression is only a part of a slice. Then the
     /// bounds of the part have been compared already.
     pub companion: Option<Ident>,
@@ -216,14 +288,70 @@ impl Bounds {
             part: Some(Part::Constant(end.checked_sub(start)?)),
         })
     }
+}
 
+impl Part {
     /// The size of the part, if the slice has enough elements.
-    pub fn of_size(self, size: Size) -> Option<Size> {
-        match self.part? {
-            Part::Without(count) => size.without(count),
-            Part::Constant(length) => Some(Size::Constant(length)),
+    fn of_size(self, size: Size) -> Option<Size> {
+        match self {
+            Self::Without(count) => size.without(count),
+            Self::Constant(length) => Some(Size::Constant(length)),
         }
     }
+}
+
+/// What a method returns only if the slice has enough elements.
+struct Access<'a> {
+    slice: &'a Expr,
+    required: u64,
+    /// The parts that a pattern can name, in this order.
+    parts: Option<[Part; 2]>,
+    /// Whether the method returns an `Option`, instead of a panic.
+    is_optional: bool,
+}
+
+impl<'a> Access<'a> {
+    fn of(expression: &'a Expr) -> Option<Self> {
+        let Expr::MethodCall(call) = within_parentheses(expression) else {
+            return None;
+        };
+        if !call.attrs.is_empty() || call.turbofish.is_some() {
+            return None;
+        }
+        let mut arguments = call.args.iter();
+        let argument = arguments.next();
+        if arguments.next().is_some() {
+            return None;
+        }
+        let name = call.method.to_string();
+        let (required, parts, is_optional) = match (&*name, argument) {
+            ("first" | "last", None) => (1, None, true),
+            ("split_first" | "split_last", None) => {
+                (1, Some([Part::Constant(1), Part::Without(1)]), true)
+            }
+            ("get", Some(index)) => (literal(index)? + 1, None, true),
+            ("split_at", Some(middle)) => {
+                let middle = literal(middle)?;
+                let parts = [Part::Constant(middle), Part::Without(middle)];
+                (middle, Some(parts), false)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            slice: &call.receiver,
+            required,
+            parts,
+            is_optional,
+        })
+    }
+}
+
+/// A slice that a pattern gives a name.
+pub struct Named {
+    name: Ident,
+    size: Size,
+    /// The position of the name, see [`Bindings::position_of`](super::bindings::Bindings::position_of).
+    position: usize,
 }
 
 /// Finds the slice that an expression such as `items` or `&items[1..]` refers to. `variable` looks up a name.
@@ -243,17 +371,31 @@ pub fn measured(
             ..
         }) if attrs.is_empty() => match within_parentheses(expr) {
             Expr::Index(index) => part(index, variable),
+            path @ Expr::Path(_) => {
+                let list = variable(path)?;
+                let form = list.form.borrowed()?;
+                Some(Measured { form, ..list })
+            }
             _ => None,
         },
+        Expr::MethodCall(call) => {
+            let list = variable(number::receiver_of(call, "as_slice")?)?;
+            (list.form != Form::Slice).then_some(Measured {
+                form: Form::Slice,
+                ..list
+            })
+        }
         _ => None,
     }
 }
 
 /// Finds the slice that `items[1..]` is a part of.
 pub fn part(index: &ExprIndex, variable: &dyn Fn(&Expr) -> Option<Measured>) -> Option<Measured> {
-    let size = Bounds::of(&index.index)?.of_size(whole(index, variable)?.size)?;
+    let part = Bounds::of(&index.index)?.part?;
+    let size = part.of_size(whole(index, variable)?.size)?;
     Some(Measured {
         size,
+        form: Form::Slice,
         companion: None,
     })
 }
@@ -282,6 +424,8 @@ pub struct Slices {
     pub needs_cases: bool,
     /// The lengths of the arguments of calls, by the names of their slots.
     pub calls: BTreeMap<String, Vec<Option<Size>>>,
+    /// The slices that the current condition names, if it is true.
+    pub named: Vec<Named>,
 }
 
 impl Tracer {
@@ -359,6 +503,133 @@ impl Tracer {
         *expression = self.known(value, measured, span);
     }
 
+    /// The slice of which an expression needs some elements, if the contract depends on its length.
+    fn accessed<'a>(&self, expression: &'a Expr) -> Option<(Access<'a>, Measured)> {
+        let access = Access::of(expression)?;
+        let slice = place(access.slice, &|name| self.bindings.measured(name))?;
+        self.is_mentioned(&slice).then_some((access, slice))
+    }
+
+    /// The slice from which a method returns something in an `Option`, and how many elements it needs for that.
+    pub fn optional(&self, expression: &Expr) -> Option<(Measured, u64)> {
+        let (access, slice) = self.accessed(expression)?;
+        access.is_optional.then_some((slice, access.required))
+    }
+
+    /// Describes such a method call. The condition tells whether it returns something.
+    pub fn presence(&mut self, call: &mut Expr, slice: &Measured, required: u64) -> Condition {
+        self.slices.needs_cases |= matches!(slice.size, Size::Constant(_));
+        let steps = self.part(|tracer| tracer.expression(call));
+        self.verify(call, slice);
+        let condition = slice.size.reaches(required);
+        if steps.is_empty() {
+            condition
+        } else {
+            Condition::After(steps, Box::new(condition))
+        }
+    }
+
+    /// Describes a method call, and proves that the method is the one of a slice.
+    pub fn method(&mut self, expression: &mut Expr) {
+        let access = self.accessed(expression);
+        let access = access.filter(|(access, _)| !access.is_optional);
+        let access = access.map(|(Access { required, .. }, slice)| (slice, required));
+        let Expr::MethodCall(call) = expression else {
+            return;
+        };
+        let list = self.bindings.measured(&call.receiver);
+        if let Some(list) = list.filter(|list| self.is_mentioned(list)) {
+            self.require(&list.form.evidence(&call.receiver, &call.method));
+        }
+        self.expression(&mut call.receiver);
+        self.expressions(&mut call.args);
+        if let Some((slice, required)) = access {
+            self.verify(expression, &slice);
+            self.need(slice.size, required);
+        }
+    }
+
+    /// The slices that a pattern names if it matches this value.
+    pub fn parts(&self, pattern: &Pat, value: &Expr) -> Vec<(Ident, Size)> {
+        let parts = || {
+            let (access, slice) = self.accessed(value)?;
+            let pattern = without_guard(pattern);
+            let pattern = if access.is_optional {
+                let Pat::TupleStruct(variant) = pattern else {
+                    return None;
+                };
+                let (pattern, None) = (variant.elems.first()?, variant.elems.get(1)) else {
+                    return None;
+                };
+                without_guard(pattern)
+            } else {
+                pattern
+            };
+            let Pat::Tuple(tuple) = pattern else {
+                return None;
+            };
+            let parts = access
+                .parts
+                .filter(|parts| tuple.elems.len() == parts.len())?;
+            let skipped = usize::from(access.is_optional);
+            let parts = tuple.elems.iter().zip(parts).skip(skipped);
+            let parts = parts.filter_map(|(name, part)| {
+                let name = bindings::variable_of(name)?.clone();
+                Some((name, part.of_size(slice.size)?))
+            });
+            Some(parts.collect())
+        };
+        parts().unwrap_or_default()
+    }
+
+    /// Finds the variables of these slices, after the pattern has introduced them.
+    pub fn named(&self, parts: Vec<(Ident, Size)>) -> Vec<Named> {
+        let named = parts.into_iter().filter_map(|(name, size)| {
+            let position = self.bindings.position_of(&name)?;
+            Some(Named {
+                name,
+                size,
+                position,
+            })
+        });
+        named.collect()
+    }
+
+    /// Returns the statements that introduce the variables for the lengths of these slices.
+    ///
+    /// They have to be the first ones in the scope of the slices.
+    pub fn measure(&mut self, named: Vec<Named>) -> Vec<Stmt> {
+        let mut statements = Vec::new();
+        for Named {
+            name,
+            size,
+            position,
+        } in named
+        {
+            if self.bindings.position_of(&name) == Some(position) {
+                let slice = Measured {
+                    size,
+                    form: Form::Slice,
+                    companion: None,
+                };
+                statements.push(bindings::alias(&name, &self.length(&slice, name.span())));
+                self.bindings.measure(&name, size, Form::Slice);
+            }
+        }
+        statements
+    }
+
+    /// Describes that the function only continues if a slice has enough elements.
+    fn need(&mut self, size: Size, required: u64) {
+        match size.reaches(required) {
+            Condition::Reaches { slice, length } if length > 0 => {
+                self.push(Kind::Require { slice, length });
+            }
+            Condition::Known(false) => self.push(Kind::Diverge),
+            _ => {}
+        }
+    }
+
     /// Describes `items[index]`. If the function continues, the slice has enough elements.
     pub fn index(&mut self, index: &mut ExprIndex) {
         let bounds = Bounds::of(&index.index);
@@ -370,12 +641,15 @@ impl Tracer {
             return;
         };
         self.verify(&mut index.index, &measured);
-        match measured.size.reaches(bounds.required) {
-            Condition::Reaches { slice, length } if length > 0 => {
-                self.push(Kind::Require { slice, length });
-            }
-            Condition::Known(false) => self.push(Kind::Diverge),
-            _ => {}
-        }
+        self.need(measured.size, bounds.required);
+    }
+}
+
+/// The pattern that decides what a value looks like, without a guard and parentheses.
+fn without_guard(pattern: &Pat) -> &Pat {
+    match pattern {
+        Pat::Guard(pattern) => without_guard(&pattern.pat),
+        Pat::Paren(pattern) => without_guard(&pattern.pat),
+        _ => pattern,
     }
 }

@@ -13,15 +13,16 @@ use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
 use syn::token::Paren;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Error, Expr, ExprTuple, FnArg, GenericParam, Lifetime, LifetimeParam,
     ParenthesizedGenericArguments, Pat, PatIdent, PatType, Signature, Type, TypeFnPtr,
-    TypeImplTrait, TypeReference,
+    TypeImplTrait, TypePath, TypeReference,
 };
 
-use crate::flow::{generated_call, named, private};
+use crate::flow::{Form, generated_call, named, private};
 use crate::grade::Grade;
 use crate::number::is_same;
 use crate::{capture, names, number};
@@ -36,9 +37,10 @@ pub struct Symbols {
     slices: Vec<Slice>,
 }
 
-/// A parameter of the type `&[T]` that nothing can change.
+/// A parameter that is a list and that nothing can change.
 struct Slice {
     name: Ident,
+    form: Form,
     position: usize,
 }
 
@@ -77,9 +79,15 @@ impl Symbols {
             }
             names.visit_type_mut(&mut parameter.ty);
             symbols.types.push((*parameter.ty).clone());
-            if let Some(name) = slice(parameter) {
+            if let Some((name, form)) = slice(parameter)
+                && (form == Form::Slice || lengths.iter().any(|length| length.is_of(name)))
+            {
                 let name = name.clone();
-                symbols.slices.push(Slice { name, position });
+                symbols.slices.push(Slice {
+                    name,
+                    form,
+                    position,
+                });
             }
         }
         let NameLifetimes {
@@ -118,6 +126,22 @@ impl Symbols {
     /// The names of the slices.
     pub fn names(&self) -> impl Iterator<Item = &Ident> {
         self.slices.iter().map(|slice| &slice.name)
+    }
+
+    /// The names of the slices, and what holds their elements.
+    pub fn forms(&self) -> impl Iterator<Item = (&Ident, Form)> {
+        self.slices.iter().map(|slice| (&slice.name, slice.form))
+    }
+
+    /// Requires that all parameters have the types that they seem to have.
+    pub fn evidence(&self) -> TokenStream {
+        let lists = self.slices.iter().filter(|slice| slice.form != Form::Slice);
+        let checks = lists.map(|slice| {
+            let ty = &self.types[slice.position];
+            let function = quote_spanned!(ty.span()=> ::efekt::__private::is_collection::<#ty>);
+            quote!(#function();)
+        });
+        checks.collect()
     }
 
     /// The contract as callers see it, in terms of the positions of the arguments.
@@ -208,32 +232,48 @@ fn name_of(parameter: &PatType) -> Option<(&Ident, bool)> {
     }
 }
 
-/// The name of a parameter that is a slice and cannot change.
-fn slice(parameter: &PatType) -> Option<&Ident> {
+/// The name of a parameter that seems to be a list and cannot change.
+fn slice(parameter: &PatType) -> Option<(&Ident, Form)> {
     let (name, is_mutable) = name_of(parameter)?;
-    (!is_mutable && is_slice(&parameter.ty)).then_some(name)
+    let form = form_of(&parameter.ty)?;
+    (!is_mutable).then_some((name, form))
 }
 
-/// Whether a type is certainly a shared reference to a slice. Nothing else can be written like that.
-pub fn is_slice(ty: &Type) -> bool {
-    match ty {
-        Type::Group(group) => is_slice(&group.elem),
-        Type::Paren(parentheses) => is_slice(&parentheses.elem),
+/// What holds the elements of a list, as far as the name of its type tells.
+fn form_of(ty: &Type) -> Option<Form> {
+    let list = |ty: &Type, is_owned| match ty {
+        Type::Array(_) => Some(Form::Array { is_owned }),
+        Type::Path(TypePath {
+            qself: None, path, ..
+        }) => {
+            let is_vector = path.segments.last()?.ident == "Vec";
+            is_vector.then_some(Form::Vector { is_owned })
+        }
+        Type::Slice(_) if !is_owned => Some(Form::Slice),
+        _ => None,
+    };
+    match without_group(ty) {
         Type::Reference(TypeReference {
             mutability: None,
             elem,
             ..
-        }) => is_list(elem),
-        _ => false,
+        }) => list(without_group(elem), false),
+        ty => list(ty, true),
     }
 }
 
-fn is_list(ty: &Type) -> bool {
+/// The type within parentheses, and within the invisible ones around a fragment of a macro.
+fn without_group(ty: &Type) -> &Type {
     match ty {
-        Type::Group(group) => is_list(&group.elem),
-        Type::Paren(parentheses) => is_list(&parentheses.elem),
-        _ => matches!(ty, Type::Slice(_)),
+        Type::Group(group) => without_group(&group.elem),
+        Type::Paren(parentheses) => without_group(&parentheses.elem),
+        _ => ty,
     }
+}
+
+/// Whether a type is certainly a shared reference to a slice. Nothing else can be written like that.
+pub fn is_slice(ty: &Type) -> bool {
+    form_of(ty) == Some(Form::Slice)
 }
 
 /// Explains why a contract cannot depend on the length of something.
@@ -252,7 +292,7 @@ fn check_parameter(name: &Ident, signature: &Signature) -> syn::Result<()> {
             "`{name}` is not a parameter of this function; a contract can only depend on the length of a \
              parameter such as `{name}: &[T]`"
         ),
-        [(parameter, ..)] if !is_slice(&parameter.ty) => format!(
+        [(parameter, ..)] if form_of(&parameter.ty).is_none() => format!(
             "the length of `{name}` is not certain; a contract can only depend on the length of a \
              parameter such as `{name}: &[T]`"
         ),

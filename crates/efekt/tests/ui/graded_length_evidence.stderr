@@ -1,0 +1,81 @@
+error[E0530]: let bindings cannot shadow constants
+  --> tests/ui/graded_length_evidence.rs:55:15
+   |
+54 |     const head: &u64 = &0;
+   |     ---------------------- the constant `head` is defined here
+55 |     let Some((head, tail)) = ids.split_first() else {
+   |               ^^^^ cannot be named the same as a constant
+
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_length_evidence.rs:32:12
+   |
+32 |     if ids.is_empty() {
+   |            ^^^^^^^^ multiple `is_empty` found
+   |
+   = note: candidate #1 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+note: candidate #2 is defined in an impl of the trait `Endless` for the type `[u64; 2]`
+  --> tests/ui/graded_length_evidence.rs:19:5
+   |
+19 |     fn is_empty(self) -> bool {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+   |
+28 - #[effect]
+28 + efekt::__private::SliceMethods::is_empty(#[effect])
+   |
+help: disambiguate the method for candidate #2
+   |
+28 - #[effect]
+28 + Endless::is_empty(#[effect])
+   |
+
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_length_evidence.rs:43:12
+   |
+43 |     if ids.len() > 1 {
+   |            ^^^ multiple `len` found
+   |
+   = note: candidate #1 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+note: candidate #2 is defined in an impl of the trait `Endless` for the type `[u64; 2]`
+  --> tests/ui/graded_length_evidence.rs:23:5
+   |
+23 |     fn len(&self) -> usize {
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+   |
+39 - #[effect]
+39 + efekt::__private::SliceMethods::len(#[effect])
+   |
+help: disambiguate the method for candidate #2
+   |
+39 - #[effect]
+39 + Endless::len(&#[effect])
+   |
+
+error[E0308]: mismatched types
+  --> tests/ui/graded_length_evidence.rs:80:9
+   |
+67 |     pub const None: Option<()> = Some(());
+   |     -------------------------- constant defined here
+...
+79 |     match ids.first() {
+   |           --- this expression has type `Option<&()>`
+80 |         None => return Ok(()),
+   |         ^^^^
+   |         |
+   |         expected `Option<&()>`, found `Option<()>`
+   |         `None` is interpreted as a constant, not a new binding
+   |
+   = note: expected enum `Option<&()>`
+              found enum `Option<()>`
+help: introduce a new binding instead
+   |
+80 -         None => return Ok(()),
+80 +         other_none => return Ok(()),
+   |
+
+error[E0080]: evaluation panicked: `None` is not the variant of `core::option::Option` here
+  --> tests/ui/graded_length_evidence.rs:80:9
+   |
+80 |         None => return Ok(()),
+   |         ^^^^ evaluation of `replaced_variant::{closure#0}::{closure#0}::_` failed here

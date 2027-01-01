@@ -34,7 +34,7 @@ use syn::token::{Brace, Paren};
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAssign,
-    ExprAwait, ExprBinary, ExprBlock, ExprCall, ExprConst, ExprForLoop, ExprGroup, ExprLet,
+    ExprAwait, ExprBinary, ExprBlock, ExprCall, ExprConst, ExprForLoop, ExprGroup, ExprIf, ExprLet,
     ExprLit, ExprMatch, ExprParen, ExprPath, ExprUnary, GenericArgument, Ident, Item, Lifetime,
     Lit, Local, LocalInit, Macro, Pat, PatGuard, Path, PathArguments, PathSegment, Safety,
     Signature, Stmt, StmtMacro, Token, Type, UnOp, parse_quote, parse_quote_spanned,
@@ -43,7 +43,8 @@ use syn::{
 use self::bindings::{Bindings, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
-use self::slices::{Measured, Size, Slices};
+pub use self::slices::Form;
+use self::slices::{Measured, Named, Size, Slices};
 use self::slots::Slot;
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
@@ -96,10 +97,10 @@ impl Flow {
                 },
                 ..Tracer::default()
             };
-            let names = symbols.into_iter().flat_map(Symbols::names);
-            for (slice, name) in names.enumerate() {
+            let names = symbols.into_iter().flat_map(Symbols::forms);
+            for (slice, (name, form)) in names.enumerate() {
                 let size = Size::Slice { slice, skipped: 0 };
-                tracer.bindings.measure(name, size);
+                tracer.bindings.measure(name, size, form);
             }
             tracer.function(body);
             let is_decisive = tracer.is_decisive && interest == Interest::Unknown;
@@ -573,7 +574,14 @@ impl Tracer {
     }
 
     fn block(&mut self, block: &mut Block) {
+        self.block_with(Vec::new(), block);
+    }
+
+    /// Describes a block that only runs if a pattern has given names to these slices.
+    fn block_with(&mut self, named: Vec<Named>, block: &mut Block) {
         self.within_block(block, |tracer, statements| {
+            let lengths = tracer.measure(named).into_iter();
+            tracer.insertions.extend(lengths.map(|length| (0, length)));
             tracer.statements(statements, true);
         });
     }
@@ -662,7 +670,11 @@ impl Tracer {
             self.name(&name, stored);
             return;
         }
+        let mut parts = Vec::new();
         if let Some(LocalInit { expr, diverge, .. }) = init {
+            if is_certain {
+                parts = self.parts(pat, expr);
+            }
             if let Some((_, alternative)) = diverge
                 && let Some(condition) = self.match_outcome(pat, expr)
             {
@@ -672,7 +684,7 @@ impl Tracer {
                 });
                 self.rest_on(&condition);
                 self.push(Kind::If(condition, Steps::new(), alternative));
-                self.bindings.introduce(pat, None);
+                self.introduce_parts(pat, parts);
                 return;
             }
             let is_certain = is_certain && diverge.is_none();
@@ -685,12 +697,23 @@ impl Tracer {
                 let alias = bindings::alias(name, &self.length(&length, name.span()));
                 self.insertions.push((self.position.1 + 1, alias));
                 self.bindings.store(name, None);
-                self.bindings.measure(name, length.size);
+                let is_typed = !matches!(pat, Pat::Ident(_));
+                let form = if is_typed { Form::Slice } else { length.form };
+                self.bindings.measure(name, length.size, form);
                 return;
             }
         }
         self.pattern(pat);
-        self.bindings.introduce(pat, None);
+        self.introduce_parts(pat, parts);
+    }
+
+    /// Adds the variables of a `let`, and measures the slices among them.
+    fn introduce_parts(&mut self, pattern: &mut Pat, parts: Vec<(Ident, Size)>) {
+        self.bindings.introduce(pattern, None);
+        let named = self.named(parts);
+        let next = self.position.1 + 1;
+        let lengths = self.measure(named).into_iter();
+        self.insertions.extend(lengths.map(|length| (next, length)));
     }
 
     /// Describes the value of a variable if it is a result that can be followed.
@@ -838,25 +861,7 @@ impl Tracer {
             }
             Expr::Continue(jump) => self.jump(jump.label.as_ref(), true),
             Expr::ForLoop(iteration) => self.iterate(iteration),
-            Expr::If(branch) => {
-                let (condition, then) = self.with_names(|tracer| {
-                    if tracer.only_upper_bounds
-                        && branch.else_branch.is_none()
-                        && let Some(parts) = tracer.optional_if_let(branch)
-                    {
-                        return parts;
-                    }
-                    let condition = tracer.condition(&mut branch.cond);
-                    let then = tracer.part(|tracer| tracer.block(&mut branch.then_branch));
-                    (condition, then)
-                });
-                let otherwise = self.part(|tracer| {
-                    if let Some((_, otherwise)) = &mut branch.else_branch {
-                        tracer.expression(otherwise);
-                    }
-                });
-                self.branch(condition, then, otherwise);
-            }
+            Expr::If(branch) => self.alternatives(branch),
             Expr::Let(condition) => {
                 let value = self.source(&condition.expr);
                 self.expression(&mut condition.expr);
@@ -904,8 +909,7 @@ impl Tracer {
                 let mut condition = Condition::unknown();
                 let (scope, body) = self.scope(iteration.label.as_ref(), true, |tracer| {
                     tracer.with_names(|tracer| {
-                        condition = tracer.condition(&mut iteration.cond);
-                        tracer.block(&mut iteration.body);
+                        condition = tracer.guarded(&mut iteration.cond, &mut iteration.body);
                     });
                 });
                 if !body.is_empty() || !condition.is_unknown() {
@@ -915,6 +919,38 @@ impl Tracer {
             }
             _ => self.operands(expression),
         }
+    }
+
+    /// Describes an `if`.
+    fn alternatives(&mut self, branch: &mut ExprIf) {
+        let (condition, then) = self.with_names(|tracer| {
+            if tracer.only_upper_bounds
+                && branch.else_branch.is_none()
+                && let Some(parts) = tracer.optional_if_let(branch)
+            {
+                return parts;
+            }
+            let mut condition = Condition::unknown();
+            let then = tracer.part(|tracer| {
+                condition = tracer.guarded(&mut branch.cond, &mut branch.then_branch);
+            });
+            (condition, then)
+        });
+        let otherwise = self.part(|tracer| {
+            if let Some((_, otherwise)) = &mut branch.else_branch {
+                tracer.expression(otherwise);
+            }
+        });
+        self.branch(condition, then, otherwise);
+    }
+
+    /// Describes a block that only runs if a condition is true. Returns the condition.
+    fn guarded(&mut self, condition: &mut Expr, block: &mut Block) -> Condition {
+        let outer = std::mem::take(&mut self.slices.named);
+        let condition = self.condition(condition);
+        let named = std::mem::replace(&mut self.slices.named, outer);
+        self.block_with(named, block);
+        condition
     }
 
     /// Describes the operand of an `.await`, and returns the slot of its grade.
@@ -1020,10 +1056,7 @@ impl Tracer {
             Expr::Field(field) => self.expression(&mut field.base),
             Expr::Group(group) => self.expression(&mut group.expr),
             Expr::Index(index) => self.index(index),
-            Expr::MethodCall(call) => {
-                self.expression(&mut call.receiver);
-                self.expressions(&mut call.args);
-            }
+            Expr::MethodCall(_) => self.method(expression),
             Expr::Paren(parentheses) => self.expression(&mut parentheses.expr),
             Expr::Range(range) => {
                 self.expressions(range.start.as_deref_mut());
@@ -1109,9 +1142,12 @@ impl Tracer {
         }
         if let Expr::Let(ExprLet { pat, expr, .. }) = expression {
             let value = self.source(expr);
+            let parts = self.parts(pat, expr);
             if let Some(condition) = self.match_outcome(pat, expr) {
                 self.expressions += 1;
                 self.introduce(pat, value.as_ref());
+                let named = self.named(parts);
+                self.slices.named.extend(named);
                 return condition;
             }
         }
@@ -1205,6 +1241,7 @@ impl Tracer {
     fn selection(&mut self, selection: &mut ExprMatch, sink: Option<Sink>) {
         let ExprMatch { expr, arms, .. } = selection;
         let value = self.source(expr);
+        let parts: Vec<_> = arms.iter().map(|arm| self.parts(&arm.pat, expr)).collect();
         let patterns = arms
             .iter()
             .map(|arm| (&arm.pat, arm.attrs.iter().any(capture::is_condition)));
@@ -1212,7 +1249,7 @@ impl Tracer {
         if outcome.is_none() {
             self.expression(expr);
         }
-        let arms = arms.iter_mut().map(|arm| {
+        let arms = arms.iter_mut().zip(parts).map(|(arm, parts)| {
             let Arm {
                 attrs, pat, body, ..
             } = arm;
@@ -1225,15 +1262,20 @@ impl Tracer {
                 steps = tracer.part(|tracer| {
                     tracer.with_names(|tracer| {
                         tracer.introduce(pat, value.as_ref());
+                        let named = tracer.named(parts);
                         if let Pat::Guard(PatGuard { pat, guard, .. }) = pat {
                             tracer.pattern(pat);
                             tracer.guard(guard);
                         } else {
                             tracer.pattern(pat);
                         }
+                        let lengths = tracer.measure(named);
                         match sink {
                             Some(sink) => tracer.result(body, sink),
                             None => tracer.expression(body),
+                        }
+                        if !lengths.is_empty() {
+                            **body = parse_quote!({ #(#lengths)* #body });
                         }
                     });
                 });

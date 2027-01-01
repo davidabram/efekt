@@ -1,0 +1,113 @@
+error: `ids` could become another slice; a contract can only depend on the length of a parameter without `mut`
+  --> tests/ui/graded_vectors.rs:77:26
+   |
+77 | #[effects(Read = at_most(ids.len()))]
+   |                          ^^^
+
+error[E0277]: the length of `fake::Vec<u64>` is not certain
+  --> tests/ui/graded_vectors.rs:30:28
+   |
+30 | async fn another_type(ids: &fake::Vec<u64>) -> Result<(), String> {
+   |                            ^^^^^^^^^^^^^^^ a contract depends on the length of this
+   |
+help: the trait `grade::collections::Collection` is not implemented for `fake::Vec<u64>`
+  --> tests/ui/graded_vectors.rs:14:5
+   |
+14 |     pub struct Vec<T>(pub std::vec::Vec<T>);
+   |     ^^^^^^^^^^^^^^^^^
+   = note: a contract can depend on the length of `&[T]`, `[T; N]`, `&[T; N]`, `Vec<T>` and `&Vec<T>`
+   = note: `Vec` needs the feature `alloc` of `efekt`
+help: the following other types implement trait `grade::collections::Collection`
+  --> src/grade/collections.rs
+   |
+   | impl<T, const N: usize> Collection for [T; N] {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `[T; N]`
+...
+   | impl<T> Collection for Vec<T> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `std::vec::Vec<T>`
+   |
+   | impl<C: Collection> Collection for &C {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `&C`
+   = note: required for `&'__efekt_0 fake::Vec<u64>` to implement `grade::collections::Collection`
+note: required by a bound in `efekt::__private::is_collection`
+  --> src/grade/collections.rs
+   |
+   | pub const fn is_collection<C: Collection>() {}
+   |                               ^^^^^^^^^^ required by this bound in `is_collection`
+
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_vectors.rs:56:23
+   |
+56 |         for id in ids.iter() {
+   |                       ^^^^ multiple `iter` found
+   |
+   = note: candidate #1 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+note: candidate #2 is defined in an impl of the trait `Twice` for the type `std::vec::Vec<u64>`
+  --> tests/ui/graded_vectors.rs:44:9
+   |
+44 |         fn iter(&self) -> std::slice::Iter<'_, u64> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+   |
+50 - #[effect]
+50 + efekt::__private::SliceMethods::iter(#[effect])
+   |
+help: disambiguate the method for candidate #2
+   |
+50 - #[effect]
+50 + Twice::iter(&#[effect])
+   |
+
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>`, but may occur any number of times
+  --> tests/ui/graded_vectors.rs:70:9
+   |
+70 |         env.store().read(id).await?;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<extended::ids_len, Times<1>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `((grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<extended::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+  --> src/grade/outcome.rs
+   |
+   | pub fn attempt<S, G, I>(
+...
+   |     G::Output: Pair + BothAllow<G, I>,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>`, but may occur any number of times
+  --> tests/ui/graded_vectors.rs:89:9
+   |
+89 |         env.store().read(id).await?;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `((grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<Read, AtMost<Linear<Times<0>, Each<another_vector::ids_len, Times<1>>>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+  --> src/grade/outcome.rs
+   |
+   | pub fn attempt<S, G, I>(
+...
+   |     G::Output: Pair + BothAllow<G, I>,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`

@@ -294,6 +294,46 @@ pub async fn f{n}(from: &[u64], to: &[u64]) -> Result<(), ()> {
 ",
     },
     Workload {
+        group: "Cases",
+        name: "guard",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = at_most(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    if ids.is_empty() { return Ok(()); }
+    let _ = env.store().read(ids[0]).await;
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Cases",
+        name: "loop that ends after an operation",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = at_most(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids {
+        if *id > 0 { env.store().read(*id).await?; return Ok(()); }
+    }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Cases",
+        name: "head and tail",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    let Some((head, tail)) = ids.split_first() else { return Ok(()); };
+    let _ = env.store().read(*head).await;
+    library::read_all(tail).await
+}
+",
+    },
+    Workload {
         group: "Large coefficient",
         name: "1_000_000",
         shared: "",

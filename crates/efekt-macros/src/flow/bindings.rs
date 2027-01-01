@@ -23,7 +23,7 @@ use syn::{
 };
 
 use super::attributes;
-use super::slices::{Measured, Size};
+use super::slices::{Form, Measured, Size};
 use super::steps::Uses;
 use crate::{capture, names, symbols};
 
@@ -50,7 +50,7 @@ struct Name {
     context: Option<String>,
     stored: Option<Stored>,
     /// The length if this is a slice, with a variable next to it that stands for the length.
-    size: Option<Size>,
+    size: Option<(Size, Form)>,
 }
 
 /// The names that can be used at the current place, and what is known about the stored results.
@@ -189,11 +189,11 @@ impl Bindings {
     }
 
     /// Records that the last variable with this name is a slice whose length is known.
-    pub fn measure(&mut self, name: &Ident, size: Size) {
+    pub fn measure(&mut self, name: &Ident, size: Size, form: Form) {
         let text = name.unraw().to_string();
         let mut names = self.names.iter_mut().rev();
         if let Some(name) = names.find(|other| other.text.as_ref() == Some(&text)) {
-            name.size = Some(size);
+            name.size = Some((size, form));
         }
     }
 
@@ -211,10 +211,11 @@ impl Bindings {
             Expr::Path(path) => {
                 let name = plain_name(path)?;
                 let innermost = self.innermost(name)?;
-                let size = innermost.size?;
+                let (size, form) = innermost.size?;
                 let is_same = innermost.context == context(name);
                 is_same.then(|| Measured {
                     size,
+                    form,
                     companion: Some(symbols::length(name)),
                 })
             }
@@ -224,9 +225,21 @@ impl Bindings {
 
     /// The name that a path refers to, as far as names tell.
     fn innermost(&self, name: &Ident) -> Option<&Name> {
+        self.names.get(self.innermost_position(name)?)
+    }
+
+    fn innermost_position(&self, name: &Ident) -> Option<usize> {
         let text = name.unraw().to_string();
-        let mut names = self.names.iter().rev();
-        names.find(|other| other.text.as_ref().is_none_or(|other| *other == text))
+        let mut names = self.names.iter();
+        names.rposition(|other| other.text.as_ref().is_none_or(|other| *other == text))
+    }
+
+    /// What identifies the variable that a name refers to, until another one with the same name hides it.
+    pub fn position_of(&self, name: &Ident) -> Option<usize> {
+        let position = self.innermost_position(name)?;
+        let innermost = &self.names[position];
+        let is_same = innermost.text.is_some() && innermost.context == context(name);
+        is_same.then_some(position)
     }
 
     /// The stored result that an expression refers to.

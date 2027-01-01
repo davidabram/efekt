@@ -200,7 +200,7 @@ impl Count {
 pub fn slice_of(iterator: &Expr) -> Option<&Expr> {
     match within_parentheses(iterator) {
         slice @ (Expr::Path(_) | Expr::Reference(_)) => Some(slice),
-        Expr::MethodCall(call) => number::receiver_of(call, "iter"),
+        slice @ Expr::MethodCall(call) => number::receiver_of(call, "iter").or(Some(slice)),
         Expr::Range(range) if range.attrs.is_empty() => {
             let is_first = matches!(
                 within_parentheses(range.start.as_deref()?),

@@ -624,7 +624,7 @@ impl<L: ?Sized, B: Bound> Within<L, B> for WithoutLimit where B::Max: AllowsAny<
             ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for \
             slices if the contract contains a length, as in `exactly(ids.len())`",
     note = "a function whose contract contains a length can occur any number of times unless it is called \
-            directly with a parameter of this function",
+            directly with a parameter of this function or a part of one",
     note = "declare `{L}` as `unlimited` or `at_least(N)` if there is no limit"
 )]
 pub trait AllowsAny<L: ?Sized, B> {}

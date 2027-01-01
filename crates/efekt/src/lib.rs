@@ -233,6 +233,7 @@ pub mod __private {
     pub use crate::grade::arguments::{
         Exact, Length, Unmeasured, applied, called, constant, known, part,
     };
+    pub use crate::grade::collections::{SliceMethods, is_collection};
     pub use crate::grade::flow::{
         Contained, Slot, after, arrive, assume, begin, can_end, either, impossible, leave, link,
         plus, restated, skipped, spend, unreachable, within_budget,
