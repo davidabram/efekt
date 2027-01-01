@@ -13,7 +13,7 @@ ones that fail. The crate is internal: nothing that `efekt` publishes depends on
 | Unit tests | `src/**` | One function does what it should for the examples in the test |
 | Compile-fail tests | `tests/ui` | A program is rejected, with exactly this message |
 | Property-based tests | `algebra`, `services`, `metamorphic`, `lifecycle` | A law holds for many random cases |
-| Differential tests | `differential`, `crates`, `exhaustive`, `results`, `stored` | The compiler agrees with an independent model of the program |
+| Differential tests | `differential`, `crates`, `exhaustive`, `flat`, `results`, `stored` | The compiler agrees with an independent model of the program |
 | Mutation tests | By hand, see below | The other tests notice a bug |
 | Formal verification | None of this | A statement holds for every program |
 
@@ -36,6 +36,7 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | The same, for each topic with variables | 500 | 5,000 | 50,000 |
 | Programs that run | 480 | 4,800 | 24,000 |
 | Pairs of equivalent programs | 600 | 6,000 | 60,000 |
+| Programs whose contract is the same for both outcomes | 500 | 4,000 | 40,000 |
 | Programs in two crates | 400 | 4,000 | 40,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
@@ -210,6 +211,12 @@ something else, and one in which two variables look the same because of a macro.
   ways: a block that a `break` leaves, a branch, a loop, a removed statement, and the alternative of a
   `let … else`. Nothing that is known there may count after it, and no effect may get lost. The last
   programs are loops that decide with `&&` or `||` about two results, one of them from outside.
+- **`flat`** writes the same bounds with and without `on_ok` and `on_err`. The functions depend on outcomes
+  and call others whose contracts do, and the bounds are of every kind. Both decisions have to be right, and
+  the same. Only names that refer to something else can make a difference, because a function without groups
+  relies on them only if an outcome decides about its effects. The test prints how many contracts are accepted
+  in one form only. To run nothing else: `cargo test -p efekt-testing --test flat -- --nocapture`. Before
+  outcomes were followed in such functions, 126 of 2,747 right contracts were only accepted with both groups.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

@@ -79,7 +79,8 @@ pub fn cause(subject: &Subject, message: &str) -> Cause {
 
 /// Whether the compiler rejects a name that refers to something else than it seems.
 ///
-/// Only functions whose contracts depend on the outcome rely on names.
+/// Only functions whose contracts depend on the outcome, or in which an outcome decides about effects, rely
+/// on names.
 #[must_use]
 pub fn is_about_names(message: &str) -> bool {
     let reasons = [
