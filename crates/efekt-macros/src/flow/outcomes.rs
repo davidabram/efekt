@@ -204,7 +204,7 @@ fn reach<'a>(pattern: &'a Pat, reliance: &mut Reliance<'a>) -> Reach {
 }
 
 /// Whether a pattern matches every value, provided that the names in it are variables.
-fn matches_all<'a>(pattern: &'a Pat, variables: &mut Vec<&'a Ident>) -> bool {
+pub fn matches_all<'a>(pattern: &'a Pat, variables: &mut Vec<&'a Ident>) -> bool {
     match pattern {
         Pat::Ident(pattern) => {
             let name = pattern.ident.unraw().to_string();
@@ -226,7 +226,7 @@ fn matches_all<'a>(pattern: &'a Pat, variables: &mut Vec<&'a Ident>) -> bool {
 }
 
 /// Whether a pattern contains a guard, which can leave the function.
-fn has_guard(pattern: &Pat) -> bool {
+pub fn has_guard(pattern: &Pat) -> bool {
     let mut pattern = pattern.clone();
     let mut guards = Guards(Vec::new());
     guards.visit_pat_mut(&mut pattern);
@@ -813,13 +813,8 @@ impl Tracer {
 
     /// Requires that names in a pattern are variables, and not constants.
     fn prove_variables(&mut self, reliance: &Reliance) {
-        if !self.is_refined() && !reliance.is_optional {
-            return;
-        }
-        for name in &reliance.variables {
-            let key = name.to_string();
-            let check = quote!(let #name @ _ = (););
-            self.proofs.add(key, &self.conditions, &check);
+        if self.is_refined() || reliance.is_optional {
+            self.prove_names(&reliance.variables);
         }
     }
 
@@ -832,6 +827,15 @@ impl Tracer {
             let check = quote!(::core::assert!(usize::MAX as u128 >= #number as u128, #message););
             self.proofs
                 .add(number.to_string(), &self.conditions, &check);
+        }
+    }
+
+    /// Requires that names are variables where a pattern introduces them.
+    pub fn prove_names(&mut self, names: &[&Ident]) {
+        for name in names {
+            let key = name.to_string();
+            let check = quote!(let #name @ _ = (););
+            self.proofs.add(key, &self.conditions, &check);
         }
     }
 

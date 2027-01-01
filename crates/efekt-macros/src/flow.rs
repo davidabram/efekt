@@ -19,6 +19,7 @@ mod description;
 mod iterations;
 mod joins;
 mod outcomes;
+mod patterns;
 mod situation;
 mod slices;
 mod slots;
@@ -43,6 +44,7 @@ use syn::{
 use self::bindings::{Bindings, Fact, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
+use self::patterns::Matched;
 pub use self::slices::Form;
 use self::slices::{Measured, Named, Operand, Size, Slices};
 use self::slots::Slot;
@@ -697,11 +699,15 @@ impl Tracer {
             if is_certain {
                 parts = self.parts(pat, expr);
             }
-            if let Some((_, alternative)) = diverge
-                && let Some(condition) = self.match_outcome(pat, expr)
-            {
+            let condition = match diverge {
+                Some(_) => self.match_outcome(pat, expr),
+                None => None,
+            };
+            if let Some(condition) = condition.or_else(|| self.match_length(pat, expr)) {
                 let alternative = self.part(|tracer| {
-                    tracer.expression(alternative);
+                    if let Some((_, alternative)) = diverge {
+                        tracer.expression(alternative);
+                    }
                     tracer.push(Kind::Diverge);
                 });
                 self.rest_on(&condition);
@@ -1182,7 +1188,8 @@ impl Tracer {
         if let Expr::Let(ExprLet { pat, expr, .. }) = expression {
             let value = self.source(expr);
             let parts = self.parts(pat, expr);
-            if let Some(condition) = self.match_outcome(pat, expr) {
+            let condition = self.match_outcome(pat, expr);
+            if let Some(condition) = condition.or_else(|| self.match_length(pat, expr)) {
                 self.expressions += 1;
                 self.introduce(pat, value.as_ref());
                 named.extend(self.named(parts));
@@ -1293,8 +1300,12 @@ impl Tracer {
             .iter()
             .map(|arm| (&arm.pat, arm.attrs.iter().any(capture::is_condition)));
         let outcome = self.select_outcome(patterns, expr);
+        let mut lengths = None;
         if outcome.is_none() {
-            self.expression(expr);
+            lengths = self.select_length(arms, expr);
+            if lengths.is_none() {
+                self.expression(expr);
+            }
         }
         let arms = arms.iter_mut().zip(parts).map(|(arm, parts)| {
             let Arm {
@@ -1338,9 +1349,44 @@ impl Tracer {
                 self.rest_on(&condition);
                 self.push(Kind::Select(condition, arms));
             }
+        } else if let Some(conditions) = lengths.filter(|_| !is_idle) {
+            let unreachable = self.part(|tracer| tracer.push(Kind::Diverge));
+            let arms = conditions.into_iter().zip(arms).rev();
+            let steps = arms.fold(unreachable, |others, (condition, arm)| {
+                self.part(|tracer| tracer.push(Kind::If(condition, arm.steps, others)))
+            });
+            self.append(steps);
         } else if arms.is_empty() || arms.iter().any(|arm| !arm.steps.is_empty()) {
             self.push(Kind::Either(arms));
         }
+    }
+
+    /// Describes the value of a `match` if its length decides between the arms, and returns the condition for each
+    /// of them. An arm is reached if none of those before it is.
+    ///
+    /// Returns nothing without describing anything if the length does not decide.
+    fn select_length(&mut self, arms: &[Arm], value: &mut Expr) -> Option<Vec<Condition>> {
+        let subject = self.subject(value)?;
+        let is_conditional = |arm: &Arm| arm.attrs.iter().any(capture::is_condition);
+        if arms.iter().any(is_conditional) {
+            return None;
+        }
+        let matched: Vec<_> = arms.iter().map(|arm| subject.matched(&arm.pat)).collect();
+        if matched.iter().all(Matched::is_unknown) {
+            return None;
+        }
+        for matched in &matched {
+            self.prove_names(&matched.variables);
+            self.prove_literal(matched.literal());
+        }
+        self.examine(value, &subject);
+        let size = subject.measured().size;
+        Some(
+            matched
+                .iter()
+                .map(|matched| matched.condition(size))
+                .collect(),
+        )
     }
 
     /// Describes the guards in a pattern, which are not necessarily evaluated.
@@ -2027,6 +2073,12 @@ mod tests {
         assert!(is_proved(parse_quote!({
             if ids.len() >= 70_000 {
                 read(1).await;
+            }
+        })));
+        assert!(is_proved(parse_quote!({
+            match ids.len() {
+                0..=70_000 => {}
+                _ => read(1).await,
             }
         })));
         assert!(!is_proved(parse_quote!({

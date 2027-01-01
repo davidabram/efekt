@@ -555,6 +555,27 @@ pub mod __private {
 /// runs if there is an element.
 ///
 /// The results can be in variables without `mut`, as in `let count = ids.len();` and `let is_empty = count == 0;`.
+/// Patterns for a slice or its length divide the lengths:
+///
+/// ```
+/// # use efekt::{effect, service};
+/// # pub struct Read;
+/// # #[service]
+/// # pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(Read = exactly(ids.len()))]
+/// async fn count_users(ids: &[u64]) -> Result<u64, String> {
+///     let [first, others @ ..] = ids else {
+///         return Ok(0);
+///     };
+///     let mut count = u64::from(env.database().find_user(*first).await.is_ok());
+///     for id in others {
+///         count += u64::from(env.database().find_user(*id).await.is_ok());
+///     }
+///     Ok(count)
+/// }
+/// ```
 ///
 /// Only the function with this contract tells which of its arguments it is about. A function without
 /// `#[effect]` that returns its effect can have passed on other slices, so it cannot be called in this way.

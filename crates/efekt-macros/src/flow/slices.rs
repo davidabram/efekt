@@ -14,6 +14,8 @@ use syn::{
 
 use super::bindings::{self, Fact};
 use super::iterations::within_parentheses;
+use super::outcomes::has_guard;
+use super::patterns::Subject;
 use super::steps::{Condition, Kind};
 use super::{Place, Tracer, attributes, generated_call, named};
 use crate::{names, number};
@@ -46,6 +48,14 @@ impl Form {
             Self::Array { is_owned: true } => Some(Self::Array { is_owned: false }),
             _ => None,
         }
+    }
+
+    /// Whether a value of this form is a reference, which can be copied.
+    const fn is_reference(self) -> bool {
+        !matches!(
+            self,
+            Self::Vector { is_owned: true } | Self::Array { is_owned: true }
+        )
     }
 
     /// Requires that a method is the one of a slice, for each type on which the compiler looks for another one
@@ -572,6 +582,45 @@ impl Tracer {
         }
     }
 
+    /// The value about whose length a pattern can say something.
+    pub fn subject(&self, value: &Expr) -> Option<Subject> {
+        let length = || Operand::of(value).and_then(|operand| self.operand(operand));
+        let list = measured(value, &|name| self.bindings.measured(name));
+        let subject = list
+            .filter(|list| list.form.is_reference())
+            .map(Subject::List)
+            .or_else(|| length().map(Subject::Length))?;
+        self.is_mentioned(subject.measured()).then_some(subject)
+    }
+
+    /// Describes such a value, which decides what follows.
+    pub fn examine(&mut self, value: &mut Expr, subject: &Subject) {
+        let measured = subject.measured();
+        self.slices.needs_cases |= matches!(measured.size, Size::Constant(_));
+        self.expression(value);
+        self.verify(value, measured);
+    }
+
+    /// Describes whether a pattern matches, if that depends on a length.
+    ///
+    /// Returns nothing without describing anything if it does not.
+    pub fn match_length(&mut self, pattern: &Pat, value: &mut Expr) -> Option<Condition> {
+        let subject = self.subject(value)?;
+        let matched = subject.matched(pattern);
+        if has_guard(pattern) || matched.is_unknown() || matched.is_complete() {
+            return None;
+        }
+        self.prove_names(&matched.variables);
+        self.prove_literal(matched.literal());
+        let steps = self.part(|tracer| tracer.examine(value, &subject));
+        let condition = matched.condition(subject.measured().size);
+        Some(if steps.is_empty() {
+            condition
+        } else {
+            Condition::After(steps, Box::new(condition))
+        })
+    }
+
     /// Lets an expression compile only if the name of a slice means what the description takes it for.
     fn verify(&self, expression: &mut Expr, measured: &Measured) {
         let span = Place::of(expression).first.resolved_at(Span::call_site());
@@ -629,6 +678,9 @@ impl Tracer {
 
     /// What a pattern names if it matches this value.
     pub fn parts(&self, pattern: &Pat, value: &Expr) -> Vec<(Ident, Fact)> {
+        if let Some(subject) = self.subject(value) {
+            return subject.named(pattern);
+        }
         let parts = || {
             let (access, slice) = self.accessed(value)?;
             let pattern = without_guard(pattern);
