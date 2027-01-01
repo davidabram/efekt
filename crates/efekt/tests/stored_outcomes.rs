@@ -896,6 +896,38 @@ fn a_look_without_consequences_changes_nothing() {
     }
 }
 
+/// The operations after `&&` and `||` are never reached, like those in an `if false`.
+#[test]
+fn a_condition_that_is_never_evaluated_needs_no_declaration() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        in_a_branch { if false { let _ = save(1).await; } batch().await }
+        by_a_pattern { if false && let Ok(()) = save(1).await {} batch().await }
+        by_an_alternative { if true || save(1).await == Ok(()) {} batch().await }
+        by_a_method { if false && { let result = save(1).await; result.is_ok() } {} batch().await }
+        by_a_known_result {
+            let known = Ok::<u32, ()>(1);
+            if known.is_err() && let Ok(()) = save(1).await {}
+            batch().await
+        }
+        by_a_forwarded_result {
+            let result = batch().await;
+            result?;
+            if let Err(()) = result && let Ok(()) = save(1).await {}
+            result
+        }
+        by_a_match {
+            let result = batch().await;
+            match result {
+                Ok(_) if result.is_err() => {}
+                Ok(_) => { if result.is_err() && true && let Ok(()) = save(1).await {} }
+                Err(()) => {}
+            }
+            result
+        }
+    }
+}
+
 #[test]
 fn a_value_can_decide_that_depends_on_a_variable() {
     check! {

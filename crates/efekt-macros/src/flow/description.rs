@@ -701,8 +701,16 @@ impl<'a> Describer<'a> {
         slots
     }
 
-    /// Describes the states in which a condition is true and false.
+    /// Describes the states in which a condition is true and false. One that is never evaluated is left
+    /// out, like the steps of such a place.
     fn condition(&mut self, condition: &Condition) -> Decision {
+        if self.situation.is_unreachable {
+            return Decision {
+                text: None,
+                yes: Situation::unreachable(),
+                no: Situation::unreachable(),
+            };
+        }
         let version = self.situation.version;
         let decision = self.decision(condition);
         let is_same = |side: &Situation| side.is_unreachable || side.version == version;
