@@ -496,7 +496,8 @@ pub mod __private {
 /// ## Lengths
 ///
 /// If a parameter is written as `name: &[T]`, a number can contain `name.len()`. Numbers can be added, and
-/// multiplied with a literal. The contract holds for every length, including 0:
+/// multiplied with a literal. The same is true for `[T; N]` and `&[T; N]`, and with the feature `alloc` for
+/// `Vec<T>` and `&Vec<T>`. The contract holds for every length, including 0:
 ///
 /// ```
 /// # use efekt::{effect, service};
@@ -523,9 +524,35 @@ pub mod __private {
 /// ```
 ///
 /// In such a function, `for id in ids`, `for id in ids.iter()` and `for index in 0..ids.len()` run
-/// `ids.len()` times. A caller replaces the lengths by those of its own parameters if it calls and awaits
-/// the function directly. For all other arguments, such as `&ids[1..]`, and for combinators, the effects can
-/// occur any number of times. The same is true for a loop over a slice within another one.
+/// `ids.len()` times. A caller replaces the lengths by those of its own parameters, or of parts such as
+/// `&ids[1..]`, if it calls and awaits the function directly. For all other arguments, and for combinators, the
+/// effects can occur any number of times. The same is true for a loop over a slice within another one.
+///
+/// The contract also takes into account what the function finds out about these lengths:
+///
+/// ```
+/// # use efekt::{effect, service};
+/// # pub struct Read;
+/// # #[service]
+/// # pub trait Database { #[emits(Read)] async fn find_user(&self, id: u64) -> Result<u64, String>; }
+/// #[effect]
+/// #[requires(Database)]
+/// #[effects(Read = exactly(ids.len()))]
+/// async fn count_users(ids: &[u64]) -> Result<u64, String> {
+///     let Some((first, others)) = ids.split_first() else {
+///         return Ok(0);
+///     };
+///     let mut count = u64::from(env.database().find_user(*first).await.is_ok());
+///     for id in others {
+///         count += u64::from(env.database().find_user(*id).await.is_ok());
+///     }
+///     Ok(count)
+/// }
+/// ```
+///
+/// This includes `is_empty`, comparisons of `len` with a literal, `first`, `last`, `get`, `split_first`,
+/// `split_last` and `split_at`, positions and parts whose limits are literals, and that a loop over a slice only
+/// runs if there is an element.
 ///
 /// Only the function with this contract tells which of its arguments it is about. A function without
 /// `#[effect]` that returns its effect can have passed on other slices, so it cannot be called in this way.

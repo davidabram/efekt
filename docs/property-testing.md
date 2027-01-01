@@ -224,11 +224,13 @@ something else, and one in which two variables look the same because of a macro.
   same names for other parameters. Names are used again for the same slice, for the other one, for a part of
   one, and for variables that change. Tuples exchange names, and `#[cfg]` removes some of the new ones. Half of
   the calls are not direct ones: a function without `#[effect]` states the same grade and exchanges the
-  arguments, a closure does the same, or a generic function returns the effect. The interpreter runs a function for all pairs of lengths from 0 to 3,
-  with 40 sequences of decisions each. The contract is then wrong by one in a single place, or confuses the
-  two slices. Programs that the compiler accepts also run, and have to do the same as in the interpreter.
-  Another property writes the same number in different ways, and lets a function do that many operations:
-  exactly the contracts that hold for all lengths have to be accepted.
+  arguments, a closure does the same, or a generic function returns the effect. At least half of the functions
+  ask for lengths, take slices apart, or use an element that may not exist, so the interpreter also knows that
+  a function can panic. It runs a function for all pairs of lengths from 0 to 4, with 40 sequences of decisions
+  each. The contract is then wrong by one in a single place, or confuses the two slices. Programs that the
+  compiler accepts also run, and have to do the same as in the interpreter. Another property writes the same
+  number in different ways, and lets a function do that many operations: exactly the contracts that hold for
+  all lengths have to be accepted.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

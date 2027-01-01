@@ -40,8 +40,10 @@ accepts neither an ungraded operation nor an ordinary future.
    types. A state is a list of effects, each with a least and a greatest number of occurrences.
    `grade/count.rs` does the arithmetic.
 5. If the contract depends on the length of a slice, `symbols.rs` finds out which slices there are, and how
-   callers see them. `number.rs` parses the numbers. `grade/linear.rs` does the arithmetic with them, and
-   `grade/arguments.rs` replaces the lengths in the contract of a function that is called.
+   callers see them. `number.rs` parses the numbers. `flow/slices.rs` finds out how long the parts of a slice
+   are and what conditions say about them, and `flow/cases.rs` divides the lengths into cases.
+   `grade/linear.rs` does the arithmetic, `grade/arguments.rs` replaces the lengths in the contract of a
+   function that is called, and `grade/collections.rs` checks what is an array or a `Vec`.
    [More about that](#contracts-that-depend-on-lengths).
 
 The macro knows the order but no types, and the compiler knows the types. So everything whose order
@@ -457,8 +459,8 @@ async fn process(items: &[Item], users: &[User]) -> Result<(), Error>
 > For all lengths of all slices, every execution satisfies the contract with these lengths.
 
 Each slice has a length that is one natural number as long as the function runs, because nobody can change a
-`&[T]` or the variable that holds it. Nothing else is known about these numbers, not even that one of them is
-not zero.
+`&[T]` or the variable that holds it. Nothing else is known about these numbers, except for what the function
+[finds out](#cases-of-the-lengths).
 
 ### Numbers
 
@@ -490,8 +492,55 @@ least 1, so this is never negative. After the loop, there is no `D`.
 - A constant number of iterations multiplies a `Linear`. If the number of iterations is a length and so is what
   happens in each of them, the product is not a `Linear`. The upper limit is then `WithoutLimit`, and the lower
   one only contains the constant part of an iteration.
-- The body never knows that `n >= 1`. So `for id in ids { read(id).await; break; }` performs at most 1, but not
-  at most `ids.len()`.
+- `for id in ids { read(id).await; break; }` performs at most 1, and this is at most `ids.len()` only because
+  the body does not run for an empty slice. So such a loop has a case for that, see below.
+
+### Cases of the lengths
+
+Is one read allowed by `at_most(items.len())`? Only if there is an item. What the function finds out about
+that could be a fact that the checker carries along every path, and merges where paths meet. But the length of
+a parameter never changes. So `items.is_empty()` is a property of the arguments, and not of a place in the
+function, and there is a simpler way:
+
+1. `cases::cuts` collects every number of elements from which on the function behaves differently. The cut of
+   `items.is_empty()` is 1, that of `items.len() > 3` is 4, and that of `&items[2..]` is 2.
+2. `Case::all` divides all lengths at the cuts. With the cuts 1 and 4, the cases are 0, 1, 2, 3, and at least 4.
+3. The body is described once for each case. Every condition about a length has a known result in it, so the
+   checker leaves out the branch that is impossible.
+
+The types for the lengths belong to a case: for the last one, `items.len()` is `4 + n`, where
+`items_len_minus_4` stands for `n`, which can be any number again. This has some consequences:
+
+- **Nothing can be forgotten or kept for too long.** A fact that is true in one branch has no influence after
+  it, because the case is the same everywhere. All ways through the function are described in every case, and
+  the contract has to hold in each of them.
+- **No conditions in numbers.** `1 <= items.len()` becomes `1 <= 1 + n`, and the
+  [comparison](#numbers) from before accepts it. The arithmetic and the states are the same as without cases.
+- **No subtraction.** The length of `&items[1..]` is `n` in the case `1 + n`. `k - 1` only exists where `k` is
+  at least 1. In the case 0, `&items[1..]` panics. `Kind::Require` describes this: the function does not go on
+  from there. What it has done before still counts, and so does the contract up to this place.
+- **Separate slices stay separate.** With two slices, the cases are all pairs. `left.len() == right.len()` cuts
+  nothing, so both results are possible in every case.
+
+A function without such a condition has one case, which is the description as it was before.
+
+**What decides about a length.** `Comparison` finds `is_empty` and comparisons with a literal, `Access` the
+methods that return an `Option` or panic, and `Bounds` the limits of a part. Patterns for `Some` and `None`
+are those of [`Ok` and `Err`](#which-outcomes-are-known), with the same rules for constants and guards. For a
+loop over a slice, `Departures` finds out whether there is an operation after which the loop never continues.
+Only then is there a difference between no iteration and one: everything else occurs for each element anyway.
+
+**How many cases there are.** At most `CASES`, which is 12, for all slices together. If there are at most
+`WIDTH` lengths between two cuts, each of them is a case of its own. In wider gaps, such as 0 to 19 in
+`if items.len() < 20 { … }`, the numbers have to be right for all lengths from 0: more than necessary, but never
+too little.
+If there are still too many cases, the slices with the most of them are not divided. Then a comparison can have
+both results, and a part has an unknown length. The number of cases does not depend on how many ways there are
+through the function.
+
+**Parts.** `Size` is the length of a parameter without a number of elements, or a literal. So `&items[2..][1..]`
+is `items.len() - 3`, and `&items[..3]` is 3. A variable for a part has a companion like one for the slice
+itself. In a pattern such as `Some((head, tail))`, it is declared at the beginning of the branch.
 
 ### Which slice
 
@@ -505,8 +554,13 @@ a macro. Two things have to agree before a loop or an argument counts as a slice
    of the name at that place. `U` is the length as a list like `T` above.
 
 `let other = items;` creates another companion with the same type, unless `other` is `mut`, has a type that is
-not `&[T]`, or a `#[cfg]` could remove the statement. Everything else has no companion: parts of slices,
-variables from patterns, and the values of blocks.
+not `&[T]`, or a `#[cfg]` could remove the statement. The same goes for [parts](#cases-of-the-lengths).
+Everything else has no companion, such as the values of blocks and functions.
+
+Wherever a condition, a position or a part relies on the length of a slice, the generated code contains
+`known(items, __efekt_length_items, claim)` in place of `items`. It returns `items`, and only compiles if the
+companion has the type of the claim. So a macro that declares another `items` leads to an error instead of a
+wrong case.
 
 Hygiene keeps macros from declaring a companion, but not the user, whose names have the same origin. With
 `let __efekt_length_others = __efekt_length_items;`, a loop over `others` would count as one over `items`. So a
@@ -520,6 +574,24 @@ as `0..=items.len()` are left out.
 
 The type of a length is an empty `enum` in the generated function. Two functions never share one, even if
 their parameters have the same name. It is called `items_len` only because of the messages.
+
+### Arrays and vectors
+
+The length of `[T; N]` and `Vec<T>` is as certain as that of a slice, if the parameter is neither `mut` nor a
+`&mut`. But two things are different:
+
+- **Anything can be called `Vec`.** So a contract about `ids: &Vec<u64>` leads to
+  `is_collection::<&Vec<u64>>()`, and only the types of the standard library are a `Collection`.
+- **Methods of traits can come first.** A slice has its own methods, but `ids.len()` for an array is the one of
+  a trait in scope, if there is one for `[T; N]`. Therefore, the trait `SliceMethods` is in scope where such a
+  method decides about a length. It has the same names, so together with another trait the call is ambiguous.
+  The compiler looks at `Vec<T>`, `&Vec<T>` and `&mut Vec<T>` before it gets to the slice, and there is one
+  check for each of them.
+
+The length of an array is a symbol like the others. That it is the number `N` is not used, so
+`at_most(ids.len())` and `at_most(3)` are different contracts for `ids: [u64; 3]`. Within a function whose
+contract depends on no length, an array is what it was before. An argument `&ids` for a parameter `&[T]` has the
+length of `ids`. Maps, sets and `VecDeque` are left out.
 
 ### What callers know
 
@@ -574,7 +646,32 @@ Everything else that receives a `Depends` treats all lengths as unknown: combina
 ### What it costs to count lengths
 
 The numbers are [below](#what-a-contract-costs). A large factor takes longer because of its digits, and not
-because of its value. The futures have the same size with and without the contract.
+because of its value. The futures have the same size with and without the cases, which only exist for the
+compiler. The contracts of 200 functions add this many million instructions to `cargo check`:
+
+| Function | Cases | Instructions |
+|---|---|---|
+| A loop over a slice, `exactly(ids.len())` | 1 | 2,310 |
+| `if !ids.is_empty()` with one operation | 2 | 2,782 |
+| A loop that ends after an operation | 2 | 4,194 |
+| `split_first`, an operation, and a loop over the others | 2 | 5,662 |
+
+For contracts that need no cases, the number is the same as before within 2 percent.
+
+### What is not known about lengths
+
+These could be supported, and count as unknown today:
+
+- Lengths in variables, such as `let count = items.len();`, and results such as `let is_empty = …;`.
+- `match items.len() { … }`, and patterns for slices such as `[first, .., last]`.
+- The guards of a `match`. They can be evaluated more than once, and the next arm can be the one that runs.
+- Constants in place of literals: `&items[..LIMIT]`. The macro needs the number to find the cases.
+- `items.first().is_some()` and `matches!(items.first(), Some(_))`.
+- `items.iter().skip(1)` and `take(1)`.
+- `exactly(items.len() - 1)` in a contract. It has no meaning for an empty slice, and with
+  `saturating_sub` callers would need cases as well.
+- Two lengths that depend on each other, as in `left.len() <= right.len()`. This is what the cases are not made
+  for, because there would have to be a symbol that both of them share.
 
 ### What Verus could prove
 
@@ -585,10 +682,9 @@ counts as unknown today:
 |---|---|
 | Nonlinear numbers | `for user in users { for order in orders { … } }` performs `users.len() * orders.len()` |
 | Loops that depend on data | `while let Some(page) = next(page).await` ends after `pages` iterations |
-| Loop invariants | `total` is the number of effects so far, which shows that `n >= 1` in the body |
-| Conditions on arguments | If `ids` is not empty, at least one effect occurs |
-| Relations between lengths | `left.len() == right.len()`, or `part.len() <= all.len()` for a part |
-| Inequalities that need a case distinction | At most `max(ids.len(), 1)`, where the checker only finds `ids.len() + 1` |
+| Loop invariants | `total` is the number of effects so far, and never more than a variable of the function |
+| Relations between lengths | `left.len() == right.len()`, or `middle <= ids.len()` for a variable |
+| Numbers with other functions | At most `max(ids.len(), 1)`, which a contract cannot express |
 
 Such a proof would be about a model of the function, and not about the code that runs. It would need a way
 back into a contract that is as visible as `assume_grade`. Nothing in the checker is prepared for it.
@@ -839,6 +935,7 @@ relate to that:
 | `#[effects]` | Checked | The compiler follows every path. What it does not understand is an error |
 | `check_grade` | Checked | The grade of the effect has to respect the contract. `Depends` is not accepted as a contract |
 | Calls with slices | Checked | See [What callers know](#what-callers-know) |
+| Conditions about lengths, parts of slices | Checked | See [Which slice](#which-slice), and [Arrays and vectors](#arrays-and-vectors) for the methods. That the standard library does what it says is taken for granted |
 | Combinators, `provide_to`, other arguments than slices | Approximated | Lengths can be any number |
 | Loops over slices within each other, `while`, other iterators | Approximated | No upper limit |
 | Where ways meet | Approximated | The range contains all of them |
@@ -848,7 +945,7 @@ relate to that:
 | `Linear`, `Each` in a signature | Checked | Like every grade. A label without `Depends` stands for any number |
 | `Planned`, `Computation` for an own type | Rejected | The field of `Effect` is private, so there is no effect of that type |
 | `grade!` and `#[emits]` with a length | Rejected | Errors of the macros |
-| `__private::Length`, `Slot`, `Checked`, `called`, `graded`, `depending` | Internal | The generated code needs them |
+| `__private::Length`, `Slot`, `Checked`, `called`, `graded`, `depending`, `known`, `SliceMethods` | Internal | The generated code needs them |
 | `Operation::__new`, `Tracked::__new`, `__efekt_track` | Internal | The same |
 
 **Why the internal part is not sealed.** The macros expand in the crate of the user, so the compiler cannot

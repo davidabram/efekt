@@ -776,25 +776,27 @@ async fn read_groups(users: &[u64], orders: &[u64]) -> Result<u64, String> {
 }
 ```
 
-- **What can be counted.** Parameters that are written as `name: &[T]`, without `mut`. Such a function can
+- **What can be counted.** Parameters that are written as `name: &[T]`, without `mut`. The same goes for
+  `[T; N]`, `&[T; N]`, `Vec<T>` and `&Vec<T>`, where `Vec` needs the feature `alloc`. Such a function can
   have up to 12 parameters, none of them with `impl Trait` or `#[cfg]`.
 - **Numbers.** Literals, `name.len()`, `+`, and `*` with a literal on one side. They can occur in every
   bound: `exactly(users.len() + orders.len())`, `between(ids.len(), ids.len() * 2)`. The order and the
   spelling make no difference. `-`, `/`, `%` and the product of two lengths are errors.
 - **Comparison.** One number is at most another one only if that is true for all lengths. So `1` is not at
-  most `ids.len()`, because the slice could be empty, and two slices never have the same length just because
-  their names or types look alike.
+  most `ids.len()`, because the slice could be empty, unless
+  [the function asks for that](#ask-for-the-length). Two slices never have the same length just because their
+  names or types look alike.
 - **Loops.** `for id in ids`, `for id in ids.iter()` and `for index in 0..ids.len()` run once for each
   element. Loops with a known number of iterations can be around and within them. A loop over a slice within
   another one has no upper limit that could be written down, so it needs `unlimited` or `at_least`.
 - **Names.** After `let all = ids;`, both names mean the same slice. Whatever else has the name `ids`
-  does not count as the slice: a part such as `&ids[1..]`, an inner variable, or one that is `mut`.
+  does not count as the slice, such as an inner variable, or one that is `mut`.
 - **Calls.** If the contract of another function depends on a length, call and await it directly, as in
-  `read_all(users).await`, with a parameter of the own function. For anything else, as in
-  `read_all(&users[1..])`, a combinator or a closure, the compiler only knows that the effects can occur any
-  number of times. The function can be in another crate. But it has to be the one with `#[effect]`: if
-  another function returns its effect, nobody knows which slices that function has passed on. Calling that one
-  with your slices is an error, even if its signature contains the same grade.
+  `read_all(users).await`, with a parameter of the own function or [a part of it](#ask-for-the-length). For
+  anything else, as in `read_all(&all_users())`, a combinator or a closure, the compiler only knows that the
+  effects can occur any number of times. The function can be in another crate. But it has to be the one with
+  `#[effect]`: if another function returns its effect, nobody knows which slices that function has passed on.
+  Calling that one with your slices is an error, even if its signature contains the same grade.
 
 If a contract is wrong, the compiler shows the numbers as types. `items_len` stands for `items.len()`:
 
@@ -826,6 +828,89 @@ part is subtracted: `Linear<Times<1>, Each<ids_len, Times<1>>, Times<1>>` is the
 iteration is complete.
 
 [`examples/symbolic-effects`](examples/symbolic-effects) uses such contracts across two crates.
+
+#### Ask for the length
+
+If the contract depends on the length of a slice, the compiler also uses what the function finds out about
+it. Nothing of this exists at run time:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+/// After the `return`, there is an element. So one read is at most `ids.len()`.
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(ids.len()))]
+async fn read_first(ids: &[u64]) -> Result<Option<u64>, String> {
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    env.database().read(ids[0]).await.map(Some)
+}
+
+/// A loop over a slice only runs if there is an element, even if it ends right after that.
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(ids.len()))]
+async fn find_first(ids: &[u64]) -> Result<Option<u64>, String> {
+    for id in ids {
+        if let Ok(value) = env.database().read(*id).await {
+            return Ok(Some(value));
+        }
+    }
+    Ok(None)
+}
+
+/// The head and the tail together are the whole slice.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(ids.len()))]
+async fn read_all(ids: &[u64]) -> Result<usize, String> {
+    let Some((head, tail)) = ids.split_first() else {
+        return Ok(0);
+    };
+    let mut found = usize::from(env.database().read(*head).await.is_ok());
+    for id in tail {
+        found += usize::from(env.database().read(*id).await.is_ok());
+    }
+    Ok(found)
+}
+
+/// The tail is a slice like any other, also for a function with a contract of its own.
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(ids.len() + 1))]
+async fn read_first_again(ids: &[u64]) -> Result<(), String> {
+    let _ = env.database().read(ids[0]).await;
+    read_all(&ids[1..]).await?;
+    read_first(&ids[..1]).await?;
+    Ok(())
+}
+```
+
+| The compiler uses | As long as |
+| --- | --- |
+| `ids.is_empty()`, and `ids.len()` with `==`, `!=`, `<`, `<=`, `>` or `>=` | the other side is a literal |
+| `!`, `&&` and `\|\|` of them, in `if` and `while` | they are in the condition itself |
+| `if let`, `let … else`, `while let` and `match` with `ids.first()`, `ids.last()`, `ids.get(2)`, `ids.split_first()` and `ids.split_last()` | the patterns are `Some(…)`, `None`, `_` or a name |
+| `ids[2]`, and `ids.split_at(2)`, which panic without enough elements | the position is a literal |
+| `&ids[..]`, `&ids[1..]`, `&ids[..3]`, `&ids[1..3]` and `&ids[..=2]` | the limits are literals |
+
+- **Parts.** The variables in `let tail = &ids[1..];`, `Some((head, tail))` and
+  `let (left, right) = ids.split_at(2);` have known lengths, and can be divided again. A part can be used in a
+  loop and in a call, just like the slice itself.
+- **No negative lengths.** `&ids[1..]` has `ids.len() - 1` elements. If there is none, the function panics at
+  this place, so nothing after it counts for an empty slice. Everything before it does. A contract cannot
+  contain a `-`, because `ids.len() - 1` would mean nothing for an empty slice.
+- **Only the slices of the contract.** What the function finds out about other slices has no influence, and
+  neither have parts of them. If a contract consists of numbers like `at_most(1)`, nothing changes.
+- **Separate slices.** `left.len() == right.len()` says nothing about either of them. The compiler never
+  learns how two lengths are related.
+- **Messages.** They say for which lengths the contract is wrong. `ids_len_is_0` is the case of an empty
+  slice, and `Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>` is the length of all others: one, and
+  `ids.len() - 1` more. If a contract is wrong for several lengths, there is an error for each of them.
 
 **Unknown effects.** A function without `#[effects]` works as before, and nothing is known about it.
 This is not the same as `#[effects()]`, which allows no effects. A function with a contract cannot
@@ -987,10 +1072,17 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - `on_err` cannot distinguish kinds of errors.
 - An effect in a loop that never runs has to be part of the contract, for example with `at_most(0)`,
   if the loop is within another loop.
-- A number can only depend on [the lengths of slices](#count-once-for-each-element). The compiler also does
-  not use that a slice has an element while a loop visits it. If a loop ends after its first read, declare
-  `at_most(1)`, because `at_most(ids.len())` is rejected. If the iteration that ends a loop does more than the
-  others, the limit has to allow that for an empty slice as well, as in `at_most(ids.len() + 1)`.
+- A number can only depend on [the lengths of slices](#count-once-for-each-element), and on those of arrays and
+  vectors. In `type Ids = Vec<u64>;` and `&&[u64]`, the compiler does not recognize them.
+- What a function finds out about a length only counts [where it asks for it](#ask-for-the-length). Once the
+  result or the length is in a variable, as in `let count = ids.len();`, it is lost. The same is true for
+  `match ids.len() { … }`, the guards of a `match`, patterns such as `[first, ..]`, `ids.first().is_some()`, a
+  constant in place of the literal, and `ids.iter().skip(1)`.
+- If a function compares many lengths with many numbers, there are too many cases. The compiler considers 12 of
+  them, and then does without some of the comparisons.
+- An array or a vector can have methods of a trait in scope, and those come before the ones of its slice. If one
+  of them is called `len` or `first`, the compiler cannot tell which one is meant, which is an error. Pass
+  the slice instead.
 - In a block that contains an item with an attribute macro, such as another function with `#[effect]`, no name
   counts as a slice or a stored result. The attribute could declare the same name. Move the item out of the
   function.
