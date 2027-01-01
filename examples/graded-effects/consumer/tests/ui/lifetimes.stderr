@@ -1,0 +1,43 @@
+error: lifetime may not live long enough
+  --> tests/ui/lifetimes.rs:17:1
+   |
+17 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+18 | #[effects(Renewal<'a> = exactly(1))]
+19 | async fn another_session<'a, 'b>(
+   |                          --  -- lifetime `'b` defined here
+   |                          |
+   |                          lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0597]: `other` does not live long enough
+  --> tests/ui/lifetimes.rs:30:12
+   |
+26 | #[effect]
+   | ---------
+   | |
+   | lifetime `'1` appears in the type of `__efekt_contract`
+   | argument requires that `other` is borrowed for `'1`
+...
+29 |     let other = AtomicU64::new(0);
+   |         ----- binding `other` declared here
+30 |     extend(&other).await
+   |            ^^^^^^ borrowed value does not live long enough
+31 | }
+   | - `other` dropped here while still borrowed
+
+error: lifetime may not live long enough
+  --> tests/ui/lifetimes.rs:33:1
+   |
+33 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+34 | #[effects(Renewal<'a> = exactly(users.len()))]
+35 | async fn another_session_for_each_user<'a, 'b>(
+   |                                        --  -- lifetime `'b` defined here
+   |                                        |
+   |                                        lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

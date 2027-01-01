@@ -6,6 +6,7 @@ fn contracts_are_checked_across_crates() {
     cases.pass("tests/ui/downstream.rs");
     cases.compile_fail("tests/ui/budget_exceeded.rs");
     cases.compile_fail("tests/ui/count_mismatch.rs");
+    cases.compile_fail("tests/ui/lifetimes.rs");
     cases.compile_fail("tests/ui/loops.rs");
     cases.compile_fail("tests/ui/outcomes.rs");
     cases.compile_fail("tests/ui/same_name.rs");

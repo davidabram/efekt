@@ -4,7 +4,9 @@ extern crate fx as efekt;
 
 pub mod strict;
 
-use effect_labels::Query;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use effect_labels::{Extend, Query};
 use fx::{Computation, Effect, effect, grade};
 use services::effects::Write as Change;
 use services::{Database, HasDatabase, HasMailer, Mailer, ServiceError, User};
@@ -95,4 +97,33 @@ pub async fn retry<R: Clone, A, E>(
         Ok(output) => Ok(output),
         Err(_) => env.provide_to(second).await,
     }
+}
+
+/// Extends a session by a minute.
+#[effect]
+#[effects(Extend<'_> = exactly(1))]
+pub async fn extend(session: &AtomicU64) -> Result<(), ServiceError> {
+    add_minute(session).await
+}
+
+/// Extends a session by a minute for each user.
+#[effect]
+#[effects(Extend<'a> = exactly(users.len()))]
+pub async fn extend_for<'a>(session: &'a AtomicU64, users: &[u64]) -> Result<(), ServiceError> {
+    for _ in users {
+        let _ = extend(session).await;
+    }
+    Ok(())
+}
+
+type Once<'a> = grade!(Extend<'a> = exactly(1));
+
+fn add_minute<R>(
+    session: &AtomicU64,
+) -> Effect<impl Computation<R, Output = (), Error = ServiceError, Grade = Once<'_>>> {
+    Effect::from_fn(|| {
+        session.fetch_add(60, Ordering::Relaxed);
+        Ok(())
+    })
+    .assume_grade()
 }
