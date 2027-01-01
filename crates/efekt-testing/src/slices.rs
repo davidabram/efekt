@@ -11,13 +11,16 @@ use hegel::{TestCase, generators as gs};
 const NAMES: [&str; 4] = ["items", "others", "rest", "r#type"];
 
 /// The greatest length that is tried for each slice.
-pub const LENGTH: usize = 4;
+pub const LENGTH: usize = 6;
 
 /// The number of scripts that are tried for each pair of lengths.
 pub const SCRIPTS: u64 = 40;
 
 /// The number of effects.
 pub const LABELS: usize = 2;
+
+/// The methods that perform them.
+const METHODS: [&str; LABELS] = ["read", "write"];
 
 /// What the crates with functions begin with.
 pub const DECLARATIONS: &str = "\
@@ -164,7 +167,8 @@ impl Question {
             Operator::AtLeast,
         ];
         let operator = operators[index(tc, operators.len())];
-        Self::Compared(operator, index(tc, 4), tc.draw_silent(gs::booleans()))
+        let number = index(tc, LENGTH);
+        Self::Compared(operator, number, tc.draw_silent(gs::booleans()))
     }
 
     fn is_true(self, length: usize) -> bool {
@@ -211,9 +215,44 @@ impl Question {
     }
 }
 
+/// What decides whether a branch runs.
+#[derive(Clone, Debug)]
+pub enum Condition {
+    /// Asks for the length of a slice.
+    Ask(Question, usize),
+    /// Performs the effect with this index, and asks whether it succeeds.
+    Operate(usize),
+    /// Asks the script.
+    Decide,
+    /// `!condition`
+    Not(Box<Self>),
+    /// `left && right`
+    And(Box<Self>, Box<Self>),
+    /// `left || right`
+    Or(Box<Self>, Box<Self>),
+}
+
+impl Condition {
+    fn render(&self) -> String {
+        match self {
+            Self::Ask(question, slice) => question.render(NAMES[*slice]),
+            Self::Operate(label) => format!("env.store().{}().await.is_ok()", METHODS[*label]),
+            Self::Decide => "env.store().decide()".to_owned(),
+            Self::Not(condition) => format!("!({})", condition.render()),
+            Self::And(left, right) => format!("({} && {})", left.render(), right.render()),
+            Self::Or(left, right) => format!("({} || {})", left.render(), right.render()),
+        }
+    }
+}
+
 /// How a function takes one element off a slice, and names the others.
 #[derive(Clone, Copy, Debug)]
 pub enum Split {
+    /// `if let Some((0, rest)) = items.split_first()`, which matches every element, since all of them are 0. But
+    /// the compiler does not know that.
+    Zero,
+    /// The same with a 1, which matches none of them.
+    One,
     /// `if let Some((_, rest)) = items.split_first()`
     First,
     /// `match items.split_last()`, where the first arm is for an empty slice.
@@ -225,6 +264,12 @@ pub enum Split {
 impl Split {
     fn render(self, [slice, name]: [&str; 2], [then, otherwise]: [String; 2]) -> String {
         match self {
+            Self::Zero => format!(
+                "if let Some((0, {name})) = {slice}.split_first() {then} else {otherwise}\n"
+            ),
+            Self::One => format!(
+                "if let Some((1, {name})) = {slice}.split_first() {then} else {otherwise}\n"
+            ),
             Self::First => format!(
                 "if let Some((_, {name})) = {slice}.split_first() {then} else {otherwise}\n"
             ),
@@ -326,8 +371,8 @@ pub enum Statement {
     Repeat(usize, Vec<Statement>),
     /// Asks the script.
     Choose(Vec<Statement>, Vec<Statement>),
-    /// Asks for the length of a slice.
-    Test(Question, usize, Vec<Statement>, Vec<Statement>),
+    /// Distinguishes two cases.
+    Test(Condition, Vec<Statement>, Vec<Statement>),
     /// Takes an element off a slice, where the other ones get a name for the first statements. The last ones are
     /// for an empty slice.
     Split(Split, usize, usize, Vec<Statement>, Vec<Statement>),
@@ -466,17 +511,24 @@ impl Place {
             4 => {
                 let is_success = tc.draw_silent(gs::booleans());
                 let exit = vec![Statement::Return(is_success)];
-                Statement::Test(Question::draw(tc), slice, exit, Vec::new())
+                Statement::Test(self.condition(tc, 2), exit, Vec::new())
             }
             5 => {
                 let (then, otherwise) = (self.statements(tc, false), self.statements(tc, false));
-                Statement::Test(Question::draw(tc), slice, then, otherwise)
+                Statement::Test(self.condition(tc, 2), then, otherwise)
             }
             6 => {
                 let mut place = self.clone();
                 place.names.push(name);
                 let then = place.statements(tc, false);
-                let split = [Split::First, Split::Last, Split::Other][index(tc, 3)];
+                let splits = [
+                    Split::First,
+                    Split::Last,
+                    Split::Other,
+                    Split::Zero,
+                    Split::One,
+                ];
+                let split = splits[index(tc, splits.len())];
                 Statement::Split(split, slice, name, then, self.statements(tc, false))
             }
             _ => {
@@ -488,6 +540,48 @@ impl Place {
                 Statement::Each(visit(tc, true), slice, vec![operation, exit])
             }
         }
+    }
+
+    fn condition(&self, tc: &TestCase, depth: usize) -> Condition {
+        let part = || Box::new(self.condition(tc, depth - 1));
+        match index(tc, if depth == 0 { 6 } else { 10 }) {
+            0..4 => Condition::Ask(Question::draw(tc), self.name(tc)),
+            4 => Condition::Operate(index(tc, LABELS)),
+            5 => Condition::Decide,
+            6 => Condition::Not(part()),
+            7 | 8 => Condition::And(part(), part()),
+            _ => Condition::Or(part(), part()),
+        }
+    }
+
+    /// Generates a function that asks for so many lengths of both slices that the compiler does not look at every
+    /// case. Each answer decides about an effect.
+    ///
+    /// The function also visits both slices. Otherwise, its contract would hardly ever depend on both lengths, and
+    /// the compiler would not need any cases.
+    fn crowded(&mut self, tc: &TestCase) -> Vec<Statement> {
+        let count = 5 + index(tc, 4);
+        let label = index(tc, LABELS);
+        let operation = || vec![Statement::Operate(label, Handling::Ignore)];
+        let visits = self.names.iter();
+        let visits: Vec<_> = visits
+            .map(|slice| Statement::Each(Visit::Elements, *slice, operation()))
+            .collect();
+        let statements = (0..count).map(|_| {
+            let question = Condition::Ask(Question::draw(tc), self.name(tc));
+            let condition = match index(tc, 4) {
+                0 => Condition::And(Box::new(question), Box::new(self.condition(tc, 0))),
+                1 => Condition::Or(Box::new(question), Box::new(self.condition(tc, 0))),
+                _ => question,
+            };
+            let (then, otherwise) = match index(tc, 3) {
+                0 => (Vec::new(), operation()),
+                1 => (operation(), operation()),
+                _ => (operation(), Vec::new()),
+            };
+            Statement::Test(condition, then, otherwise)
+        });
+        statements.chain(visits).collect()
     }
 
     /// Generates a function that finds out something about the lengths, and then uses what it knows.
@@ -590,7 +684,7 @@ impl Place {
             12 => Statement::Choose(self.statements(tc, false), self.statements(tc, false)),
             13 => {
                 let (then, otherwise) = (self.statements(tc, false), self.statements(tc, false));
-                Statement::Test(Question::draw(tc), self.name(tc), then, otherwise)
+                Statement::Test(self.condition(tc, 1), then, otherwise)
             }
             14 => {
                 let (success, failure) = (self.statements(tc, false), self.statements(tc, false));
@@ -656,6 +750,19 @@ impl Machine<'_> {
         Flow::Next
     }
 
+    fn is_true(&mut self, condition: &Condition, length: &impl Fn(usize) -> usize) -> bool {
+        match condition {
+            Condition::Ask(question, slice) => question.is_true(length(*slice)),
+            Condition::Operate(label) => self.operate(*label),
+            Condition::Decide => self.decide(),
+            Condition::Not(condition) => !self.is_true(condition, length),
+            Condition::And(left, right) => {
+                self.is_true(left, length) && self.is_true(right, length)
+            }
+            Condition::Or(left, right) => self.is_true(left, length) || self.is_true(right, length),
+        }
+    }
+
     fn repeat(
         &mut self,
         count: usize,
@@ -716,12 +823,13 @@ impl Machine<'_> {
                 let branch = if self.decide() { then } else { otherwise };
                 self.statements(branch, variables)
             }
-            Statement::Test(question, slice, then, otherwise) => {
-                let is_true = question.is_true(length(*slice));
+            Statement::Test(condition, then, otherwise) => {
+                let is_true = self.is_true(condition, &length);
                 self.statements(if is_true { then } else { otherwise }, variables)
             }
-            Statement::Split(_, slice, name, then, otherwise) => {
-                let Some(others) = length(*slice).checked_sub(1) else {
+            Statement::Split(split, slice, name, then, otherwise) => {
+                let others = length(*slice).checked_sub(1);
+                let Some(others) = others.filter(|_| !matches!(split, Split::One)) else {
                     return self.statements(otherwise, variables);
                 };
                 variables.push((*name, others));
@@ -789,9 +897,10 @@ impl Function {
             depth: if can_call { 0 } else { 2 },
             can_call,
         };
-        let statements = match index(tc, 4) {
-            0 => place.focused(tc),
-            1 => place.statements(tc, false),
+        let statements = match index(tc, 8) {
+            0 | 1 => place.focused(tc),
+            2 | 3 => place.statements(tc, false),
+            4 if can_call => place.crowded(tc),
             _ => place.refined(tc),
         };
         Self {
@@ -856,7 +965,6 @@ fn statements(list: &[Statement], callee: &str, loops: usize, source: &mut Strin
 }
 
 fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) {
-    const METHODS: [&str; LABELS] = ["read", "write"];
     let perform = |operation: &str, handling: &Handling| match handling {
         Handling::Ignore => format!("let _ = {operation}.await;\n"),
         Handling::Propagate => format!("{operation}.await?;\n"),
@@ -905,9 +1013,9 @@ fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) 
             block(then, loops),
             block(otherwise, loops),
         ),
-        Statement::Test(question, slice, then, otherwise) => format!(
+        Statement::Test(condition, then, otherwise) => format!(
             "if {} {} else {}\n",
-            question.render(NAMES[*slice]),
+            condition.render(),
             block(then, loops),
             block(otherwise, loops),
         ),

@@ -226,7 +226,9 @@ something else, and one in which two variables look the same because of a macro.
   the calls are not direct ones: a function without `#[effect]` states the same grade and exchanges the
   arguments, a closure does the same, or a generic function returns the effect. At least half of the functions
   ask for lengths, take slices apart, or use an element that may not exist, so the interpreter also knows that
-  a function can panic. It runs a function for all pairs of lengths from 0 to 4, with 40 sequences of decisions
+  a function can panic. Conditions contain `!`, `&&`, `||` and effects, and compare with numbers on both sides of
+  `WIDTH`. Some functions ask for more lengths than there are [cases](effect-checker.md#cases-of-the-lengths).
+  The interpreter runs a function for all pairs of lengths from 0 to 6, with 40 sequences of decisions
   each. The contract is then wrong by one in a single place, or confuses the two slices. Programs that the
   compiler accepts also run, and have to do the same as in the interpreter. Another property writes the same
   number in different ways, and lets a function do that many operations: exactly the contracts that hold for
