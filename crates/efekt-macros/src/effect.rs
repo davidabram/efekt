@@ -231,6 +231,8 @@ impl Contract {
         let Some(grade) = Grade::take_contract(attributes)? else {
             return Ok(None);
         };
+        names::check_reserved(signature.to_token_stream())?;
+        names::check_reserved(body.to_token_stream())?;
         let symbols = Symbols::of(signature, &grade)?;
         let flow = Flow::trace(signature, environment, body, &grade, symbols.as_ref())?;
         let (grade, symbols) = match symbols {

@@ -1,7 +1,29 @@
 use heck::ToSnakeCase;
-use proc_macro2::{Ident, Span};
+use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::format_ident;
 use syn::ext::IdentExt;
+
+const PREFIX: &str = "__efekt_";
+
+/// Requires that code of the user contains none of the names that the generated code has.
+///
+/// Some variables have the same origin as a variable of the user, so that they have the same scope. They are
+/// the proof for what a name means. Hygiene cannot keep the user from declaring another one.
+pub fn check_reserved(code: TokenStream) -> syn::Result<()> {
+    for token in code {
+        match token {
+            TokenTree::Group(group) => check_reserved(group.stream())?,
+            TokenTree::Ident(name) if name.unraw().to_string().starts_with(PREFIX) => {
+                let message = format!(
+                    "names that begin with `{PREFIX}` are reserved for the code that `#[effect]` generates"
+                );
+                return Err(syn::Error::new(name.span(), message));
+            }
+            TokenTree::Ident(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+        }
+    }
+    Ok(())
+}
 
 /// Names a variable of the generated code, which is reported at `span`.
 ///
@@ -9,7 +31,7 @@ use syn::ext::IdentExt;
 /// and unit structs. A macro finds those where it is invoked, and a pattern that has the name of a
 /// constant compares with it instead of binding a variable. The prefix is what avoids that.
 pub fn variable(name: &str, span: Span) -> Ident {
-    format_ident!("__efekt_{name}", span = Span::mixed_site().located_at(span))
+    format_ident!("{PREFIX}{name}", span = Span::mixed_site().located_at(span))
 }
 
 /// The identifiers that `#[service]` generates for a trait.
