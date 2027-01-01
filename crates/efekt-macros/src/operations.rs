@@ -15,9 +15,9 @@ use syn::{
     TypeImplTrait, TypeParamBound, parse_quote, parse_quote_spanned,
 };
 
-use crate::grade::{self, Grade};
+use crate::grade::Grade;
 use crate::names::{self, Names};
-use crate::{capture, environment};
+use crate::{capture, environment, number};
 
 /// The code that lets a graded function use a service.
 pub struct Operations {
@@ -171,7 +171,7 @@ fn wrapper(service: &ItemTrait, names: &Names, cfg: &[&Attribute]) -> TokenStrea
 fn characters(name: &Ident) -> TokenStream {
     let name = name.unraw().to_string();
     name.chars().rev().fold(quote!(()), |rest, character| {
-        let number = grade::number(u32::from(character).into(), Span::call_site());
+        let number = number::digits(u32::from(character).into(), Span::call_site());
         quote!((#number, #rest))
     })
 }

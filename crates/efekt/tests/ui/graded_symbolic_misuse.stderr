@@ -1,0 +1,95 @@
+error: `orders` is not a parameter of this function; a contract can only depend on the length of a parameter such as `orders: &[T]`
+ --> tests/ui/graded_symbolic_misuse.rs:8:26
+  |
+8 | #[effects(Read = exactly(orders.len()))]
+  |                          ^^^^^^
+
+error: `ids` could become another slice; a contract can only depend on the length of a parameter without `mut`
+  --> tests/ui/graded_symbolic_misuse.rs:14:26
+   |
+14 | #[effects(Read = exactly(ids.len()))]
+   |                          ^^^
+
+error: the length of `ids` is not certain; a contract can only depend on the length of a parameter such as `ids: &[T]`
+  --> tests/ui/graded_symbolic_misuse.rs:20:26
+   |
+20 | #[effects(Read = exactly(ids.len()))]
+   |                          ^^^
+
+error: the length of `ids` is not certain; a contract can only depend on the length of a parameter such as `ids: &[T]`
+  --> tests/ui/graded_symbolic_misuse.rs:26:26
+   |
+26 | #[effects(Read = exactly(ids.len()))]
+   |                          ^^^
+
+error: a contract that depends on the arguments needs the same parameters in every compilation; use `#[cfg]` on two functions instead
+  --> tests/ui/graded_symbolic_misuse.rs:33:22
+   |
+33 | async fn conditional(#[cfg(all())] ids: &[u64]) -> Result<(), String> {
+   |                      ^^^^^^^^^^^^^
+
+error: a function whose contract depends on its arguments has to name the types of all parameters; use a type parameter instead of `impl Trait`
+  --> tests/ui/graded_symbolic_misuse.rs:39:44
+   |
+39 | async fn unnamed_type(ids: &[u64], filter: impl Fn(u64) -> bool) -> Result<(), String> {
+   |                                            ^^^^^^^^^^^^^^^^^^^^
+
+error: the product of two lengths is not supported; use `unlimited`, or `at_least` with a number that has no such product
+  --> tests/ui/graded_symbolic_misuse.rs:44:26
+   |
+44 | #[effects(Read = exactly(ids.len() * others.len()))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `-` is not supported in a number of occurrences; only `+` and `*` are
+  --> tests/ui/graded_symbolic_misuse.rs:50:36
+   |
+50 | #[effects(Read = exactly(ids.len() - 1))]
+   |                                    ^
+
+error: `/` is not supported in a number of occurrences; only `+` and `*` are
+  --> tests/ui/graded_symbolic_misuse.rs:56:36
+   |
+56 | #[effects(Read = exactly(ids.len() / 2))]
+   |                                    ^
+
+error: only the length of a parameter is supported, as in `items.len()`
+  --> tests/ui/graded_symbolic_misuse.rs:62:26
+   |
+62 | #[effects(Read = exactly(ids.iter().len()))]
+   |                          ^^^^^^^^^^
+
+error: the only method that a number of occurrences can contain is `len()` of a slice
+  --> tests/ui/graded_symbolic_misuse.rs:68:30
+   |
+68 | #[effects(Read = exactly(ids.count()))]
+   |                              ^^^^^
+
+error: a number of occurrences cannot depend on the value of `limit`; expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
+  --> tests/ui/graded_symbolic_misuse.rs:74:26
+   |
+74 | #[effects(Read = at_most(limit))]
+   |                          ^^^^^
+
+error: the first number can be greater than the second one, because each slice can have any length, including 0
+  --> tests/ui/graded_symbolic_misuse.rs:80:26
+   |
+80 | #[effects(Read = between(1, ids.len()))]
+   |                          ^
+
+error: this number is too large
+  --> tests/ui/graded_symbolic_misuse.rs:86:26
+   |
+86 | #[effects(Read = at_most(ids.len() * 18446744073709551615 + ids.len()))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: only the contract of a function with `#[effect]` can depend on the length of a slice, because nothing else names its arguments
+  --> tests/ui/graded_symbolic_misuse.rs:91:39
+   |
+91 | type Contract = grade!(Read = exactly(ids.len()));
+   |                                       ^^^
+
+error: `#[emits]` cannot depend on the length of a slice; write a function with `#[effect]` that calls the method for each element
+  --> tests/ui/graded_symbolic_misuse.rs:95:28
+   |
+95 |     #[emits(Read = exactly(ids.len()))]
+   |                            ^^^

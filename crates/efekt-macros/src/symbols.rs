@@ -1,0 +1,425 @@
+//! The slices whose lengths a contract can depend on.
+//!
+//! A length is identified by the parameter that it belongs to, never by a name alone:
+//!
+//! - **In the signature**, by the position of the parameter. The types of all parameters are a part of the
+//!   grade, so that a caller can check that the positions are those of the function that it calls.
+//! - **In the body**, by a variable next to the parameter, which has the same scope and the same origin. If a
+//!   name refers to something else there, the compiler finds another variable or none.
+
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
+use syn::visit_mut::{self, VisitMut};
+use syn::{
+    Error, FnArg, GenericParam, Lifetime, LifetimeParam, ParenthesizedGenericArguments, Pat,
+    PatIdent, PatType, Signature, Type, TypeFnPtr, TypeImplTrait, TypeReference,
+};
+
+use crate::grade::Grade;
+use crate::{capture, names, number};
+
+/// The greatest number of parameters for which `efekt::__private::called` exists.
+pub const PARAMETERS: usize = 12;
+
+/// The parameters of a function whose contract depends on the length of at least one of them.
+pub struct Symbols {
+    /// The types of all parameters, without anything that only parameters can leave out.
+    types: Vec<Type>,
+    slices: Vec<Slice>,
+}
+
+/// A parameter of the type `&[T]` that nothing can change.
+struct Slice {
+    name: Ident,
+    position: usize,
+}
+
+impl Symbols {
+    /// Finds the slices that the contract depends on, if there are any.
+    ///
+    /// The return type repeats the types of the parameters, so each of their lifetimes gets a name. If the
+    /// function returns something with the only one of them, that gets the same name.
+    pub fn of(signature: &mut Signature, contract: &Grade) -> syn::Result<Option<Self>> {
+        let lengths = contract.lengths();
+        if lengths.is_empty() {
+            return Ok(None);
+        }
+        for length in &lengths {
+            check_parameter(&length.parameter, signature)?;
+        }
+        if let Some(parameter) = signature.inputs.iter().nth(PARAMETERS) {
+            let message = format!(
+                "a function whose contract depends on its arguments can have up to {PARAMETERS} parameters"
+            );
+            return Err(Error::new_spanned(parameter, message));
+        }
+        let mut names = NameLifetimes::default();
+        let mut symbols = Self {
+            types: Vec::new(),
+            slices: Vec::new(),
+        };
+        for (position, input) in signature.inputs.iter_mut().enumerate() {
+            let FnArg::Typed(parameter) = input else {
+                continue;
+            };
+            if let Some(attribute) = parameter.attrs.iter().find(|a| capture::is_condition(a)) {
+                let message = "a contract that depends on the arguments needs the same parameters in every \
+                               compilation; use `#[cfg]` on two functions instead";
+                return Err(Error::new_spanned(attribute, message));
+            }
+            names.visit_type_mut(&mut parameter.ty);
+            symbols.types.push((*parameter.ty).clone());
+            if let Some(name) = slice(parameter) {
+                let name = name.clone();
+                symbols.slices.push(Slice { name, position });
+            }
+        }
+        let NameLifetimes {
+            lifetimes,
+            has_others,
+            error,
+            ..
+        } = names;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        if let ([lifetime], false) = (&*lifetimes, has_others) {
+            let mut names = NameLifetimes {
+                only: Some(lifetime.clone()),
+                ..NameLifetimes::default()
+            };
+            names.visit_return_type_mut(&mut signature.output);
+        }
+        let slices = &symbols.slices;
+        let count = |name: &Ident| {
+            slices
+                .iter()
+                .filter(|other| is_same(&other.name, name))
+                .count()
+        };
+        let is_unique: Vec<_> = slices.iter().map(|slice| count(&slice.name) == 1).collect();
+        let mut is_unique = is_unique.into_iter();
+        symbols.slices.retain(|_| is_unique.next() == Some(true));
+        for (index, lifetime) in lifetimes.into_iter().enumerate() {
+            let parameter = GenericParam::Lifetime(LifetimeParam::new(lifetime));
+            signature.generics.params.insert(index, parameter);
+        }
+        Ok(Some(symbols))
+    }
+
+    /// The names of the slices.
+    pub fn names(&self) -> impl Iterator<Item = &Ident> {
+        self.slices.iter().map(|slice| &slice.name)
+    }
+
+    /// The contract as callers see it, in terms of the positions of the arguments.
+    pub fn exported(&self, contract: &Grade) -> TokenStream {
+        let nothing = || Ident::new("_", Span::call_site());
+        let lengths = contract.lengths();
+        let is_used = |slice: &&Slice| lengths.iter().any(|length| length.is_of(&slice.name));
+        let last = self.slices.iter().rfind(is_used);
+        let positions = 0..last.map_or(0, |slice| slice.position + 1);
+        let symbols = positions.map(|position| {
+            let slice = self.slices.iter().find(|slice| slice.position == position);
+            let name = slice.map_or_else(nothing, |slice| slice.name.clone());
+            (name, quote!(::efekt::grade::Argument<#position>))
+        });
+        let contract = contract.to_type(&symbols.collect::<Vec<_>>());
+        let types = &self.types;
+        quote!(::efekt::grade::Depends<(#(#types,)*), #contract>)
+    }
+
+    /// Declares a type for each length. The compiler prints their names, such as `process::items_len`.
+    pub fn types(&self) -> TokenStream {
+        let types = self.names().map(symbol);
+        quote!(#(enum #types {})*)
+    }
+
+    /// Declares a variable for each length, and a slot for the contract in terms of them.
+    pub fn declarations(&self, contract: &Grade) -> TokenStream {
+        let variables = self.names().map(length);
+        let symbols = self
+            .names()
+            .map(|name| (name.clone(), symbol(name).into_token_stream()));
+        let symbols: Vec<_> = symbols.collect();
+        let lengths = self.names().map(|name| {
+            let factor = |other: &Ident| u64::from(is_same(other, name));
+            let length = number::terms(&symbols, factor, Span::call_site());
+            quote!(::efekt::__private::Length::<#length>::NEW)
+        });
+        let slot = slot();
+        let contract = contract.to_type(&symbols);
+        quote! {
+            let (#(#variables,)* #slot) =
+                (#(#lengths,)* ::efekt::__private::Slot::<#contract>::NEW);
+        }
+    }
+
+    /// The state in which the function begins.
+    pub fn start() -> TokenStream {
+        let slot = slot();
+        quote!(::efekt::__private::begin(&#slot))
+    }
+}
+
+/// The variable that stands for the contract.
+fn slot() -> Ident {
+    names::variable("contract", Span::call_site())
+}
+
+/// The type that stands for the length of a slice in the messages of the compiler.
+fn symbol(slice: &Ident) -> Ident {
+    format_ident!("{}_len", slice.unraw(), span = Span::mixed_site())
+}
+
+/// The variable that stands for the length of the slice in another variable.
+pub fn length(slice: &Ident) -> Ident {
+    let span = Span::call_site().resolved_at(slice.span());
+    format_ident!("__efekt_length_{}", slice.unraw(), span = span)
+}
+
+fn is_same(name: &Ident, other: &Ident) -> bool {
+    name.unraw() == other.unraw()
+}
+
+/// The only name in a pattern, and whether the variable can change.
+fn name_of(parameter: &PatType) -> Option<(&Ident, bool)> {
+    match &*parameter.pat {
+        Pat::Ident(PatIdent {
+            by_ref: None,
+            subpat: None,
+            mutability,
+            ident,
+            ..
+        }) => Some((ident, mutability.is_some())),
+        _ => None,
+    }
+}
+
+/// The name of a parameter that is a slice and cannot change.
+fn slice(parameter: &PatType) -> Option<&Ident> {
+    let (name, is_mutable) = name_of(parameter)?;
+    (!is_mutable && is_slice(&parameter.ty)).then_some(name)
+}
+
+/// Whether a type is certainly a shared reference to a slice. Nothing else can be written like that.
+pub fn is_slice(ty: &Type) -> bool {
+    match ty {
+        Type::Group(group) => is_slice(&group.elem),
+        Type::Paren(parentheses) => is_slice(&parentheses.elem),
+        Type::Reference(TypeReference {
+            mutability: None,
+            elem,
+            ..
+        }) => is_list(elem),
+        _ => false,
+    }
+}
+
+fn is_list(ty: &Type) -> bool {
+    match ty {
+        Type::Group(group) => is_list(&group.elem),
+        Type::Paren(parentheses) => is_list(&parentheses.elem),
+        _ => matches!(ty, Type::Slice(_)),
+    }
+}
+
+/// Explains why a contract cannot depend on the length of something.
+fn check_parameter(name: &Ident, signature: &Signature) -> syn::Result<()> {
+    let parameters = signature.inputs.iter().filter_map(|input| match input {
+        FnArg::Typed(parameter) => {
+            name_of(parameter).map(|(name, is_mutable)| (parameter, name, is_mutable))
+        }
+        FnArg::Receiver(_) => None,
+    });
+    let parameters: Vec<_> = parameters
+        .filter(|(_, other, _)| is_same(other, name))
+        .collect();
+    let message = match &*parameters {
+        [] => format!(
+            "`{name}` is not a parameter of this function; a contract can only depend on the length of a \
+             parameter such as `{name}: &[T]`"
+        ),
+        [(parameter, ..)] if !is_slice(&parameter.ty) => format!(
+            "the length of `{name}` is not certain; a contract can only depend on the length of a \
+             parameter such as `{name}: &[T]`"
+        ),
+        [(_, _, true)] => format!(
+            "`{name}` could become another slice; a contract can only depend on the length of a parameter \
+             without `mut`"
+        ),
+        [_] => return Ok(()),
+        _ => format!("more than one parameter looks like `{name}`; give them different names"),
+    };
+    Err(Error::new(name.span(), message))
+}
+
+/// Names all lifetimes that types leave out.
+///
+/// Functions and closures in these types have lifetimes of their own. An elided lifetime in a path such as
+/// `Context` is invisible here, and the compiler asks for `Context<'_>`.
+#[derive(Default)]
+struct NameLifetimes {
+    /// The new names.
+    lifetimes: Vec<Lifetime>,
+    /// The name for all of them, instead of new ones.
+    only: Option<Lifetime>,
+    /// Whether some lifetimes already have names.
+    has_others: bool,
+    error: Option<Error>,
+}
+
+impl NameLifetimes {
+    fn name(&mut self, span: Span) -> Lifetime {
+        if let Some(lifetime) = &self.only {
+            return lifetime.clone();
+        }
+        let name = format!("'__efekt_{}", self.lifetimes.len());
+        let lifetime = Lifetime::new(&name, span.resolved_at(Span::call_site()));
+        self.lifetimes.push(lifetime.clone());
+        lifetime
+    }
+}
+
+impl VisitMut for NameLifetimes {
+    fn visit_lifetime_mut(&mut self, lifetime: &mut Lifetime) {
+        if lifetime.ident == "_" {
+            *lifetime = self.name(lifetime.span());
+        } else {
+            self.has_others = true;
+        }
+    }
+
+    fn visit_type_reference_mut(&mut self, reference: &mut TypeReference) {
+        match &mut reference.lifetime {
+            Some(lifetime) => self.visit_lifetime_mut(lifetime),
+            lifetime @ None => *lifetime = Some(self.name(reference.and_token.span)),
+        }
+        self.visit_type_mut(&mut reference.elem);
+    }
+
+    fn visit_type_impl_trait_mut(&mut self, ty: &mut TypeImplTrait) {
+        if self.only.is_some() {
+            return visit_mut::visit_type_impl_trait_mut(self, ty);
+        }
+        let message = "a function whose contract depends on its arguments has to name the types of all \
+                       parameters; use a type parameter instead of `impl Trait`";
+        self.error
+            .get_or_insert_with(|| Error::new_spanned(ty, message));
+    }
+
+    fn visit_type_fn_ptr_mut(&mut self, _: &mut TypeFnPtr) {}
+
+    fn visit_parenthesized_generic_arguments_mut(&mut self, _: &mut ParenthesizedGenericArguments) {
+    }
+}
+
+/// Calls a function of `efekt` that tells the slot of a call what it means for the arguments.
+///
+/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known.
+pub fn call(
+    function: &TokenStream,
+    operation: &TokenStream,
+    lengths: &[Option<Ident>],
+    slot: &Ident,
+    span: Span,
+) -> TokenStream {
+    let types = lengths.iter().map(|_| quote!(_));
+    let lengths = lengths.iter().rfold(quote!(()), |rest, length| {
+        let length = length.as_ref().map_or_else(
+            || quote_spanned!(span=> ::efekt::__private::Unmeasured),
+            ToTokens::to_token_stream,
+        );
+        quote!((#length, #rest))
+    });
+    quote_spanned! {span=>
+        ::efekt::__private::called::<_, (#(#types,)*), _, _>(#function, #operation, #lengths, #slot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse_quote;
+
+    use super::*;
+    use crate::environment::compact;
+
+    /// The signature after lifetimes have names, and the contract that callers see.
+    fn exported(mut signature: Signature, contract: &TokenStream) -> syn::Result<[String; 2]> {
+        let mut attributes = vec![parse_quote!(#[effects(#contract)])];
+        let grade = Grade::take_contract(&mut attributes)?.expect("a contract");
+        let symbols = Symbols::of(&mut signature, &grade)?.expect("lengths");
+        let contract = compact(symbols.exported(&grade)).replace("::efekt::grade::", "");
+        Ok([compact(signature.into_token_stream()), contract])
+    }
+
+    #[test]
+    fn callers_see_the_positions_of_slices() {
+        let signature = parse_quote!(async fn copy<T>(from: &[T], (a, b): (u8, u8), to: &'a [u8]));
+        let contract = quote!(Read = exactly(2 * to.len()), Write = at_most(1));
+        let [signature, contract] = exported(signature, &contract).expect("valid");
+        assert_eq!(
+            signature,
+            "asyncfncopy<'__efekt_0,T>(from:&'__efekt_0[T],(a,b):(u8,u8),to:&'a[u8])",
+        );
+        assert_eq!(
+            contract,
+            "Depends<(&'__efekt_0[T],(u8,u8),&'a[u8],),(Occurs<Read,Exactly<Linear<Times<0>,\
+             Each<Argument<0usize>,Times<0>,Each<Argument<1usize>,Times<0>,\
+             Each<Argument<2usize>,Times<2>>>>>>>,(Occurs<Write,AtMost<Times<1>>>,()))>",
+        );
+    }
+
+    #[test]
+    fn all_lifetimes_of_parameters_have_names() {
+        for (signature, expected) in [
+            (
+                parse_quote!(async fn first(items: &[u8]) -> Result<Option<&u8>, Cow<'_, str>>),
+                "asyncfnfirst<'__efekt_0>(items:&'__efekt_0[u8])\
+                 ->Result<Option<&'__efekt_0u8>,Cow<'__efekt_0,str>>",
+            ),
+            (
+                parse_quote!(async fn first(items: &[u8], f: fn(&u8) -> &u8, g: &dyn Fn(&u8))),
+                "asyncfnfirst<'__efekt_0,'__efekt_1>(items:&'__efekt_0[u8],f:fn(&u8)->&u8,\
+                 g:&'__efekt_1dynFn(&u8))",
+            ),
+            (
+                parse_quote!(async fn first<'a>(items: &[u8], s: &'a str) -> Result<&u8, ()>),
+                "asyncfnfirst<'__efekt_0,'a>(items:&'__efekt_0[u8],s:&'astr)->Result<&u8,()>",
+            ),
+        ] {
+            let [signature, _] =
+                exported(signature, &quote!(Read = exactly(items.len()))).expect("valid");
+            assert_eq!(signature, expected);
+        }
+    }
+
+    #[test]
+    fn unsuitable_parameters_are_explained() {
+        for (signature, expected) in [
+            (
+                parse_quote!(async fn f(others: &[u8])),
+                "`items` is not a parameter of this function; a contract can only depend on the length of a \
+                 parameter such as `items: &[T]`",
+            ),
+            (
+                parse_quote!(async fn f(items: &mut [u8])),
+                "the length of `items` is not certain; a contract can only depend on the length of a \
+                 parameter such as `items: &[T]`",
+            ),
+            (
+                parse_quote!(async fn f(mut items: &[u8])),
+                "`items` could become another slice; a contract can only depend on the length of a parameter \
+                 without `mut`",
+            ),
+            (
+                parse_quote!(async fn f(items: &[u8], r#items: &[u8])),
+                "more than one parameter looks like `items`; give them different names",
+            ),
+        ] {
+            let error = exported(signature, &quote!(Read = exactly(items.len())));
+            assert_eq!(error.expect_err("invalid").to_string(), expected);
+        }
+    }
+}

@@ -16,7 +16,7 @@ use syn::{
     Signature, Type, UnOp, parse_quote_spanned,
 };
 
-use crate::{grade, names};
+use crate::{names, number};
 
 /// Names that can refer to something that only exists at runtime.
 #[derive(Default)]
@@ -37,6 +37,14 @@ impl Variables {
         variables.visit_signature_mut(signature);
         variables.visit_block_mut(body);
         variables
+    }
+
+    /// Whether a path certainly refers to an item, and not to a variable.
+    pub fn is_item(&self, path: &ExprPath) -> bool {
+        let name = path.path.get_ident().filter(|_| path.qself.is_none());
+        path.attrs.is_empty()
+            && name
+                .is_none_or(|name| *name != "self" && !self.0.contains(&name.unraw().to_string()))
     }
 
     fn insert(&mut self, name: &Ident) {
@@ -142,9 +150,9 @@ impl Count {
         let span = span.resolved_at(Span::call_site());
         let (limits, is_inclusive) = match self {
             Self::Literal(count, greatest) => {
-                let greatest = grade::number(*greatest, span);
+                let greatest = number::digits(*greatest, span);
                 let count = if let Some(repetitions) = count.checked_sub(1) {
-                    let repetitions = grade::number(repetitions, span);
+                    let repetitions = number::digits(repetitions, span);
                     quote_spanned!(span=> ::efekt::__private::Again<#repetitions>)
                 } else {
                     quote_spanned!(span=> ::efekt::__private::Never)
@@ -162,7 +170,7 @@ impl Count {
         let (first, second) = (names::variable("start", span), names::variable("end", span));
         let extra = u128::from(*is_inclusive);
         let positions = 0..DIGITS;
-        let zero = grade::number(0, span);
+        let zero = number::digits(0, span);
         parse_quote_spanned! {span=>
             {
                 const __EFEKT_ITERATIONS: u128 = {
@@ -182,6 +190,30 @@ impl Count {
                 >(#iterator, #slot)
             }
         }
+    }
+}
+
+/// The slice that an iterator visits once: `items`, `items.iter()` or `0..items.len()`.
+///
+/// The type of the variable decides whether that is true, and `efekt::__private::iterated` only accepts the
+/// right types. Other ranges are left out, because `items.len() + 1` can overflow.
+pub fn slice_of(iterator: &Expr) -> Option<&Expr> {
+    match within_parentheses(iterator) {
+        path @ Expr::Path(_) => Some(path),
+        Expr::MethodCall(call) => number::receiver_of(call, "iter"),
+        Expr::Range(range) if range.attrs.is_empty() => {
+            let is_first = matches!(
+                within_parentheses(range.start.as_deref()?),
+                Expr::Lit(ExprLit { attrs, lit: Lit::Int(literal) })
+                    if attrs.is_empty() && literal.base10_parse::<u8>().is_ok_and(|first| first == 0)
+            );
+            let Expr::MethodCall(call) = within_parentheses(range.end.as_deref()?) else {
+                return None;
+            };
+            let is_half_open = matches!(range.limits, RangeLimits::HalfOpen(_));
+            number::length_of(call).filter(|_| is_first && is_half_open)
+        }
+        _ => None,
     }
 }
 

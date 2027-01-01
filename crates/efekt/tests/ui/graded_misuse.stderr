@@ -16,19 +16,13 @@ error: expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or `u
 19 | #[effects(Read = exact(1))]
    |                  ^^^^^
 
-error: expected a nonnegative integer literal; counts that depend on values are not supported
-  --> tests/ui/graded_misuse.rs:25:26
-   |
-25 | #[effects(Read = exactly(ids.len()))]
-   |                          ^^^^^^^^^
-
-error: expected a nonnegative integer literal; counts that depend on values are not supported
+error: expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
   --> tests/ui/graded_misuse.rs:31:26
    |
 31 | #[effects(Read = exactly(-1))]
    |                          ^^
 
-error: expected a nonnegative integer literal; counts that depend on values are not supported
+error: expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
   --> tests/ui/graded_misuse.rs:37:26
    |
 37 | #[effects(Read = exactly(1.5))]
@@ -117,6 +111,29 @@ note: required by a bound in `Operation`
    | pub struct Operation<F: IntoFuture, G> {
    |                         ^^^^^^^^^^ required by this bound in `Operation`
    = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<ids_len, Times<1>>>>`, but occurs between `Times<0>` and `Times<0>`
+  --> tests/ui/graded_misuse.rs:27:5
+   |
+27 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<ids_len, Times<1>>>>, Times<0>, Times<0>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<ids_len, Times<1>>>>, Times<0>, Times<0>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: `u64` is not a future
   --> tests/ui/graded_misuse.rs:89:1

@@ -40,6 +40,7 @@ use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
+use crate::symbols::{self, Symbols};
 use crate::{capture, invocation, names};
 
 /// What the generated code needs in addition to the body.
@@ -52,11 +53,14 @@ pub struct Flow {
 
 impl Flow {
     /// Lets a body record its operations, and describes when it performs them.
+    ///
+    /// `symbols` are the slices whose lengths the contract can depend on, if it depends on any.
     pub fn trace(
         signature: &mut Signature,
         environment: &Ident,
         body: &mut Block,
         contract: &Grade,
+        symbols: Option<&Symbols>,
     ) -> syn::Result<Self> {
         Parenthesize.visit_block_mut(body);
         let expected = Expressions::count(body);
@@ -74,8 +78,13 @@ impl Flow {
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
                 interest,
                 only_upper_bounds: contract.only_upper_bounds(),
+                slots: symbols
+                    .map_or_else(TokenStream::new, |symbols| symbols.declarations(contract)),
                 ..Tracer::default()
             };
+            for name in symbols.into_iter().flat_map(Symbols::names) {
+                tracer.bindings.measure(name);
+            }
             tracer.function(body);
             let is_decisive = tracer.is_decisive && interest == Interest::Unknown;
             if tracer.bindings.missed.is_empty() && !is_decisive {
@@ -89,6 +98,11 @@ impl Flow {
                 relevant.append(&mut tracer.bindings.considered);
             }
         };
+        let start = if symbols.is_some() {
+            Symbols::start()
+        } else {
+            quote!(::efekt::__private::start::<#contract>())
+        };
         match tracer.error {
             Some(error) => Err(error),
             None if tracer.expressions != expected => {
@@ -98,7 +112,12 @@ impl Flow {
             }
             None => Ok(Self {
                 slots: tracer.slots,
-                checks: description::describe(&tracer.steps, &tracer.bindings.uses, contract),
+                checks: description::describe(
+                    &tracer.steps,
+                    &tracer.bindings.uses,
+                    contract,
+                    &start,
+                ),
             }),
         }
     }
@@ -516,7 +535,10 @@ impl Tracer {
     }
 
     fn local(&mut self, local: &mut Local) {
-        let Local { pat, init, .. } = local;
+        let Local {
+            attrs, pat, init, ..
+        } = local;
+        let is_certain = !attrs.iter().any(capture::is_condition);
         if let Some(LocalInit {
             expr,
             diverge: None,
@@ -541,9 +563,18 @@ impl Tracer {
                 self.bindings.introduce(pat, None);
                 return;
             }
+            let is_certain = is_certain && diverge.is_none();
+            let length = self.bindings.measured(expr).filter(|_| is_certain);
             self.expression(expr);
             if let Some((_, alternative)) = diverge {
                 self.aside(|tracer| tracer.expression(alternative));
+            }
+            if let Some((length, name)) = length.zip(bindings::slice_of(pat)) {
+                let alias = bindings::alias(name, &length);
+                self.insertions.push((self.position.1 + 1, alias));
+                self.bindings.store(name, None);
+                self.bindings.measure(name);
+                return;
             }
         }
         self.pattern(pat);
@@ -780,9 +811,53 @@ impl Tracer {
         let slot = self.slot();
         let base = &operation.base;
         let span = Place::of(base).first.resolved_at(Span::call_site());
-        *operation.base = parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot));
+        *operation.base = match self.arguments(base) {
+            Some((function, lengths)) => {
+                let function = function.to_token_stream();
+                let call = symbols::call(&function, &base.to_token_stream(), &lengths, &slot, span);
+                parse_quote!(#call)
+            }
+            None => parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot)),
+        };
         self.awaits += 1;
         (slot, place)
+    }
+
+    /// The function that an operation calls and the lengths of its arguments, if any of them is known.
+    ///
+    /// The function has to be an item. A variable could be a closure with the same parameters that passes
+    /// them on in another order, and the types would not tell.
+    fn arguments<'a>(&self, operation: &'a Expr) -> Option<(&'a Expr, Vec<Option<Ident>>)> {
+        let mut operation = operation;
+        while let Expr::Paren(ExprParen { attrs, expr, .. }) = operation
+            && attrs.is_empty()
+        {
+            operation = expr;
+        }
+        let Expr::Call(call) = operation else {
+            return None;
+        };
+        let is_item = matches!(&*call.func, Expr::Path(path) if self.variables.is_item(path));
+        if !is_item
+            || self.is_unsafe
+            || !call.attrs.is_empty()
+            || call
+                .args
+                .iter()
+                .any(|argument| !attributes(argument).is_empty())
+            || call.args.len() > symbols::PARAMETERS
+        {
+            return None;
+        }
+        let lengths = call
+            .args
+            .iter()
+            .map(|argument| self.bindings.measured(argument));
+        let lengths: Vec<_> = lengths.collect();
+        lengths
+            .iter()
+            .any(Option::is_some)
+            .then_some((&*call.func, lengths))
     }
 
     /// Describes an expression that evaluates each of its parts once.
@@ -1083,6 +1158,7 @@ impl Tracer {
             body,
             ..
         } = iteration;
+        let length = iterations::slice_of(expr).and_then(|slice| self.bindings.measured(slice));
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
             tracer.with_names(|tracer| {
@@ -1098,6 +1174,14 @@ impl Tracer {
             let slot = self.slot();
             **expr = count.wrap(expr, &slot);
             slot
+        });
+        let count = count.or_else(|| {
+            let (length, slot) = (length?, self.slot());
+            let span = Place::of(expr).first.resolved_at(Span::call_site());
+            **expr = parse_quote_spanned! {span=>
+                ::efekt::__private::iterated(#expr, #length, #slot)
+            };
+            Some(slot)
         });
         self.repeat(scope, Head::For(count), body);
     }
@@ -1258,7 +1342,7 @@ mod tests {
         let mut signature = parse_quote!(async fn example(parameter: usize));
         let environment = parse_quote!(env);
         let contract = contract.expect("a contract");
-        let flow = Flow::trace(&mut signature, &environment, &mut body, &contract)?;
+        let flow = Flow::trace(&mut signature, &environment, &mut body, &contract, None)?;
         Ok((body, flow))
     }
 

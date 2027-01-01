@@ -24,8 +24,8 @@ use super::steps::{
 use crate::grade::Grade;
 use crate::names;
 
-/// Describes the steps of a function that has a contract.
-pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade) -> TokenStream {
+/// Describes the steps of a function that has a contract, and begins in the state `start`.
+pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade, start: &TokenStream) -> TokenStream {
     let state = state();
     let mut describer = Describer {
         is_checked: true,
@@ -34,7 +34,7 @@ pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade) -> TokenStream {
     };
     let checks = describer.steps(steps);
     quote! {
-        let #state = ::efekt::__private::start::<#contract>();
+        let #state = #start;
         #checks
     }
 }

@@ -24,7 +24,7 @@ use syn::{
 
 use super::attributes;
 use super::steps::Uses;
-use crate::{capture, names};
+use crate::{capture, names, symbols};
 
 /// A variable that holds a result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ struct Name {
     text: Option<String>,
     context: Option<String>,
     stored: Option<Stored>,
+    /// Whether this is a slice, with a variable next to it that stands for its length.
+    is_measured: bool,
 }
 
 /// The names that can be used at the current place, and what is known about the stored results.
@@ -111,6 +113,7 @@ impl Bindings {
             text: name.map(|name| name.unraw().to_string()),
             context: name.and_then(context),
             stored: None,
+            is_measured: false,
         });
     }
 
@@ -184,6 +187,42 @@ impl Bindings {
         }
     }
 
+    /// Records that the last variable with this name is a slice whose length is known.
+    pub fn measure(&mut self, name: &Ident) {
+        let text = name.unraw().to_string();
+        let mut names = self.names.iter_mut().rev();
+        if let Some(name) = names.find(|other| other.text.as_ref() == Some(&text)) {
+            name.is_measured = true;
+        }
+    }
+
+    /// The variable for the length of the slice that an expression refers to, if the length is known.
+    ///
+    /// The variable is the proof that the name means the slice: it has the same origin.
+    pub fn measured(&self, expression: &Expr) -> Option<Ident> {
+        if !attributes(expression).is_empty() {
+            return None;
+        }
+        match expression {
+            Expr::Group(group) => self.measured(&group.expr),
+            Expr::Paren(parentheses) => self.measured(&parentheses.expr),
+            Expr::Path(path) => {
+                let name = plain_name(path)?;
+                let innermost = self.innermost(name)?;
+                let is_same = innermost.is_measured && innermost.context == context(name);
+                is_same.then(|| symbols::length(name))
+            }
+            _ => None,
+        }
+    }
+
+    /// The name that a path refers to, as far as names tell.
+    fn innermost(&self, name: &Ident) -> Option<&Name> {
+        let text = name.unraw().to_string();
+        let mut names = self.names.iter().rev();
+        names.find(|other| other.text.as_ref().is_none_or(|other| *other == text))
+    }
+
     /// The stored result that an expression refers to.
     pub fn find(&self, expression: &Expr) -> Option<Stored> {
         if !attributes(expression).is_empty() {
@@ -194,11 +233,7 @@ impl Bindings {
             Expr::Paren(parentheses) => self.find(&parentheses.expr),
             Expr::Path(path) => {
                 let name = plain_name(path)?;
-                let text = name.unraw().to_string();
-                let mut names = self.names.iter().rev();
-                let is_same =
-                    |other: &&Name| other.text.as_ref().is_none_or(|other| *other == text);
-                let innermost = names.find(is_same)?;
+                let innermost = self.innermost(name)?;
                 innermost
                     .stored
                     .filter(|_| innermost.context == context(name))
@@ -348,6 +383,17 @@ pub fn variable_of(pattern: &Pat) -> Option<&Ident> {
     }
 }
 
+/// The same for a variable that certainly has the type of the slice that it is assigned.
+///
+/// Another type could be one to which the compiler converts a slice, with methods of its own.
+pub fn slice_of(pattern: &Pat) -> Option<&Ident> {
+    match pattern {
+        Pat::Paren(pattern) => slice_of(&pattern.pat),
+        Pat::Type(typed) if !symbols::is_slice(&typed.ty) => None,
+        _ => variable_of(pattern),
+    }
+}
+
 /// The name in a path that can be a variable.
 fn plain_name(path: &ExprPath) -> Option<&Ident> {
     let ExprPath {
@@ -385,6 +431,15 @@ pub fn companion(name: &Ident, number: usize) -> Stmt {
     parse_quote! {
         #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
         let #companion = ::efekt::__private::Companion::<#number>;
+    }
+}
+
+/// Gives a slice another name, together with the variable for its length.
+pub fn alias(name: &Ident, length: &Ident) -> Stmt {
+    let name = symbols::length(name);
+    parse_quote! {
+        #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
+        let #name = #length;
     }
 }
 

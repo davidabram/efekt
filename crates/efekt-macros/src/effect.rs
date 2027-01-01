@@ -13,6 +13,7 @@ use crate::exit::Exits;
 use crate::flow::Flow;
 use crate::grade::Grade;
 use crate::requirements::Requirements;
+use crate::symbols::Symbols;
 use crate::{names, perform};
 
 pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
@@ -96,11 +97,6 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         ..
     } = function;
     check_signature(&sig)?;
-    let Outcome {
-        result,
-        output,
-        error,
-    } = Outcome::parse(&sig)?;
     let Requirements {
         imports,
         accessor_traits,
@@ -111,6 +107,11 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         parameter,
     } = options.environment.unwrap_or_default();
     let contract = Contract::take(&mut attrs, &mut sig, &variable, &mut block)?;
+    let Outcome {
+        result,
+        output,
+        error,
+    } = Outcome::parse(&sig)?;
     if is_used {
         check_variable(&variable, &mut sig)?;
     }
@@ -212,7 +213,10 @@ fn expand_body(
 
 /// How often the effects of a function occur, and the proof of it.
 struct Contract {
-    grade: Grade,
+    /// The grade as a type, which callers see.
+    grade: TokenStream,
+    /// The types that stand for the lengths of slices.
+    symbols: TokenStream,
     flow: Flow,
 }
 
@@ -227,18 +231,29 @@ impl Contract {
         let Some(grade) = Grade::take_contract(attributes)? else {
             return Ok(None);
         };
-        let flow = Flow::trace(signature, environment, body, &grade)?;
-        Ok(Some(Self { grade, flow }))
+        let symbols = Symbols::of(signature, &grade)?;
+        let flow = Flow::trace(signature, environment, body, &grade, symbols.as_ref())?;
+        let (grade, symbols) = match symbols {
+            Some(symbols) => (symbols.exported(&grade), symbols.types()),
+            None => (grade.into_token_stream(), TokenStream::new()),
+        };
+        Ok(Some(Self {
+            grade,
+            symbols,
+            flow,
+        }))
     }
 
     /// Creates the effect from its future. The checks have types, but they never run.
     fn effect(&self, owned: &Ident, environment: &Ident, future: &TokenStream) -> TokenStream {
         let Self {
             grade,
+            symbols,
             flow: Flow { slots, checks },
         } = self;
         let suspended = names::variable("future", Span::call_site());
         quote! {
+            #symbols
             ::efekt::__private::graded::<#grade, _, _, _, _, _>(move |#owned: #environment| {
                 #slots
                 let #suspended = #future;

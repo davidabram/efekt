@@ -10,10 +10,12 @@ mod flow;
 mod grade;
 mod invocation;
 mod names;
+mod number;
 mod operations;
 mod perform;
 mod requirements;
 mod service;
+mod symbols;
 
 use proc_macro::TokenStream;
 

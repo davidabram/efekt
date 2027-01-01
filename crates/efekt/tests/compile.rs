@@ -72,6 +72,9 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_overflowing_literals.rs");
     cases.compile_fail("tests/ui/graded_stored_outcomes.rs");
     cases.compile_fail("tests/ui/graded_stored_paths.rs");
+    cases.compile_fail("tests/ui/graded_symbolic_counts.rs");
+    cases.compile_fail("tests/ui/graded_symbolic_misuse.rs");
+    cases.compile_fail("tests/ui/graded_symbolic_slices.rs");
     cases.compile_fail("tests/ui/graded_undeclared_effect.rs");
     cases.compile_fail("tests/ui/graded_unknown_effect.rs");
 }

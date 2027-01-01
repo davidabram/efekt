@@ -1,16 +1,22 @@
 //! Parses how often effects occur, as in `Read = exactly(1), Write = at_most(2)`.
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote, quote_spanned};
+use quote::{ToTokens, quote};
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, Error, Expr, Ident, Lit, LitInt, Meta, Path, Token, parenthesized};
+use syn::{Attribute, Error, Ident, Lit, Meta, Path, Token, parenthesized};
+
+use crate::number::{Length, Number};
 
 /// Turns the arguments of `grade!` into a type.
 pub fn expand(tokens: TokenStream) -> TokenStream {
     let grade = Grade::parse_contract.parse2(tokens);
-    let grade = grade.and_then(Grade::complete);
+    let grade = grade.and_then(Grade::complete).and_then(|grade| {
+        let message = "only the contract of a function with `#[effect]` can depend on the length of a \
+                       slice, because nothing else names its arguments";
+        grade.independent(message)
+    });
     grade.map_or_else(Error::into_compile_error, Grade::into_token_stream)
 }
 
@@ -59,12 +65,6 @@ enum Bound {
     OnOutcome(Box<Self>, Box<Self>),
 }
 
-#[derive(Clone, Copy)]
-struct Number {
-    value: u64,
-    span: Span,
-}
-
 impl Grade {
     /// Removes every `#[effects(...)]` from the attributes of a function.
     pub fn take_contract(attributes: &mut Vec<Attribute>) -> syn::Result<Option<Self>> {
@@ -109,6 +109,47 @@ impl Grade {
             grade.get_or_insert_default().merge(part)?;
         }
         grade.map(Self::complete).transpose()
+    }
+
+    /// Every length that the grade depends on, wherever it is written.
+    pub fn lengths(&self) -> Vec<&Length> {
+        fn of(bound: &Bound) -> Vec<&Length> {
+            match bound {
+                Bound::Exactly(number) | Bound::AtMost(number) | Bound::AtLeast(number) => {
+                    number.lengths.iter().collect()
+                }
+                Bound::Between(least, greatest) => {
+                    least.lengths.iter().chain(&greatest.lengths).collect()
+                }
+                Bound::Unlimited(_) => Vec::new(),
+                Bound::OnOutcome(success, failure) => {
+                    of(success).into_iter().chain(of(failure)).collect()
+                }
+            }
+        }
+        self.entries
+            .iter()
+            .flat_map(|entry| of(&entry.bound))
+            .collect()
+    }
+
+    /// Requires that the grade depends on no length.
+    fn independent(self, message: &str) -> syn::Result<Self> {
+        match self.lengths().first() {
+            Some(length) => Err(Error::new(length.parameter.span(), message)),
+            None => Ok(self),
+        }
+    }
+
+    /// Returns the grade as a type: `(Occurs<Read, Exactly<Times<1>>>, (Occurs<Write, AtMost<Times<2>>>, ()))`.
+    ///
+    /// `symbols` are the types for the lengths that it can depend on.
+    pub fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
+        self.entries.iter().rfold(quote!(()), |rest, entry| {
+            let Entry { label, bound } = entry;
+            let bound = bound.to_type(symbols);
+            quote!((::efekt::grade::Occurs<#label, #bound>, #rest))
+        })
     }
 
     /// Whether the grade has no labels.
@@ -175,10 +216,7 @@ impl Grade {
         let entries = success.entries.iter().chain(only_failures);
         let entries = entries.map(|Entry { label, .. }| {
             let [success, failure] = [success, failure].map(|outcome| {
-                let nothing = || {
-                    let span = label.span();
-                    Bound::Exactly(Number { value: 0, span })
-                };
+                let nothing = || Bound::Exactly(Number::constant(0, label.span()));
                 Box::new(outcome.find(label).cloned().unwrap_or_else(nothing))
             });
             Entry {
@@ -226,8 +264,7 @@ impl Grade {
             }
             let equals: Option<Token![=]> = input.parse()?;
             let bound = if equals.is_none() {
-                let span = label.span();
-                Bound::Exactly(Number { value: 1, span })
+                Bound::Exactly(Number::constant(1, label.span()))
             } else if input.peek(Lit) {
                 Bound::Exactly(input.parse()?)
             } else {
@@ -235,10 +272,14 @@ impl Grade {
             };
             Ok(Entry { label, bound })
         })?;
-        Ok(Self {
+        let grade = Self {
             entries,
             ..Self::default()
-        })
+        };
+        grade.independent(
+            "`#[emits]` cannot depend on the length of a slice; write a function with `#[effect]` that \
+             calls the method for each element",
+        )
     }
 }
 
@@ -334,17 +375,23 @@ impl Parse for Bound {
         let content;
         let parentheses = parenthesized!(content in input);
         let numbers = Punctuated::<Number, Token![,]>::parse_terminated(&content)?;
-        match (&*spelling, &*numbers.iter().copied().collect::<Vec<_>>()) {
-            ("exactly", &[number]) => Ok(Self::Exactly(number)),
-            ("at_most", &[number]) => Ok(Self::AtMost(number)),
-            ("at_least", &[number]) => Ok(Self::AtLeast(number)),
-            ("between", &[least, greatest]) if least.value <= greatest.value => {
-                Ok(Self::Between(least, greatest))
+        let numbers: Vec<_> = numbers.into_iter().collect();
+        match (&*spelling, &*numbers) {
+            ("exactly", [number]) => Ok(Self::Exactly(number.clone())),
+            ("at_most", [number]) => Ok(Self::AtMost(number.clone())),
+            ("at_least", [number]) => Ok(Self::AtLeast(number.clone())),
+            ("between", [least, greatest]) if least.is_at_most(greatest) => {
+                Ok(Self::Between(least.clone(), greatest.clone()))
             }
-            ("between", &[least, _]) => Err(Error::new(
-                least.span,
-                "the first number must not be greater than the second one",
-            )),
+            ("between", [least, greatest]) => {
+                let message = if least.lengths.is_empty() && greatest.lengths.is_empty() {
+                    "the first number must not be greater than the second one"
+                } else {
+                    "the first number can be greater than the second one, because each slice can have \
+                     any length, including 0"
+                };
+                Err(Error::new(least.span, message))
+            }
             ("between", _) => Err(Error::new(
                 parentheses.span.join(),
                 "expected two numbers, as in `between(1, 2)`",
@@ -357,65 +404,24 @@ impl Parse for Bound {
     }
 }
 
-impl Parse for Number {
-    fn parse(input: ParseStream) -> syn::Result<Self> {
-        let mut expression: Expr = input.parse()?;
-        while let Expr::Group(group) = expression {
-            expression = *group.expr;
-        }
-        let expected = "expected a nonnegative integer literal; counts that depend on values are \
-                        not supported";
-        let Expr::Lit(literal) = &expression else {
-            return Err(Error::new_spanned(expression, expected));
-        };
-        let Lit::Int(literal) = &literal.lit else {
-            return Err(Error::new_spanned(expression, expected));
-        };
-        Self::from_literal(literal)
-    }
-}
-
-impl Number {
-    fn from_literal(literal: &LitInt) -> syn::Result<Self> {
-        if !literal.suffix().is_empty() {
-            return Err(Error::new(
-                literal.span(),
-                "expected an integer literal without a suffix",
-            ));
-        }
-        let value = literal
-            .base10_parse()
-            .map_err(|_| Error::new(literal.span(), "this number is too large"))?;
-        Ok(Self {
-            value,
-            span: literal.span(),
-        })
-    }
-}
-
-impl ToTokens for Number {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        tokens.extend(number(self.value, self.span.resolved_at(Span::call_site())));
-    }
-}
-
-/// Returns a number as a type, such as `Times<2, Times<1>>` for 12.
-pub fn number(value: u64, span: Span) -> TokenStream {
-    let digits = value.to_string();
-    digits.bytes().fold(TokenStream::new(), |tens, digit| {
-        let digit = proc_macro2::Literal::u8_unsuffixed(digit - b'0');
-        let separator = (!tens.is_empty()).then(|| quote_spanned!(span=> ,));
-        quote_spanned!(span=> ::efekt::grade::Times<#digit #separator #tens>)
-    })
-}
-
-impl ToTokens for Bound {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        tokens.extend(match self {
-            Self::Exactly(number) => quote!(::efekt::grade::Exactly<#number>),
-            Self::AtMost(number) => quote!(::efekt::grade::AtMost<#number>),
-            Self::AtLeast(number) => quote!(::efekt::grade::AtLeast<#number>),
+impl Bound {
+    fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
+        let number = |number: &Number| number.to_type(symbols);
+        match self {
+            Self::Exactly(exact) => {
+                let exact = number(exact);
+                quote!(::efekt::grade::Exactly<#exact>)
+            }
+            Self::AtMost(greatest) => {
+                let greatest = number(greatest);
+                quote!(::efekt::grade::AtMost<#greatest>)
+            }
+            Self::AtLeast(least) => {
+                let least = number(least);
+                quote!(::efekt::grade::AtLeast<#least>)
+            }
             Self::Between(least, greatest) => {
+                let (least, greatest) = (number(least), number(greatest));
                 quote!(::efekt::grade::Between<#least, #greatest>)
             }
             Self::Unlimited(span) => {
@@ -423,20 +429,17 @@ impl ToTokens for Bound {
                 quote!(::efekt::grade::#name)
             }
             Self::OnOutcome(success, failure) => {
+                let [success, failure] = [success, failure].map(|bound| bound.to_type(symbols));
                 quote!(::efekt::grade::OnOutcome<#success, #failure>)
             }
-        });
+        }
     }
 }
 
-/// `(Occurs<Read, Exactly<Times<1>>>, (Occurs<Write, AtMost<Times<2>>>, ()))`
+/// A grade that depends on no length.
 impl ToTokens for Grade {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        let nothing = quote!(());
-        tokens.extend(self.entries.iter().rfold(nothing, |rest, entry| {
-            let Entry { label, bound } = entry;
-            quote!((::efekt::grade::Occurs<#label, #bound>, #rest))
-        }));
+        tokens.extend(self.to_type(&[]));
     }
 }
 
@@ -495,17 +498,23 @@ mod tests {
     fn invalid_contracts_are_explained() {
         let bound = "expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or \
                      `unlimited`";
-        let literal = "expected a nonnegative integer literal; counts that depend on values are \
-                       not supported";
+        let number = "expected a number, `items.len()` for a parameter `items: &[T]`, or sums and \
+                      products of them, as in `2 * items.len() + 1`";
+        let any_length = "the first number can be greater than the second one, because each slice can \
+                          have any length, including 0";
         for (tokens, expected) in [
             (quote!(Read), "expected a bound, as in `Read = exactly(1)`"),
             (quote!(Read = 1), bound),
             (quote!(Read = twice(1)), bound),
             (quote!(Read = exactly), bound),
             (quote!(Read =), bound),
-            (quote!(Read = exactly(-1)), literal),
-            (quote!(Read = exactly(1.0)), literal),
-            (quote!(Read = exactly(items.len())), literal),
+            (quote!(Read = exactly(-1)), number),
+            (quote!(Read = exactly(1.0)), number),
+            (quote!(Read = between(1, items.len())), any_length),
+            (
+                quote!(Read = between(2 * items.len(), items.len())),
+                any_length,
+            ),
             (
                 quote!(Read = exactly(1u8)),
                 "expected an integer literal without a suffix",
@@ -537,6 +546,18 @@ mod tests {
         ] {
             assert_eq!(message(tokens.clone()), expected, "{tokens}");
         }
+    }
+
+    #[test]
+    fn only_functions_have_contracts_that_depend_on_lengths() {
+        let error = contract(quote!(Read = exactly(items.len())));
+        assert!(error.contains("compile_error"), "{error}");
+        let error = Grade::parse_emissions.parse2(quote!(Read = exactly(items.len())));
+        let error = error.err().expect("invalid").to_string();
+        assert!(
+            error.contains("`#[emits]` cannot depend on the length"),
+            "{error}"
+        );
     }
 
     #[test]
