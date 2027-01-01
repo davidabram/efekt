@@ -18,6 +18,10 @@ use crate::{compiler, profile};
 /// How long a failure is shrunk. The smallest one until then is reported.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 
+/// How many failures are printed before one of them is shrunk. They can have different causes, and the
+/// first one must not hide the others.
+const EXAMPLES: usize = 3;
+
 /// Generates cases.
 #[must_use]
 pub fn collect<C>(settings: Settings, draw: impl Fn(&TestCase) -> C) -> Vec<C> {
@@ -60,10 +64,17 @@ pub fn report<C: Debug>(
     known: &[(C, Option<String>)],
     examine: impl Fn(&C) -> Option<String>,
 ) {
-    let Some(first) = known.iter().find_map(|(_, failure)| failure.as_ref()) else {
+    let failures: Vec<_> = known
+        .iter()
+        .filter_map(|(_, failure)| failure.as_ref())
+        .collect();
+    let Some(first) = failures.first() else {
         return;
     };
-    println!("the first failure, before it is shrunk:\n{first}");
+    println!("{} of {} cases fail", failures.len(), known.len());
+    for failure in failures.iter().take(EXAMPLES) {
+        println!("a failure, before it is shrunk:\n{failure}");
+    }
     println!("{}", reproduction());
     let results = known
         .iter()
