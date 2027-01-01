@@ -229,10 +229,21 @@ something else, and one in which two variables look the same because of a macro.
   a function can panic. Conditions contain `!`, `&&`, `||` and effects, and compare with numbers on both sides of
   `WIDTH`. Some functions ask for more lengths than there are [cases](effect-checker.md#cases-of-the-lengths).
   The interpreter runs a function for all pairs of lengths from 0 to 6, with 40 sequences of decisions
-  each. The contract is then wrong by one in a single place, or confuses the two slices. Programs that the
-  compiler accepts also run, and have to do the same as in the interpreter. Another property writes the same
-  number in different ways, and lets a function do that many operations: exactly the contracts that hold for
-  all lengths have to be accepted.
+  each. The contract is then wrong by one in a single place, confuses the two slices, or takes the greatest number
+  for the exact one. Programs that the compiler accepts also run, and have to do the same as in the interpreter.
+  Half of the functions store lengths and conditions in variables with any of the names, match on a slice or its
+  length with guards, or visit it with up to three adapters. The interpreter tries the arms one after the
+  other, and applies the adapters to a list of elements.
+
+  In another property, each way through a function visits the slice once, with patterns, stored conditions and
+  adapters. Sometimes a single place is wrong: a loop is missing, has a `filter` or skips an element. This finds
+  mistakes that the property above does not, because nothing else in the function violates the contract. To
+  see that, two rules of the checker were broken on purpose. Without the rule that a failed guard says
+  nothing about its pattern, 2 of 400 functions were accepted wrongly, and 9 of 400 when a `filter` counted as
+  complete. In 1,000 programs, the property above found neither of them.
+
+  A last one writes the same number in different ways, and lets a function do that many operations: exactly the
+  contracts that hold for all lengths have to be accepted.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

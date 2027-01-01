@@ -526,9 +526,11 @@ A function without such a condition has one case, which is the description as it
 
 **What decides about a length.** `Comparison` finds `is_empty` and comparisons with a literal, `Access` the
 methods that return an `Option` or panic, and `Bounds` the limits of a part. Patterns for `Some` and `None`
-are those of [`Ok` and `Err`](#which-outcomes-are-known), with the same rules for constants and guards. For a
-loop over a slice, `Departures` finds out whether there is an operation after which the loop never continues.
-Only then is there a difference between no iteration and one: everything else occurs for each element anyway.
+are those of [`Ok` and `Err`](#which-outcomes-are-known), with the same rules for constants and guards.
+[Patterns for the slice](#patterns-for-slices-and-lengths) and [adapters](#iterators-with-adapters) have sections
+of their own. For a loop over a slice, `Departures` finds out whether there is an operation after which the loop
+never continues. Only then is there a difference between no iteration and one: everything else occurs for each
+element anyway.
 
 **Every length has a case.** `Interval::between` begins at 0, each interval begins where the one before it ends,
 and the last one has no end. So every length is in exactly one interval, whatever the cuts are, and all
@@ -554,6 +556,116 @@ is `items.len() - 3`, and `&items[..3]` is 3. A variable for a part has a compan
 itself. In a pattern such as `Some((head, tail))`, it is declared at the beginning of the branch. So the names
 belong to this condition and this branch. An `if` within the condition has names of its own, which end with its
 branch.
+
+### Facts in variables
+
+A variable without `mut` never changes, so it is enough to know what its value says about the lengths. There is no
+other state, and no place where anything has to be merged. `bindings::Fact` is one of these:
+
+| Fact | For | What it contains |
+|---|---|---|
+| `List` | `let tail = &items[1..];` | The `Size`, and how the type has to look |
+| `Length` | `let count = items.len();` | The same `Size` |
+| `Predicate` | `let is_empty = count == 0;` | The number of a `Condition` in a table of the function |
+
+`Bindings` finds the innermost name with the rules for [results](#which-variable), and each fact has a companion
+variable `__efekt_length_<name>`. Its type is `Length<U>` for a list or a length, and `Length<Fact<7>>` for the
+predicate 7. Every use contains `known(count, __efekt_length_count, claim)` in place of `count`. So as before, the
+compiler confirms what the macro believes about a name. Two predicates never have the same type.
+
+- **A fact begins with its value.** `self.fact` only accepts a few expressions: a name, `len()`, parts, and the
+  conditions of the [cases](#cases-of-the-lengths). Parentheses and a written type `usize` or `bool` make no
+  difference. Everything else has no fact: a calculation, a cast, `min`, a function or a block. There is no
+  arithmetic, and therefore no question of what happens if it overflows.
+- **A fact ends with the name.** A `let` with the same name hides it, also in an inner block, and it is back after the
+  block. If a variable *without* a fact hides one with a fact, the old companion is still visible. Another variable
+  with this name could then find the wrong companion, so it gets no fact (`is_outdated`).
+- **Variables that can change have none.** That means `mut`, `ref`, a `let` without a value, `#[cfg]`, and patterns
+  other than a single name.
+
+**A stored condition is not evaluated again.** `let go = !ids.is_empty() && read(id).await.is_ok();` is described
+where it is, with its short circuit. The fact that remains is `Condition::about_lengths`: the same condition, in which
+everything that is not about a length is `unknown`. `go` is then `1 <= n && unknown`, which has no steps and no
+operations. So a use of `go` never counts an effect again. `unknown` stands for both answers, and two uses of `go`
+can have different ones. That adds ways that do not exist, but removes none.
+
+### Patterns for slices and lengths
+
+`patterns::Lengths` is a set of lengths, as intervals. `Subject::matched` returns two sets for each pattern:
+
+| Pattern | `possible` | `certain` |
+|---|---|---|
+| `[]` | 0 | 0 |
+| `[first, .., last]` | 2 and more | 2 and more |
+| `[0, rest @ ..]` | 1 and more | none |
+| `1 \| 3..=5` | 1, 3, 4, 5 | the same |
+| `[first, ..] if first.is_new()` | 1 and more | none |
+| `LIMIT`, and everything unknown | all | none |
+
+A value whose length is not `possible` does not match. One whose length is `certain` does, whatever the elements
+are. In between, both can happen. So the condition of an arm is `certain || (possible && unknown)`. A `match` is the
+same as `if` and `else if` with these conditions, in the order of the arms. What one arm takes for certain is
+impossible in those after it, and nothing else is. That a guard or an element has failed is not used for anything.
+After the last arm, the function does not go on, because the compiler has checked that the arms are complete.
+
+- **Names can be constants.** In `[first, ..]`, `first` is a variable or a constant. If a set relies on a variable,
+  `prove_names` adds `let first @ _ = ();` to the generated code, which is an error for a constant.
+- **Literals have to fit.** `70_000..` is not that number where `usize` has 16 bits, if a crate allows
+  `overflowing_literals`. So greater literals than `u16::MAX` are compared with `usize::MAX` at compile time.
+- **Names for the rest.** `rest @ ..` in `[_, rest @ .., _]` is the part `1..n - 1`, with a fact like any other part.
+  Names of single elements hide other facts.
+- **Left out.** A `match` with a `#[cfg]` on one of its arms, and arrays and vectors themselves, for which the patterns
+  have another meaning. `items.as_slice()` of a vector is a slice.
+
+### Iterators with adapters
+
+In `for id in items.iter().skip(10).take(20)`, a `Window` describes the elements that the loop visits: those from the
+position `a` on, and at most `b` of them. It follows the methods in the order in which the iterator applies them:
+
+| Method | `a` | `b` |
+|---|---|---|
+| None | 0 | no limit |
+| `take(k)` | stays | `min(b, k)` |
+| `skip(k)` | `a + k` | `b - k`, or 0 |
+| `enumerate()`, `rev()` | stays | stays |
+| `filter(…)`, `filter_map(…)` | stays | stays, but the loop can visit fewer |
+
+`rev` changes which elements these are, but not their number. For a slice with `n` elements, the number is
+`min(max(n - a, 0), b)`. This is no linear number, but it is one in each [case](#cases-of-the-lengths) if the lengths
+are cut at `a` and `a + b`: 0, then `n - a`, then `b`. If the loop can end after an operation, `a + 1` is a cut as
+well. So `take(10)` and `skip(10)` have the same cut, and the sum of both loops is `n` in each case. A large literal
+is one cut more, and not a million cases.
+
+Lengths between two cuts can be a single case, as from 0 to 9. The number there is `n`. If the contract then says
+`at_most(10)`, the compiler would have to know that `n` is less than 10, and rejects it. That only concerns contracts
+with another number that contains a length.
+
+**How the methods are checked.** The macro sees the name `take`, which could belong to anything. It never replaces a
+call, because `Iterator::take(iterator, 10)` would be another program if `take` is another method. Instead, it adds
+closures next to the call, which never run:
+
+```rust,ignore
+for id in adapted(
+    known(items, __efekt_length_items, claim).iter(),
+    |iterator| { use ::core::iter::Iterator as _; iterator.skip(0).take(0) },
+    |witness| witness.skip(0).take(0),
+).skip(10).take(20)
+```
+
+1. **No own methods.** `adapted` requires that the iterator at the beginning is `Standard`, a list of types of the
+   standard library without such methods. Each adapter is one as well.
+2. **No other trait by value.** If a trait in scope has a `take(self, …)` for this iterator, it is as good as the one
+   of `Iterator`, which the first closure brings into scope. The compiler then reports that there are two.
+3. **No other trait by reference.** A `take(&self, …)` only wins if `Iterator` is not in scope, for example with
+   `#![no_implicit_prelude]`. The second closure contains a `Witness`, for which the result has to be an adapter of the
+   witness. Nothing else has a method that returns one.
+
+If the length of a slice decides, a chain that cannot be confirmed is an error. For every other iterator, `limited`
+selects between two methods with the same name: one for `Standard`, which returns the limit `k` of `take(k)`, and one
+for everything else, which returns `Unknown`. So an own iterator with an own `take` compiles, and has no limit.
+
+`size_hint` and `ExactSizeIterator` are safe traits that can say anything. Nothing here uses them. Neither
+does the closure of a `filter` matter: the lower limit is 0.
 
 ### Which slice
 
@@ -669,22 +781,31 @@ compiler. The contracts of 200 functions add this many million instructions to `
 | `if !ids.is_empty()` with one operation | 2 | 2,782 |
 | A loop that ends after an operation | 2 | 4,194 |
 | `split_first`, an operation, and a loop over the others | 2 | 5,662 |
+| A length and a condition in variables, with one operation | 2 | 3,656 |
+| `match` with `[]` and `[head, tail @ ..]`, an operation, and a loop over the others | 2 | 5,560 |
+| `ids.iter().take(10)` and `at_most(10)` | 1 | 3,384 |
+| Two loops with `take(10)` and `skip(10)`, `exactly(ids.len())` | 2 | 5,847 |
 
-For contracts that need no cases, the number is the same as before within 2 percent.
+For contracts that need no cases, the number is the same as before within 2 percent. Functions that use no variables,
+patterns or adapters for their lengths pay less than 0.3 percent for them. A function that already stored a condition
+takes 14 percent more than when nobody knew what the variable means.
 
 ### What is not known about lengths
 
 These could be supported, and count as unknown today:
 
-- Lengths in variables, such as `let count = items.len();`, and results such as `let is_empty = …;`.
-- `match items.len() { … }`, and patterns for slices such as `[first, .., last]`.
-- The guards of a `match`. They can be evaluated more than once, and the next arm can be the one that runs.
-- Constants in place of literals: `&items[..LIMIT]`. The macro needs the number to find the cases.
+- Calculations such as `items.len() - 1` and `count / 2`, and casts. Integers can overflow, and division is not linear.
+- Variables with `mut`, and results that depend on a loop.
+- The guards of a `match`. They can be evaluated more than once, and the next arm can be the one that runs. A name
+  from a pattern also says nothing within its own guard, or within the rest of a condition with `&&`.
+- Constants in place of literals: `&items[..LIMIT]` and `take(LIMIT)`. The macro needs the number to find the cases.
 - `items.first().is_some()` and `matches!(items.first(), Some(_))`.
+- `a & b`, `a | b` and `match is_empty { true => …, false => … }` for conditions.
 - `(&items).first()`, if `items` is a slice already. It is supported for arrays and vectors.
-- `items.iter().skip(1)` and `take(1)`.
-- `exactly(items.len() - 1)` in a contract. It has no meaning for an empty slice, and with
-  `saturating_sub` callers would need cases as well.
+- Patterns for an array or a vector itself.
+- Iterators in variables, and all other methods: `map`, `chain`, `zip`, `step_by`, `chunks` and `by_ref`.
+- `exactly(items.len() - 1)` and `at_most(min(items.len(), 10))` in a contract. The first one has no meaning for an
+  empty slice, and with `min` or `saturating_sub` callers would need cases as well.
 - Two lengths that depend on each other, as in `left.len() <= right.len()`. This is what the cases are not made
   for, because there would have to be a symbol that both of them share.
 
@@ -951,6 +1072,9 @@ relate to that:
 | `check_grade` | Checked | The grade of the effect has to respect the contract. `Depends` is not accepted as a contract |
 | Calls with slices | Checked | See [What callers know](#what-callers-know) |
 | Conditions about lengths, parts of slices | Checked | See [Which slice](#which-slice), and [Arrays and vectors](#arrays-and-vectors) for the methods. That the standard library does what it says is taken for granted |
+| Lengths and conditions in variables, patterns | Checked | See [Facts in variables](#facts-in-variables) and [Patterns](#patterns-for-slices-and-lengths) |
+| `take`, `skip`, `enumerate`, `rev` | Checked | See [Iterators with adapters](#iterators-with-adapters) |
+| `filter`, `filter_map` | Approximated | The lower limit is 0 |
 | Combinators, `provide_to`, other arguments than slices | Approximated | Lengths can be any number |
 | Loops over slices within each other, `while`, other iterators | Approximated | No upper limit |
 | Where ways meet | Approximated | The range contains all of them |
@@ -960,7 +1084,7 @@ relate to that:
 | `Linear`, `Each` in a signature | Checked | Like every grade. A label without `Depends` stands for any number |
 | `Planned`, `Computation` for an own type | Rejected | The field of `Effect` is private, so there is no effect of that type |
 | `grade!` and `#[emits]` with a length | Rejected | Errors of the macros |
-| `__private::Length`, `Slot`, `Checked`, `called`, `graded`, `depending`, `known`, `SliceMethods` | Internal | The generated code needs them |
+| `__private::Length`, `Slot`, `Checked`, `called`, `graded`, `depending`, `known`, `fact`, `adapted`, `limited`, `SliceMethods` | Internal | The generated code needs them |
 | `Operation::__new`, `Tracked::__new`, `__efekt_track` | Internal | The same |
 
 **Why the internal part is not sealed.** The macros expand in the crate of the user, so the compiler cannot

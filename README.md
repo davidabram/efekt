@@ -653,13 +653,14 @@ These are the loops whose iterations it knows:
 | `for id in 0..BATCH`, `1..=limits::MAX`, `0..u8::MAX` | The value of the constant, in any crate            |
 | `for id in [1, 2, 3]`                                 | The number of elements                             |
 | `for id in ids`, `ids.iter()`, `0..ids.len()`         | `ids.len()`, if [the contract depends on a length](#count-once-for-each-element) |
+| `for id in ids.iter().take(10)`                       | [At most 10](#visit-only-some-of-the-elements), whatever the contract depends on |
 
 The compiler evaluates the constants, so they can be as complex as you like. A range with constants has
 to contain at least one literal, like the `0` in `0..BATCH`. More than 10,000,000,000 iterations count
 as unknown.
 
 All others can have any number of iterations: `while`, `loop`, and `for` with another variable, a generic
-parameter, a function call, or an iterator such as `(0..4).rev()`. An operation in
+parameter, a function call, or an iterator of an own type. An operation in
 such a loop needs `unlimited` or `at_least(N)`, unless the loop ends right after it:
 
 ```rust
@@ -893,8 +894,11 @@ async fn read_first_again(ids: &[u64]) -> Result<(), String> {
 | The compiler uses | As long as |
 | --- | --- |
 | `ids.is_empty()`, and `ids.len()` with `==`, `!=`, `<`, `<=`, `>` or `>=` | the other side is a literal |
-| `!`, `&&` and `\|\|` of them, in `if` and `while` | they are in the condition itself |
+| `!`, `&&` and `\|\|` of them, in `if` and `while` | |
+| `let count = ids.len();`, `let is_empty = ids.is_empty();`, and other names for these variables | [the variable is not `mut`](#store-what-the-function-finds-out) |
 | `if let`, `let … else`, `while let` and `match` with `ids.first()`, `ids.last()`, `ids.get(2)`, `ids.split_first()` and `ids.split_last()` | the patterns are `Some(…)`, `None`, `_` or a name |
+| The same with `ids` itself, and patterns such as `[]`, `[first]`, `[head, tail @ ..]` and `[first, .., last]` | [see below](#match-on-a-slice-or-its-length) |
+| `match ids.len()` with `0`, `1 \| 2`, `3..=5`, `6..9`, `9..`, `_` or a name | the limits are literals |
 | `ids[2]`, and `ids.split_at(2)`, which panic without enough elements | the position is a literal |
 | `&ids[..]`, `&ids[1..]`, `&ids[..3]`, `&ids[1..3]` and `&ids[..=2]` | the limits are literals |
 
@@ -911,6 +915,114 @@ async fn read_first_again(ids: &[u64]) -> Result<(), String> {
 - **Messages.** They say for which lengths the contract is wrong. `ids_len_is_0` is the case of an empty
   slice, and `Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>` is the length of all others: one, and
   `ids.len() - 1` more. If a contract is wrong for several lengths, there is an error for each of them.
+
+##### Store what the function finds out
+
+A variable keeps its meaning. The compiler follows `let` with a single name, also through blocks, shadowing and
+other names:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(ids.len()))]
+async fn read_first_if(ids: &[u64], is_allowed: bool) -> Result<Option<u64>, String> {
+    let count = ids.len();
+    let can_read = count > 0 && is_allowed;
+    if can_read {
+        return env.database().read(ids[0]).await.map(Some);
+    }
+    Ok(None)
+}
+```
+
+- **Evaluated once.** An effect in `let is_found = !ids.is_empty() && env.database().read(ids[0]).await.is_ok();`
+  occurs there, and never again where `is_found` is used. The variable then only says something about the length:
+  if it is true, there is an element. Whether the operation has succeeded is not known later.
+- **Nothing is calculated.** `ids.len() - 1`, `count / 2`, `count as u32` and `count.min(3)` can be any number,
+  because integers can overflow. For the rest of a slice, use `&ids[1..]` or a pattern, and its `len()`.
+- **Everything else is unknown.** That includes variables with `mut` or `ref`, those that get their value later,
+  patterns such as `let (count, _) = …;`, and variables below a `#[cfg]`.
+
+##### Match on a slice or its length
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(ids.len()))]
+async fn read_ends_first(ids: &[u64]) -> Result<(), String> {
+    match ids {
+        [] => {}
+        [only] => {
+            let _ = env.database().read(*only).await;
+        }
+        [first, others @ .., last] => {
+            let _ = env.database().read(*first).await;
+            let _ = env.database().read(*last).await;
+            for id in others {
+                let _ = env.database().read(*id).await;
+            }
+        }
+    }
+    Ok(())
+}
+```
+
+- **In order.** An arm is for the lengths that no arm before it has taken.
+- **Elements can decide.** `[0, rest @ ..]` only matches some of the slices with an element. So the next arm can be
+  for every length, including those. The same is true for an arm with a guard.
+- **Names of constants** in a pattern are no variables. `[FIRST, ..]` counts like `[0, ..]`, and a constant as a
+  length can be any number.
+
+##### Visit only some of the elements
+
+`take`, `skip`, `enumerate`, `rev`, `filter` and `filter_map` of the standard library can follow `ids.iter()`, a range
+or any other iterator, in any order:
+
+```rust
+# use efekt::{effect, service};
+# pub struct Read;
+# #[service]
+# pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+/// The contract does not depend on a length. `take` is enough for an upper limit.
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(10))]
+async fn read_second_page(ids: &[u64]) -> Result<(), String> {
+    for (_, id) in ids.iter().enumerate().skip(10).take(10) {
+        env.database().read(*id).await?;
+    }
+    Ok(())
+}
+
+/// Together, both loops visit each element once.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(ids.len()))]
+async fn read_latest_last(ids: &[u64]) -> Result<(), String> {
+    for id in ids.iter().take(10) {
+        let _ = env.database().read(*id).await;
+    }
+    for id in ids.iter().skip(10).rev() {
+        let _ = env.database().read(*id).await;
+    }
+    Ok(())
+}
+```
+
+- **Numbers are literals**, as in `take(10)`. With a variable or a constant, `take` has no known limit.
+- **`filter` and `filter_map`** can leave out every element. So they only keep the upper limit.
+- **Methods have to be those of `Iterator`.** If a method with the name `take` belongs to an own type or trait, its
+  loop has no limit, or the compiler reports an error. The loop itself always runs as written.
+- **No other methods.** After `map`, `chain`, `step_by`, `zip` or `by_ref`, the number of elements is unknown, unless
+  a `take` comes later.
 
 **Unknown effects.** A function without `#[effects]` works as before, and nothing is known about it.
 This is not the same as `#[effects()]`, which allows no effects. A function with a contract cannot
@@ -1074,10 +1186,13 @@ Some correct contracts are rejected as well, because the compiler only sees the 
   if the loop is within another loop.
 - A number can only depend on [the lengths of slices](#count-once-for-each-element), and on those of arrays and
   vectors. In `type Ids = Vec<u64>;` and `&&[u64]`, the compiler does not recognize them.
-- What a function finds out about a length only counts [where it asks for it](#ask-for-the-length). Once the
-  result or the length is in a variable, as in `let count = ids.len();`, it is lost. The same is true for
-  `match ids.len() { … }`, the guards of a `match`, patterns such as `[first, ..]`, `ids.first().is_some()`, a
-  constant in place of the literal, and `ids.iter().skip(1)`.
+- What a function finds out about a length is lost in [a calculation or a variable that can
+  change](#store-what-the-function-finds-out). The same is true for the guards of a `match`, `ids.first().is_some()`,
+  a constant in place of a literal, `&` and `|` between conditions, a `match` for a `bool`, and for patterns if the
+  parameter is an array and not a slice.
+- If the numbers of a contract have no length, as in `at_most(10)`, only `take` limits a loop over a slice.
+  If another number of the same contract has one, the compiler compares `at_most(10)` with the length as well. It
+  can then reject `take(10)`, because it treats the lengths from 0 to 9 as one.
 - If a function compares many lengths with many numbers, there are too many cases. The compiler considers 12 of
   them, and then does without some of the comparisons.
 - An array or a vector can have methods of a trait in scope, and those come before the ones of its slice. If one

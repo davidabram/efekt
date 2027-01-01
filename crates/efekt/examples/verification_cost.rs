@@ -334,6 +334,58 @@ pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
 ",
     },
     Workload {
+        group: "Dataflow",
+        name: "stored condition",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = at_most(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    let count = ids.len();
+    let has_ids = count > 0;
+    if has_ids { env.store().read(ids[0]).await?; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Dataflow",
+        name: "slice pattern",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = at_most(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    let [first, rest @ ..] = ids else { return Ok(()); };
+    env.store().read(*first).await?;
+    library::read_all(rest).await
+}
+",
+    },
+    Workload {
+        group: "Iterators",
+        name: "take",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = at_most(10))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().take(10) { env.store().read(*id).await?; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Iterators",
+        name: "take and skip",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len()))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().take(10) { let _ = env.store().read(*id).await; }
+    for id in ids.iter().skip(10) { let _ = env.store().read(*id).await; }
+    Ok(())
+}
+",
+    },
+    Workload {
         group: "Large coefficient",
         name: "1_000_000",
         shared: "",
