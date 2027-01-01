@@ -61,6 +61,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.pass("tests/ui/graded_lifetime_forms.rs");
     cases.pass("tests/ui/graded_loop_forms.rs");
     cases.pass("tests/ui/graded_outcome_forms.rs");
+    cases.compile_fail("tests/ui/graded_adapter_names.rs");
     cases.compile_fail("tests/ui/graded_ambiguous_label.rs");
     cases.compile_fail("tests/ui/graded_ambiguous_lifetimes.rs");
     cases.compile_fail("tests/ui/graded_budget_exceeded.rs");
@@ -77,6 +78,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_overflowing_literals.rs");
     cases.compile_fail("tests/ui/graded_own_computation.rs");
     cases.compile_fail("tests/ui/graded_reserved_names.rs");
+    cases.compile_fail("tests/ui/graded_pattern_names.rs");
     cases.compile_fail("tests/ui/graded_stored_outcomes.rs");
     cases.compile_fail("tests/ui/graded_stored_paths.rs");
     cases.compile_fail("tests/ui/graded_symbolic_counts.rs");
@@ -105,11 +107,14 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_flat_outcomes.rs");
     cases.compile_fail("tests/ui/graded_outcome_names.rs");
     cases.compile_fail("tests/ui/graded_stored_names.rs");
+    cases.compile_fail("tests/ui/graded_adapters.rs");
+    cases.compile_fail("tests/ui/graded_dataflow.rs");
     cases.compile_fail("tests/ui/graded_invalid_number.rs");
     cases.compile_fail("tests/ui/graded_labels.rs");
     cases.compile_fail("tests/ui/graded_length_cases.rs");
     cases.compile_fail("tests/ui/graded_length_evidence.rs");
     cases.compile_fail("tests/ui/graded_lengths.rs");
+    cases.compile_fail("tests/ui/graded_patterns.rs");
 }
 
 #[test]

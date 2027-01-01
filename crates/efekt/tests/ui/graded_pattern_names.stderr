@@ -1,0 +1,17 @@
+error[E0530]: let bindings cannot shadow constants
+  --> tests/ui/graded_pattern_names.rs:22:10
+   |
+14 | const first: u64 = 7;
+   | --------------------- the constant `first` is defined here
+...
+22 |         [first, ..] => {
+   |          ^^^^^ cannot be named the same as a constant
+
+error[E0530]: let bindings cannot shadow constants
+  --> tests/ui/graded_pattern_names.rs:38:9
+   |
+15 | const count: usize = 3;
+   | ----------------------- the constant `count` is defined here
+...
+38 |         count => {
+   |         ^^^^^ cannot be named the same as a constant

@@ -1,0 +1,398 @@
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>`, but may occur any number of times
+  --> tests/ui/graded_dataflow.rs:30:17
+   |
+30 |         let _ = env.store().read(&ids[index]).await;
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
+   |
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>`, but occurs between `Times<0>` and `WithoutLimit`
+  --> tests/ui/graded_dataflow.rs:32:5
+   |
+32 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<another_length::ids_len, Times<1>, Each<another_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>`, but may occur any number of times
+  --> tests/ui/graded_dataflow.rs:44:17
+   |
+44 |         let _ = env.store().read(&ids[index]).await;
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
+   |
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>`, but occurs between `Times<0>` and `WithoutLimit`
+  --> tests/ui/graded_dataflow.rs:46:5
+   |
+46 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<changed_length::ids_len, Times<1>, Each<changed_length::others_len, Times<0>>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>`, but may occur any number of times
+  --> tests/ui/graded_dataflow.rs:56:17
+   |
+56 |         let _ = env.store().read(&ids[index]).await;
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<late_length::ids_len, Times<1>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
+   |
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `WithoutLimit`
+  --> tests/ui/graded_dataflow.rs:58:5
+   |
+58 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<late_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>`, but may occur any number of times
+  --> tests/ui/graded_dataflow.rs:67:17
+   |
+67 |         let _ = env.store().read(&ids[index]).await;
+   |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>>`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
+   |
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `WithoutLimit`
+  --> tests/ui/graded_dataflow.rs:69:5
+   |
+69 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<calculated_length::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>`
+  --> tests/ui/graded_dataflow.rs:81:5
+   |
+81 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<changed_condition::ids_len, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<negated_twice::ids_len_minus_1, Times<1>>>>`, but occurs between `Times<0>` and `Times<0>`
+  --> tests/ui/graded_dataflow.rs:93:5
+   |
+93 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<negated_twice::ids_len_minus_1, Times<1>>>>, Times<0>, Times<0>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<negated_twice::ids_len_minus_1, Times<1>>>>, Times<0>, Times<0>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<ids_len_is_1, Times<0>>>>`, but occurs between `Times<0>` and `Times<0>`
+   --> tests/ui/graded_dataflow.rs:105:5
+    |
+105 |     Ok(())
+    |     ^^^^^^ the function can end here
+    |
+    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<ids_len_is_1, Times<0>>>>, Times<0>, Times<0>>` is not implemented for `grade::count::Greater`
+    = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<ids_len_is_1, Times<0>>>>, Times<0>, Times<0>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+   --> src/grade/flow.rs
+    |
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+    |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>>`, but occurs between `Times<0>` and `Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>`
+   --> tests/ui/graded_dataflow.rs:116:5
+    |
+116 |     Ok(())
+    |     ^^^^^^ the function can end here
+    |
+    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>>, Times<0>, Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>>` is not implemented for `grade::count::Greater`
+    = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>>, Times<0>, Linear<Times<1>, Each<half_known::ids_len_minus_1, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+   --> src/grade/flow.rs
+    |
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+    |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Linear<Times<1>, Each<evaluated_before::ids_len_minus_1, Times<1>>>>`, but may occur `Times<2>`
+   --> tests/ui/graded_dataflow.rs:125:17
+    |
+125 |         let _ = env.store().read(&ids[0]).await;
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
+    |
+    = help: the trait `grade::flow::AllowedBy<Read, AtMost<Linear<Times<1>, Each<evaluated_before::ids_len_minus_1, Times<1>>>>, Times<2>>` is not implemented for `grade::linear::Unordered`
+    = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `Times<2>` to implement `grade::flow::Within<Read, AtMost<Linear<Times<1>, Each<evaluated_before::ids_len_minus_1, Times<1>>>>>`
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<evaluated_before::ids_len_minus_1, Times<1>>>>, Times<2>, Times<2>>, ()), (grade::flow::Here, ())>`
+    = note: required for `(grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<evaluated_before::ids_len_minus_1, Times<1>>>>, Times<2>, Times<2>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend`
+   --> src/grade/flow.rs
+    |
+    | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
+...
+    |     G::Output: Allows<G, I>,
+    |                ^^^^^^^^^^^^ required by this bound in `spend`
+
+error[E0277]: effect budget exceeded: `Read` is declared as `Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>`, but may occur `Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>`
+   --> tests/ui/graded_dataflow.rs:137:21
+    |
+137 |             let _ = read_all(&ids[..]).await;
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
+    |
+    = help: the trait `grade::flow::AllowedBy<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>` is not implemented for `grade::count::Greater`
+    = note: an operation in a loop counts for every iteration
+help: the following other types implement trait `grade::flow::AllowedBy<L, B, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>>`
+    = note: required for `(Occurs<Read, Between<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>, ()), (grade::flow::Here, ())>`
+    = note: 1 redundant requirement hidden
+    = note: required for `grade::arguments::Applied<(efekt::__private::Exact<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, ()), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>, ()), ((grade::flow::Here, ()),)>`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>, ())` to implement `grade::flow::Allows<grade::arguments::Applied<(efekt::__private::Exact<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, ()), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>, ((grade::flow::Here, ()),)>`
+note: required by a bound in `efekt::__private::spend`
+   --> src/grade/flow.rs
+    |
+    | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
+...
+    |     G::Output: Allows<G, I>,
+    |                ^^^^^^^^^^^^ required by this bound in `spend`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>`
+   --> tests/ui/graded_dataflow.rs:140:30
+    |
+140 |     if n > 0 { Ok(()) } else { Err(String::new()) }
+    |                              ^^^^^^^^^^^^^^^^^^^^^^ the function can end here
+    |
+    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>` is not implemented for `grade::count::Greater`
+    = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<inner_name::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<inner_name::ids_len, Times<2>>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+   --> src/grade/flow.rs
+    |
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+    |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>`
+   --> tests/ui/graded_dataflow.rs:155:13
+    |
+143 | macro_rules! with_name {
+...
+155 |             Ok(())
+    |             ^^^^^^ the function can end here
+...
+160 | with_name!(some);
+    | ---------------- in this macro invocation
+    |
+    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>>` is not implemented for `grade::count::Greater`
+    = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+    |
+    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>>, Times<0>, Linear<Times<0>, Each<name_of_a_macro::ids_len, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+   --> src/grade/flow.rs
+    |
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+    |                   ^^^^^^ required by this bound in `can_end`

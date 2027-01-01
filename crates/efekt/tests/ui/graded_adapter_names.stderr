@@ -1,0 +1,110 @@
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_adapter_names.rs:28:30
+   |
+28 |         for id in ids.iter().take(10) {
+   |                              ^^^^ multiple `take` found
+   |
+note: candidate #1 is defined in an impl of the trait `Twice` for the type `I`
+  --> tests/ui/graded_adapter_names.rs:17:9
+   |
+17 |         fn take(self, count: usize) -> std::iter::Take<Self> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: candidate #2 is defined in an impl of the trait `Iterator` for the type `std::slice::Iter<'a, T>`
+help: disambiguate the method for candidate #1
+   |
+24 -     #[effect]
+25 - #[requires(Store)]
+26 -     #[effects(Read = at_most(10))]
+27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+28 -         for id in ids.iter().take(10) {
+24 +     Twice::take(ids, #[effect]).iter().take(10) {
+   |
+help: disambiguate the method for candidate #2
+   |
+24 -     #[effect]
+25 - #[requires(Store)]
+26 -     #[effects(Read = at_most(10))]
+27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+28 -         for id in ids.iter().take(10) {
+24 +     Iterator::take(ids, #[effect]).iter().take(10) {
+   |
+
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_adapter_names.rs:28:30
+   |
+28 |         for id in ids.iter().take(10) {
+   |                              ^^^^ multiple `take` found
+   |
+note: candidate #1 is defined in an impl of the trait `Twice` for the type `I`
+  --> tests/ui/graded_adapter_names.rs:17:9
+   |
+17 |         fn take(self, count: usize) -> std::iter::Take<Self> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: candidate #2 is defined in an impl of the trait `Iterator` for the type `grade::adapters::Witness`
+help: disambiguate the method for candidate #1
+   |
+24 -     #[effect]
+25 - #[requires(Store)]
+26 -     #[effects(Read = at_most(10))]
+27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+28 -         for id in ids.iter().take(10) {
+24 +     Twice::take(ids, #[effect]).iter().take(10) {
+   |
+help: disambiguate the method for candidate #2
+   |
+24 -     #[effect]
+25 - #[requires(Store)]
+26 -     #[effects(Read = at_most(10))]
+27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+28 -         for id in ids.iter().take(10) {
+24 +     Iterator::take(ids, #[effect]).iter().take(10) {
+   |
+
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_adapter_names.rs:28:30
+   |
+28 |         for id in ids.iter().take(10) {
+   |                              ^^^^ multiple `take` found
+   |
+note: candidate #1 is defined in an impl of the trait `Twice` for the type `I`
+  --> tests/ui/graded_adapter_names.rs:17:9
+   |
+17 |         fn take(self, count: usize) -> std::iter::Take<Self> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: candidate #2 is defined in an impl of the trait `Iterator` for the type `std::slice::Iter<'a, T>`
+help: disambiguate the method for candidate #1
+   |
+28 -         for id in ids.iter().take(10) {
+28 +         for id in Twice::take(ids, 10).iter().take(10) {
+   |
+help: disambiguate the method for candidate #2
+   |
+28 -         for id in ids.iter().take(10) {
+28 +         for id in Iterator::take(ids, 10).iter().take(10) {
+   |
+
+error[E0277]: these methods are not those of `core::iter::Iterator`
+  --> tests/ui/graded_adapter_names.rs:57:19
+   |
+53 |     #[effect]
+   |     --------- in this attribute macro expansion
+...
+57 |         for id in ids.iter().skip(1) {
+   |                   ^^^ the contract depends on how many elements this iterator visits
+   |
+   = help: the trait `grade::adapters::Found` is not implemented for `std::slice::Iter<'_, u64>`
+   = help: the following other types implement trait `grade::adapters::Found`:
+             Enumerate<I>
+             Filter<I, F>
+             FilterMap<I, F>
+             Rev<I>
+             Skip<I>
+             grade::adapters::Missing
+             grade::adapters::Witness
+             std::iter::Take<I>
+note: required by a bound in `efekt::__private::adapted`
+  --> src/grade/adapters.rs
+   |
+   | pub fn adapted<I: Standard, O, W: Found>(
+   |                                   ^^^^^ required by this bound in `adapted`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
