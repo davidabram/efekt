@@ -484,6 +484,7 @@ impl Tracer {
             return None;
         }
         let condition = comparison.of_size(measured.size);
+        self.prove_literal(comparison.number);
         self.slices.needs_cases |= matches!(measured.size, Size::Constant(_));
         self.expression(expression);
         self.verify(expression, &measured);
@@ -516,6 +517,7 @@ impl Tracer {
 
     /// Describes such a method call. The condition tells whether it returns something.
     pub fn presence(&mut self, call: &mut Expr, slice: &Measured, required: u64) -> Condition {
+        self.prove_literal(required);
         self.slices.needs_cases |= matches!(slice.size, Size::Constant(_));
         let steps = self.part(|tracer| tracer.expression(call));
         self.verify(call, slice);
@@ -542,6 +544,7 @@ impl Tracer {
         self.expression(&mut call.receiver);
         self.expressions(&mut call.args);
         if let Some((slice, required)) = access {
+            self.prove_literal(required);
             self.verify(expression, &slice);
             self.need(slice.size, required);
         }
@@ -638,6 +641,7 @@ impl Tracer {
         let Some((bounds, measured)) = bounds.zip(whole) else {
             return;
         };
+        self.prove_literal(bounds.required);
         self.verify(&mut index.index, &measured);
         self.need(measured.size, bounds.required);
     }

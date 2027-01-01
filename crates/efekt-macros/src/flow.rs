@@ -1914,6 +1914,33 @@ mod tests {
         })));
     }
 
+    /// Returns the body of a function whose contract depends on the length of `ids`.
+    fn rewritten_slices(mut body: Block) -> String {
+        let contract = parse_quote!(#[effects(Read = exactly(ids.len()))]);
+        let contract = Grade::take_contract(&mut vec![contract]).unwrap().unwrap();
+        let mut signature = parse_quote!(async fn example(ids: &[u64], others: &[u64]));
+        let environment = parse_quote!(env);
+        let symbols = Symbols::of(&mut signature, &contract).unwrap();
+        let symbols = symbols.as_ref();
+        Flow::trace(&mut signature, &environment, &mut body, &contract, symbols).unwrap();
+        compact(body).replace("::efekt::__private::", "")
+    }
+
+    #[test]
+    fn a_literal_that_could_overflow_is_proved() {
+        let is_proved = |body| rewritten_slices(body).contains("usize::MAXasu128>=70000");
+        assert!(is_proved(parse_quote!({
+            if ids.len() >= 70_000 {
+                read(1).await;
+            }
+        })));
+        assert!(!is_proved(parse_quote!({
+            if ids.len() >= 60_000 {
+                read(1).await;
+            }
+        })));
+    }
+
     #[test]
     fn an_iteration_is_described_on_its_own_before_its_loop() {
         let body = parse_quote!({

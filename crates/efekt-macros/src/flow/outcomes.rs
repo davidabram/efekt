@@ -823,6 +823,18 @@ impl Tracer {
         }
     }
 
+    /// Requires that a literal is a possible length, if that is not certain on every target.
+    ///
+    /// A crate can allow `overflowing_literals`. Then `5_000_000_000` would be another number with 32 bits.
+    pub fn prove_literal(&mut self, number: u64) {
+        if number > u16::MAX.into() {
+            let message = format!("{number} is greater than any length on this target");
+            let check = quote!(::core::assert!(usize::MAX as u128 >= #number as u128, #message););
+            self.proofs
+                .add(number.to_string(), &self.conditions, &check);
+        }
+    }
+
     /// Requires that a path is a variant of `Result`.
     ///
     /// The path can lead through an alias that determines the type of the error, so that type is left
