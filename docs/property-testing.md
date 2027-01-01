@@ -13,7 +13,7 @@ ones that fail. The crate is internal: nothing that `efekt` publishes depends on
 | Unit tests | `src/**` | One function does what it should for the examples in the test |
 | Compile-fail tests | `tests/ui` | A program is rejected, with exactly this message |
 | Property-based tests | `algebra`, `services`, `metamorphic`, `lifecycle` | A law holds for many random cases |
-| Differential tests | `differential`, `crates`, `exhaustive`, `flat`, `results`, `stored` | The compiler agrees with an independent model of the program |
+| Differential tests | `differential`, `crates`, `exhaustive`, `flat`, `results`, `slices`, `stored` | The compiler agrees with an independent model of the program |
 | Mutation tests | By hand, see below | The other tests notice a bug |
 | Formal verification | None of this | A statement holds for every program |
 
@@ -38,6 +38,8 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Pairs of equivalent programs | 600 | 6,000 | 60,000 |
 | Programs whose contract is the same for both outcomes | 500 | 4,000 | 40,000 |
 | Programs in two crates | 400 | 4,000 | 40,000 |
+| Programs in two crates with contracts about lengths | 1,000 | 10,000 | 100,000 |
+| Numbers that depend on lengths | 300 | 3,000 | 30,000 |
 | Calls of services | 300 | 3,000 | 30,000 |
 | Sequences of creating, polling and dropping | 500 | 5,000 | 50,000 |
 | Every small program of a certain form | all 40,200 | the same | the same |
@@ -217,6 +219,14 @@ something else, and one in which two variables look the same because of a macro.
   relies on them only if an outcome decides about its effects. The test prints how many contracts are accepted
   in one form only. To run nothing else: `cargo test -p efekt-testing --test flat -- --nocapture`. Before
   outcomes were followed in such functions, 126 of 2,747 right contracts were only accepted with both groups.
+- **`slices`** is about contracts that depend on the lengths of slices. It has a generator and an interpreter
+  of its own in `slices.rs`. Each function takes two slices, and can call one in another crate that uses the
+  same names for other parameters. Names are used again for the same slice, for the other one, for a part of
+  one, and for variables that change. The interpreter runs a function for all pairs of lengths from 0 to 3,
+  with 40 sequences of decisions each. The contract is then wrong by one in a single place, or confuses the
+  two slices. Programs that the compiler accepts also run, and have to do the same as in the interpreter.
+  Another property writes the same number in different ways, and lets a function do that many operations:
+  exactly the contracts that hold for all lengths have to be accepted.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

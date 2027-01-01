@@ -14,6 +14,7 @@ pub mod profile;
 pub mod program;
 pub mod render;
 pub mod search;
+pub mod slices;
 pub mod subject;
 pub mod unroll;
 
