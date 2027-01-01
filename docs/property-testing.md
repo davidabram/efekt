@@ -43,6 +43,7 @@ EFEKT_TESTING_PROFILE=stress cargo test -p efekt-testing
 | Every small grade with its narrowest contracts | all 5,100 | the same | the same |
 | Every small program with two results in variables | one statement in between | two | two |
 | Every small statement in a place that is not always passed | all 500 | the same | the same |
+| Every small condition about two results in a loop | 576 | all 2,304 | the same |
 
 The contracts of random programs are tried in several languages:
 
@@ -67,6 +68,7 @@ right order:
 | `Names` | Use the same names again: in blocks, patterns, arms, loops, macros and as raw identifiers |
 | `Intervening` | Perform other operations before they look at a result |
 | `Loops` | Create and inspect results in loops with jumps |
+| `Combined` | Decide in a loop with `&&` and `\|\|` about results from inside and outside of it |
 | `Invalid` | Change variables: `mut`, assignments, exclusive references, tuples, late values |
 | `Mixed` | Any of these |
 
@@ -79,9 +81,13 @@ HEGEL_SEED=7 EFEKT_TESTING_PROFILE=extended cargo test -p efekt-testing
 
 Add `-- --nocapture` to see how many programs were accepted, rejected and executed.
 
-With 24 cores, `fast` takes about a minute and `extended` nine minutes. `stress` takes about 80 minutes
-if the test binaries run at the same time. It is worth it: of 400,000 programs, a single one once
-showed that a jump counted although `#[cfg]` had removed it.
+With 24 cores, `fast` takes a few minutes and `extended` half an hour. `stress` takes two hours if the
+test binaries run at the same time. It is worth it: of 400,000 programs, a single one once
+showed that a jump counted although `#[cfg]` had removed it. Another time, 8 of 50,000 programs with loops
+showed that the effects of an iteration were lost.
+
+Do not start several of these commands at once. A compilation that takes longer than two minutes counts as a
+failure, which is possible if the computer is busy with the others.
 
 The tests need no network. They write only into the target directory and remove their programs. Hegel's
 database of failures is disabled.
@@ -168,13 +174,14 @@ and contracts, with seed 1:
 | `Locals(Forwarding)` | 2,602 | 82.8 % | 86.0 % |
 | `Locals(Intervening)` | 2,327 | 68.4 % | 74.6 % |
 | `Locals(Pending)` | 1,965 | 37.0 % | 47.0 % |
-| `Locals(Names)` | 2,312 | 42.6 % | 48.1 % |
+| `Locals(Names)` | 2,311 | 42.6 % | 48.1 % |
 | `Locals(Invalid)` | 2,431 | 58.7 % | 61.0 % |
 | `Locals(Loops)` | 1,897 | 25.4 % | 37.1 % |
+| `Locals(Combined)` | 1,626 | 23.9 % | 34.3 % |
 | `Locals(Mixed)` | 2,549 | 35.0 % | 37.5 % |
 
-All of the 54,000 wrong contracts were rejected before and after. 920 more of the right ones are accepted,
-and 28 fewer. Those are 25 programs with a constant like `one` in `Ok(one)`, two in which `Ok` or `Err` means
+All of the 57,000 wrong contracts were rejected before and after. 1,096 more of the right ones are accepted,
+and 36 fewer. Those are 33 programs with a constant like `one` in `Ok(one)`, two in which `Ok` or `Err` means
 something else, and one in which two variables look the same because of a macro.
 
 ## The other properties
@@ -201,7 +208,8 @@ something else, and one in which two variables look the same because of a macro.
   If the narrowest contract is rejected, the program has to belong to one of the forms that are known not
   to be followed. It also puts every small statement into every place that the function passes only on some
   ways: a block that a `break` leaves, a branch, a loop, a removed statement, and the alternative of a
-  `let … else`. Nothing that is known there may count after it, and no effect may get lost.
+  `let … else`. Nothing that is known there may count after it, and no effect may get lost. The last
+  programs are loops that decide with `&&` or `||` about two results, one of them from outside.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.
@@ -220,11 +228,11 @@ of them. What must happen to the decision depends on the change:
 
 | Change | Decision |
 |---|---|
-| Give a variable another name | The same |
+| Give a variable another name | The same. If a macro or a pattern used the name twice, the variable is followed only now, which can also lead to one of the errors about names |
 | `let other = result;` before the first use | The same |
 | `let kept = f().await; kept` instead of `f().await` | The same |
 | Introduce a variable in a block of its own, or in the one around it | The same |
-| `let _ = result.is_ok();` anywhere | The same |
+| `if result.is_ok() { 1 } else { 2 }` right after the variable is introduced | The same, unless `Ok` or `Err` means something else in the value |
 | Parentheses, blocks, labels, the order of `#[requires]` and of effects | The same |
 | List both outcomes although they are equal | Whatever was accepted still is |
 | Take a result apart with `match`, and put it together again | Whatever was accepted still is |
@@ -236,8 +244,13 @@ For example, `clone()` keeps the outcome of a result, but the checker does not f
 
 ## When a test fails
 
-The output contains the first failure, the smallest one that was found, the execution that violates the
-contract, and a line with `reproduce_failure`. The same command fails again in the same way.
+The output contains the number of cases that fail, the first ten of them, the smallest one that was found,
+the execution that violates the contract, and a line with `reproduce_failure`. The same command fails again
+in the same way.
+
+Read all of them. Only one failure is made smaller, and others can have another cause. `stress` once found two
+mistakes in the same test, but showed only the first one. The second one appeared two hours later, when the
+first one was corrected.
 
 1. Find out who is wrong. If the interpreter is, `the_interpreter_agrees_with_compiled_programs`
    usually fails as well.
@@ -268,6 +281,12 @@ Do not skip the last step. A test of the order of operands once passed with a ch
 because its programs were within a loop. That checker did not count iterations, so it rejected all of
 them for that reason alone.
 
+A wrong contract has to be as weak as possible: every bound is `unlimited`, except for one that is wrong by
+one. If the other bounds are exact, they can hide a mistake. `stored` once tried 28,848 contracts of programs
+whose loops lost effects, and the checker accepted none of the wrong ones, because the lost effects also
+violated another bound. With weaker contracts, a quarter of those programs was enough to find 260 that were
+accepted.
+
 ## Mutation tests
 
 Copy the repository, change one rule of the checker in the copy, and point `EFEKT_TESTING_SOURCE` to
@@ -279,7 +298,7 @@ of the commit, so Cargo keeps what it has compiled for the mutation before. Then
 reason, and it looks as if they had detected something. A few copies without a mutation in between show that:
 all tests have to pass for them.
 
-The last time, there were 236 mutations:
+The last complete run was with commit `770fc8c` and 236 mutations:
 
 | Rules for | Mutations | Examples |
 |---|---|---|
@@ -310,3 +329,8 @@ but no test would have noticed them. Now there is a program for each in `graded_
 `graded_stored_names.rs`, `outcomes.rs` or `stored_outcomes.rs`. What only random programs had detected has a
 fixed program, too. One more showed that the generator hardly ever confused the two outcomes of a
 variable, which is why some contracts now do that on purpose.
+
+Later runs of `stress` led to more rules, for which the complete run was not repeated. 25 mutations of these
+rules were tried with the fixed programs only, and all of them are detected. One was not at first, although
+it accepted wrong contracts: a decision counted as one without consequences although its `else` performs an
+operation. Another one showed that a test did not test what its name said.

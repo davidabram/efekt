@@ -815,6 +815,8 @@ Some correct contracts are rejected as well, because the compiler only sees the 
   gets lost in `clone()`, `and_then`, `or_else`, `ok`, `err` and `unwrap_or`, and in a `bool` such as
   `let is_ok = result.is_ok();`. Use `match` or `if result.is_ok()` directly, and bind each result with a
   `let` of its own.
+- A variable from a pattern needs a new name. In `match result { result => … }`, the outcome of the inner
+  `result` is not known, and in `match result { other => … }` it is.
 - `if let Err(Missing) = result { … }` counts as a pattern that might not match, because `Missing` could be
   a constant. If it is a `struct` without fields, use `Err(_)` or `result.is_err()`. A constant whose name
   begins with a lowercase letter, as in `Ok(limit)`, is an error there. Write a path such as `self::limit`.

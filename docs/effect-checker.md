@@ -301,10 +301,28 @@ if no way knows the outcome, but the effects of one of them depend on it, as in
   the outcome of `first`, or the opposite one. If it is not always the same, the ways can still exclude
   combinations, which are recorded as **conflicts**: an error of `other` might rule out a success of
   `first`.
-- A way that is certainly never reached takes no part.
+- A way that is certainly never reached takes no part. But the macro does not always know: whether a place is
+  reached can depend on a `#[cfg]` or on the number of iterations of a loop. So the state of such a place is
+  `Unreachable`, even if it contains no effects because all of them are in pairs. Code that never runs
+  then needs no declaration, whether it stores results or not.
 - A pair must not disappear within a block, loop or `#[cfg]` if something after it still needs the pair.
 - A `break` out of a labeled block, and a loop, continue with the pairs from before. Whatever depends on an
   outcome inside counts for both after it.
+- A statement with a `#[cfg]` is described as a whole if it depends on an outcome, so that its steps know what
+  others in it have found out. After it, nothing that was learned in it is known, because the macro does not
+  know whether the compiler has removed it.
+- An inspection on which nothing depends, as in `if let Err(error) = &result { warn!("{error}"); }`, is left
+  out. Otherwise, it would count as the next use of its result, and a message in the log could decide which
+  outcome receives the effects.
+- A value that decides, as in `if let Ok(_) = …`, is like such a block if several ways lead to its outcome:
+  `if ready { … load().await } else { Err(1) }`. If there is only one, as in `Ok(result?)` or in
+  `{ let other = load().await; other }`, it is a condition like `is_ok()`, and nothing gets lost.
+- A single iteration knows nothing about the results from before the loop. So the ways of a condition like
+  `own.is_err() && before.is_err()` can differ in whether they know `before` at all, and need a new pair
+  where they meet, although the condition itself has no effects. An earlier version forgot that pair. The
+  name of its variables then belonged to a pair from outside of the loop, and the effects of the iteration
+  were lost. Now, no number is used both in an iteration and around the loop, so such a mistake is an error
+  of the compiler. The macro also checks that nothing changes the state without a statement.
 
 ### Which variable
 
@@ -350,6 +368,7 @@ Not followed, although it would be right:
 | `'a: { … break 'a … if result.is_ok() { … } }`, about the effects of the block after it | Those of both outcomes |
 | `matches!(result, Ok(_) if …)` | Either value |
 | A variable that `#[cfg]` might shadow, or a macro might have introduced | Either outcome |
+| `match result { result => … }`, because a pattern has no place for a second companion | Either outcome |
 
 [`limitation_stored_outcomes.rs`](../crates/efekt/tests/ui/limitation_stored_outcomes.rs) contains these
 programs, so that a change of this list is noticed.
