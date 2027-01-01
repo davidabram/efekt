@@ -19,7 +19,7 @@ use syn::{
 };
 
 use super::bindings::{self, Matches, Reliance as Evidence, Stored};
-use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step, Steps};
+use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step};
 use super::{Guards, Place, Tracer, attributes};
 use crate::names;
 
@@ -592,26 +592,19 @@ impl Tracer {
             .take_while(|step| is_forgotten(step))
             .count();
         let forgotten = steps.split_off(steps.len() - length);
-        let condition = match steps.last() {
-            Some(Step {
-                conditions,
-                kind: Kind::If(condition, then, otherwise),
-            }) if conditions.is_empty()
-                && leads_to(then, success)
-                && leads_to(otherwise, failure) =>
-            {
-                condition.clone()
-            }
-            _ => {
-                steps.extend(forgotten);
-                return Condition::Outcome {
-                    success,
-                    failure,
-                    steps,
-                };
-            }
+        let Some((length, condition)) = decision(&steps, success, failure) else {
+            steps.extend(forgotten);
+            return Condition::Outcome {
+                success,
+                failure,
+                steps,
+            };
         };
-        steps.pop();
+        steps.truncate(length);
+        debug_assert!(
+            !steps.iter().any(|step| can_jump(step, [success, failure])),
+            "nothing else must lead to the scopes that the condition replaces",
+        );
         for step in forgotten {
             if let Kind::Forget(results) = step.kind {
                 self.stored.extend(results);
@@ -724,11 +717,43 @@ impl Tracer {
     }
 }
 
-/// Whether nothing happens but a jump to this scope.
-fn leads_to(steps: &Steps, scope: usize) -> bool {
-    matches!(
-        &**steps,
-        [Step { conditions: first, kind: Kind::Jump(jump) }, Step { conditions: second, kind: Kind::Diverge }]
-            if jump.scopes == [scope] && first.is_empty() && second.is_empty()
-    )
+/// The condition for the jump to the first scope, if the steps end with nothing but a decision between
+/// two scopes, and the number of steps before it.
+fn decision(steps: &[Step], success: usize, failure: usize) -> Option<(usize, Condition)> {
+    if let Some((Step { conditions, kind }, others)) = steps.split_last()
+        && let Kind::If(condition, then, otherwise) = kind
+    {
+        let is_direct = conditions.is_empty()
+            && ends_with_jumps(then, &[success]) == Some(0)
+            && ends_with_jumps(otherwise, &[failure]) == Some(0);
+        return is_direct.then(|| (others.len(), condition.clone()));
+    }
+    let endings = [
+        (&[success, failure][..], Condition::unknown()),
+        (&[success], Condition::Known(true)),
+        (&[failure], Condition::Known(false)),
+    ];
+    endings
+        .into_iter()
+        .find_map(|(scopes, condition)| Some((ends_with_jumps(steps, scopes)?, condition)))
+}
+
+/// Whether something in a step jumps to one of these scopes.
+fn can_jump(step: &Step, scopes: [usize; 2]) -> bool {
+    let is_target = |scope: &usize| scopes.contains(scope);
+    let mut parts = step.kind.parts().into_iter().flatten();
+    matches!(&step.kind, Kind::Jump(jump) if jump.scopes.iter().any(is_target))
+        || parts.any(|step| can_jump(step, scopes))
+}
+
+/// The number of steps before the last ones, if those only jump to each of these scopes.
+fn ends_with_jumps(steps: &[Step], scopes: &[usize]) -> Option<usize> {
+    let length = steps.len().checked_sub(scopes.len() + 1)?;
+    let (diverge, jumps) = steps[length..].split_last()?;
+    let is_jump = |(step, scope): (&Step, &usize)| {
+        let is_right = matches!(&step.kind, Kind::Jump(jump) if jump.scopes == [*scope]);
+        is_right && step.conditions.is_empty()
+    };
+    let is_end = matches!(diverge.kind, Kind::Diverge) && diverge.conditions.is_empty();
+    (is_end && jumps.iter().zip(scopes).all(is_jump)).then_some(length)
 }

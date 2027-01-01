@@ -203,4 +203,45 @@ pub async fn repeatedly_decided_otherwise() -> Result<u32, ()> {
     second
 }
 
+/// The value of the condition always succeeds, but only if the function gets there.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(2)))]
+pub async fn decided_by_a_success() -> Result<u32, ()> {
+    let result = load().await;
+    if let Ok(_) = Ok::<u32, ()>(result?) {
+        return result;
+    }
+    extra().await
+}
+
+/// Both outcomes of the value in the block are possible.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(2)), on_err(Read = exactly(2)))]
+pub async fn decided_by_a_block() -> Result<u32, ()> {
+    let first = extra().await;
+    match {
+        let second = extra().await;
+        second
+    } {
+        Ok(_) => first,
+        Err(()) => extra().await,
+    }
+}
+
+/// A variable from a pattern has no known outcome in the statement that introduces it.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(1)), on_err(Read = exactly(1)))]
+pub async fn decided_by_another_name() -> Result<u32, ()> {
+    let first = extra().await;
+    match first {
+        other => match other {
+            Ok(_) => other,
+            Err(()) => extra().await,
+        },
+    }
+}
+
 fn main() {}

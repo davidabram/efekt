@@ -834,6 +834,37 @@ fn a_block_can_decide_with_a_variable_of_its_own() {
     }
 }
 
+#[test]
+fn a_value_can_decide_that_depends_on_a_variable() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        by_a_success {
+            let result = batch().await;
+            if let Ok(_) = Ok::<_, ()>(result?) {}
+            if result.is_err() { save(1).await?; }
+            result
+        }
+        by_an_error {
+            let result = batch().await;
+            match Err::<(), _>(result?) { Ok(()) => return Err(()), Err(_) => {} }
+            if result.is_err() { save(1).await?; }
+            result
+        }
+        by_something_unknown {
+            let result = batch().await;
+            if let Ok(_) = ({ let value = result?; u32::try_from(u64::from(value)) }) {}
+            if result.is_err() { save(1).await?; }
+            result
+        }
+        by_a_method {
+            let result = batch().await;
+            if let Ok(_) = Ok::<_, ()>(result?).map(|sum| sum + 1) {}
+            if result.is_err() { save(1).await?; }
+            result
+        }
+    }
+}
+
 /// A pattern with a constant of this kind is an error if the function relies on it.
 #[test]
 #[allow(non_upper_case_globals, reason = "they look like variables")]
