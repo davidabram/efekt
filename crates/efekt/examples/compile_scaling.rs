@@ -271,6 +271,27 @@ fn pending(count: usize, shape: &Pending) -> String {
     )
 }
 
+/// A function that performs another operation for each one that fails, whose contract is the same for
+/// both outcomes. It looks at each result right after the operation, or after all of them.
+fn recoveries(count: usize, is_pending: bool) -> String {
+    let list = |item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<String>();
+    let create = |index| format!("let r{index} = twice().await; ");
+    let inspect = |index| format!("if r{index}.is_err() {{ let _ = level_0(1).await; }} ");
+    let body = if is_pending {
+        list(&create) + &list(&inspect)
+    } else {
+        list(&|index| create(index) + &inspect(index))
+    };
+    let most = 3 * count;
+    format!(
+        "#[effect] #[requires(Clock)] \
+         #[effects(on_ok(Read = exactly(2)), on_err(Read = between(1, 2)))] \
+         async fn twice() -> Result<u32, ()> {{ level_0(1).await?; level_0(1).await }} \
+         #[effect] #[requires(Clock)] #[effects(Read = at_most({most}))] \
+         async fn pending() -> Result<u32, ()> {{ {body} Ok(1) }}",
+    )
+}
+
 /// Like [`pending`], but each operation has an effect of its own.
 fn pending_labels(count: usize) -> String {
     let mut text = String::new();
@@ -316,7 +337,7 @@ const GRADED: &str = "pub struct Read; type Once = efekt::grade!(Read = exactly(
                       -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Once>> { \
                       load(id).assume_grade() }";
 
-const SHAPES: [Shape; 39] = [
+const SHAPES: [Shape; 41] = [
     Shape {
         name: "async fn",
         prelude: "async fn level_0(app: &App, id: u32) -> Result<u32, ()> { \
@@ -649,6 +670,16 @@ const SHAPES: [Shape; 39] = [
     Shape {
         name: "p. ignored",
         generate: |count| pending(count, &IGNORED),
+        ..PENDING
+    },
+    Shape {
+        name: "recoveries",
+        generate: |count| recoveries(count, false),
+        ..PENDING
+    },
+    Shape {
+        name: "p. recoveries",
+        generate: |count| recoveries(count, true),
         ..PENDING
     },
 ];
