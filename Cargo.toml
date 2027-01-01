@@ -6,6 +6,7 @@ members = [
     "examples/graded-effects/*",
     "examples/outcomes",
     "examples/renamed-dependency",
+    "examples/symbolic-effects/*",
     "examples/user-activation",
 ]
 exclude = ["verification"]
