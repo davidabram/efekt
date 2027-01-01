@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use efekt::{Environment, effect, service};
+use efekt::{Computation, Effect, Environment, effect, service};
 use pollster::block_on;
 
 struct Read;
@@ -315,6 +315,103 @@ async fn aliases<T: Copy + Into<u64>>(items: &[Item], r#type: &[T]) -> Result<u6
 fn another_name_for_a_slice_has_the_same_length() {
     let result = observed!(aliases(&[VALID; 2], &[7_u32, 8, 9]));
     assert_eq!(result, (Ok(24), [5, 0, 0]));
+}
+
+trait Repository {
+    fn load<R: HasDatabase>(
+        _: &[Item],
+        items: &[Item],
+    ) -> Effect<impl Computation<R, Output = (), Error = ()>>;
+}
+
+struct Remote;
+
+impl Remote {
+    #[effect]
+    #[requires(Database)]
+    #[effects(Read = exactly(items.len()))]
+    async fn fetch(_: &[Item], items: &[Item]) -> Result<(), ()> {
+        for item in items {
+            let _ = env.database().read(item).await;
+        }
+        Ok(())
+    }
+}
+
+impl Repository for Remote {
+    #[effect(env = "env: R")]
+    #[requires(Database)]
+    #[effects(Read = exactly(items.len() * 2))]
+    async fn load<R>(others: &[Item], items: &[Item]) -> Result<(), ()> {
+        let _ = Self::fetch(others, items).await;
+        Remote::fetch(others, items).await
+    }
+}
+
+mod exported {
+    pub use super::renamed::copy as duplicate;
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(
+    Read = at_most(first.len() * 2 + last.len() * 4),
+    Write = at_most(last.len() + 1),
+)]
+async fn by_other_paths(first: &[Item], last: &[Item]) -> Result<(), ()> {
+    use exported::duplicate as again;
+
+    let _ = Remote::fetch(last, first).await;
+    let _ = Remote::load(first, last).await;
+    let _ = <Remote as Repository>::load(first, last).await;
+    again(first, 0, last).await
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = at_most(items.len()), Write = at_most(items.len() + 1))]
+async fn same_argument_twice(items: &[Item]) -> Result<(), ()> {
+    exported::duplicate(items, 0, items).await
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(1))]
+async fn read_valid() -> Result<(), ()> {
+    env.database().read(&VALID).await.map(drop)
+}
+
+/// Nothing but the call tells what `L` is.
+fn labeled<L, T>(label: L, operation: T) -> T {
+    drop(label);
+    operation
+}
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(items.len() + 1))]
+async fn through_a_generic_function(items: &[Item]) -> Result<(), ()> {
+    let _ = Remote::fetch(&[], items).await;
+    labeled(items, read_valid()).await
+}
+
+#[test]
+fn other_functions_can_take_slices_as_well() {
+    let result = observed!(through_a_generic_function(&[VALID; 2]));
+    assert_eq!(result, (Ok(()), [3, 0, 0]));
+}
+
+#[test]
+fn the_path_to_a_function_makes_no_difference() {
+    for (first, last) in [(0, 0), (3, 0), (0, 2), (1, 2)] {
+        let call = by_other_paths(&[VALID; 3][..first], &[VALID; 3][..last]);
+        assert_eq!(
+            observed!(call),
+            (Ok(()), [first * 2 + last * 4, last + 1, 0])
+        );
+        let call = same_argument_twice(&[VALID; 3][..last]);
+        assert_eq!(observed!(call), (Ok(()), [last, last + 1, 0]));
+    }
 }
 
 #[effect]

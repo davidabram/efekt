@@ -230,7 +230,7 @@ pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::computation::Checked;
     pub use crate::effect::{graded, suspended};
-    pub use crate::grade::arguments::{Length, Unmeasured, called};
+    pub use crate::grade::arguments::{Length, Unmeasured, called, callee};
     pub use crate::grade::flow::{
         Contained, Slot, after, arrive, begin, can_end, either, leave, plus, start, unreachable,
         within_budget,

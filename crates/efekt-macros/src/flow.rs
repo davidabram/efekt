@@ -30,9 +30,9 @@ use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAwait,
-    ExprBinary, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch, ExprParen,
-    ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Safety,
-    Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
+    ExprBinary, ExprCall, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch,
+    ExprParen, ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard,
+    Safety, Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
 use self::bindings::{Bindings, Position, Reliance, Stored};
@@ -812,9 +812,10 @@ impl Tracer {
         let base = &operation.base;
         let span = Place::of(base).first.resolved_at(Span::call_site());
         *operation.base = match self.arguments(base) {
-            Some((function, lengths)) => {
-                let function = function.to_token_stream();
-                let call = symbols::call(&function, &base.to_token_stream(), &lengths, &slot, span);
+            Some((call, lengths)) => {
+                let callee = names::variable(&format!("callee{}", self.awaits), Span::call_site());
+                let call = symbols::call(call, &lengths, &callee, &slot, span);
+                self.link(&callee);
                 parse_quote!(#call)
             }
             None => parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot)),
@@ -823,11 +824,25 @@ impl Tracer {
         (slot, place)
     }
 
-    /// The function that an operation calls and the lengths of its arguments, if any of them is known.
+    /// Declares a slot for the function of a call in front of the current statement.
+    ///
+    /// It cannot be one of the other slots, because the function can depend on the type of the environment,
+    /// which is borrowed within the future.
+    fn link(&mut self, callee: &Ident) {
+        let conditions = &self.conditions;
+        let statement = parse_quote! {
+            #(#conditions)*
+            #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
+            let #callee = ::efekt::__private::Slot::NEW;
+        };
+        self.insertions.push((self.position.1, statement));
+    }
+
+    /// The call that is an operation and the lengths of its arguments, if any of them is known.
     ///
     /// The function has to be an item. A variable could be a closure with the same parameters that passes
     /// them on in another order, and the types would not tell.
-    fn arguments<'a>(&self, operation: &'a Expr) -> Option<(&'a Expr, Vec<Option<Ident>>)> {
+    fn arguments<'a>(&self, operation: &'a Expr) -> Option<(&'a ExprCall, Vec<Option<Ident>>)> {
         let mut operation = operation;
         while let Expr::Paren(ExprParen { attrs, expr, .. }) = operation
             && attrs.is_empty()
@@ -857,7 +872,7 @@ impl Tracer {
         lengths
             .iter()
             .any(Option::is_some)
-            .then_some((&*call.func, lengths))
+            .then_some((call, lengths))
     }
 
     /// Describes an expression that evaluates each of its parts once.

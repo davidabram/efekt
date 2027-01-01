@@ -12,8 +12,8 @@ use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Error, FnArg, GenericParam, Lifetime, LifetimeParam, ParenthesizedGenericArguments, Pat,
-    PatIdent, PatType, Signature, Type, TypeFnPtr, TypeImplTrait, TypeReference,
+    Error, ExprCall, FnArg, GenericParam, Lifetime, LifetimeParam, ParenthesizedGenericArguments,
+    Pat, PatIdent, PatType, Signature, Type, TypeFnPtr, TypeImplTrait, TypeReference,
 };
 
 use crate::grade::Grade;
@@ -317,11 +317,12 @@ impl VisitMut for NameLifetimes {
 
 /// Calls a function of `efekt` that tells the slot of a call what it means for the arguments.
 ///
-/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known.
+/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known. The
+/// slot `callee` is for the function, and `slot` for its grade.
 pub fn call(
-    function: &TokenStream,
-    operation: &TokenStream,
+    call: &ExprCall,
     lengths: &[Option<Ident>],
+    callee: &Ident,
     slot: &Ident,
     span: Span,
 ) -> TokenStream {
@@ -333,8 +334,13 @@ pub fn call(
         );
         quote!((#length, #rest))
     });
+    let ExprCall { func, args, .. } = call;
+    let function = quote_spanned!(span=> ::efekt::__private::callee(#func, #callee));
+    let mut operation = function;
+    call.paren_token
+        .surround(&mut operation, |tokens| args.to_tokens(tokens));
     quote_spanned! {span=>
-        ::efekt::__private::called::<_, (#(#types,)*), _, _>(#function, #operation, #lengths, #slot)
+        ::efekt::__private::called::<_, (#(#types,)*), _, _>(#callee, #operation, #lengths, #slot)
     }
 }
 

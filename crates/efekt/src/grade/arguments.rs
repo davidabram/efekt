@@ -40,21 +40,30 @@ impl<U> Copy for Length<U> {}
 #[derive(Clone, Copy)]
 pub struct Unmeasured;
 
+/// Returns the function of a call, and tells a slot its type.
+///
+/// So [`called`] is about the function that is called, with the same generic arguments.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "it only exists for its type")]
+pub fn callee<F>(function: F, _: Slot<F>) -> F {
+    function
+}
+
 /// Tells the slot of a call its grade, and returns the operation.
 ///
 /// `lengths` contains a [`Length`] or [`Unmeasured`] for each argument.
 ///
-/// A contract that depends on the arguments states the types of all parameters, and `function` must have
+/// A contract that depends on the arguments states the types of all parameters, and the function must have
 /// exactly these. So it cannot be a function that only returns an effect which it has received, like
 /// `second(users, load_all(orders))`: the type of that effect would have to contain itself.
 ///
 /// A closure could have the same parameters and use them in another order. The macro therefore only calls
-/// this if `function` is the name of an item. An item has to state what it returns, and only the macro
+/// this if the function is the name of an item. An item has to state what it returns, and only the macro
 /// states [`Checked`].
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "it only exists for its type")]
 pub fn called<F, A, O, L>(
-    function: F,
+    function: Slot<F>,
     operation: O,
     lengths: L,
     slot: Slot<<O::Grade as Apply<A, L, O>>::Output>,
