@@ -13,6 +13,7 @@
 //! into calls. [`Expressions`] finds all expressions without that knowledge, so that an expression
 //! that the tracer overlooks is an error as well.
 
+mod adapters;
 mod bindings;
 mod cases;
 mod description;
@@ -41,6 +42,7 @@ use syn::{
     Signature, Stmt, StmtMacro, Token, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
+use self::adapters::Chain;
 use self::bindings::{Bindings, Fact, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
@@ -1431,7 +1433,17 @@ impl Tracer {
             body,
             ..
         } = iteration;
-        let length = self.visited(expr);
+        let chain = Chain::of(expr);
+        let length = self.visited(&chain);
+        let count = iterations::Count::of(chain.base, &self.variables, self.is_unsafe);
+        let count = count.filter(|_| chain.is_empty() || iterations::is_range(chain.base));
+        let count = count.and_then(|count| count.adapted(&chain));
+        let (is_whole, limit) = (chain.is_whole(), chain.window(None).limit);
+        let literal = chain.literal();
+        let window = length
+            .as_ref()
+            .map(|length| chain.window(Some(length.size)));
+        let evidence = chain.evidence();
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
             tracer.with_names(|tracer| {
@@ -1443,13 +1455,18 @@ impl Tracer {
         if body.is_empty() {
             return;
         }
-        let (mut slot, mut size) = (None, None);
-        if let Some(count) = iterations::Count::of(expr, &self.variables, self.is_unsafe) {
+        self.prove_literal(literal);
+        let mut slot = None;
+        let span = Place::of(expr).first.resolved_at(Span::call_site());
+        if let Some((count, window)) = count {
             let slot = slot.insert(self.slot(false));
-            **expr = count.wrap(expr, slot);
+            let base = evidence.base(expr);
+            let iterator = without_parentheses(std::mem::replace(base, Expr::PLACEHOLDER));
+            *base = count.wrap(&iterator, &window, slot);
+            evidence.require(expr, span);
         } else if let Some(length) = length {
-            size = Some(length.size);
-            let span = Place::of(expr).first.resolved_at(Span::call_site());
+            self.slices.needs_cases |= !is_whole;
+            evidence.require(expr, span);
             let iterator = std::mem::replace(&mut **expr, Expr::PLACEHOLDER);
             **expr = if self.slices.is_divided {
                 let iterator = self.known(iterator, &length, span);
@@ -1459,17 +1476,28 @@ impl Tracer {
                 let slot = slot.insert(self.slot(false)).clone();
                 generated_call("iterated", None, [iterator, length, named(slot)], span)
             };
+        } else if let Some(limit) = limit {
+            let slot = slot.insert(self.slot(false));
+            evidence.record(expr, limit, slot, span);
         }
-        self.repeat(scope, Head::For { slot, size }, body);
+        self.repeat(scope, Head::For { slot, window }, body);
     }
 
-    /// The slice whose elements an iterator visits once.
-    fn visited(&self, iterator: &Expr) -> Option<Measured> {
-        let length = match iterations::slice_of(iterator)? {
+    /// The slice whose elements an iterator visits, or some of them.
+    fn visited(&self, chain: &Chain) -> Option<Measured> {
+        let (operand, is_iterator) = iterations::slice_of(chain.base)?;
+        let length = match operand {
             Operand::Slice(slice) => slices::place(slice, &|name| self.bindings.measured(name)),
             Operand::Length(length) => self.bindings.length(length),
         };
-        length.filter(|length| self.is_exact(length))
+        let is_followed = |length: &Measured| {
+            if chain.is_whole() {
+                self.is_exact(length)
+            } else {
+                self.is_mentioned(length)
+            }
+        };
+        length.filter(|length| (is_iterator || chain.is_empty()) && is_followed(length))
     }
 
     /// Describes a `break` or a `continue`.
@@ -2047,7 +2075,7 @@ mod tests {
                 }
             });
             let body = rewritten_slices(body);
-            body.contains("iterated(") || body.contains("visited(")
+            body.contains("visited(") || body.contains("iterated(")
         };
         assert!(is_followed(quote!(let n = ids.len();)));
         assert!(is_followed(quote!(let n = 3; let n = ids.len();)));
@@ -2071,6 +2099,11 @@ mod tests {
     fn a_literal_that_could_overflow_is_proved() {
         let is_proved = |body| rewritten_slices(body).contains("usize::MAXasu128>=70000");
         assert!(is_proved(parse_quote!({
+            for id in ids.iter().skip(70_000) {
+                read(id).await;
+            }
+        })));
+        assert!(is_proved(parse_quote!({
             if ids.len() >= 70_000 {
                 read(1).await;
             }
@@ -2082,8 +2115,8 @@ mod tests {
             }
         })));
         assert!(!is_proved(parse_quote!({
-            if ids.len() >= 60_000 {
-                read(1).await;
+            for id in ids.iter().take(70_000) {
+                read(id).await;
             }
         })));
     }

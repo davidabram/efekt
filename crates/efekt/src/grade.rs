@@ -73,6 +73,7 @@
 
 use core::marker::PhantomData;
 
+pub(crate) mod adapters;
 pub(crate) mod arguments;
 pub(crate) mod collections;
 pub(crate) mod count;

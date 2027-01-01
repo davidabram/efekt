@@ -132,13 +132,13 @@ note: required by a bound in `efekt::__private::can_end`
    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
-error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>`, but occurs between `Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>` and `Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>`
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<shadowed::ids_len_minus_1, Times<1>>>>`, but occurs between `Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>` and `Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>`
   --> tests/ui/graded_symbolic_slices.rs:63:5
    |
 63 |     Ok(())
    |     ^^^^^^ the function can end here
    |
-   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>>` is not implemented for `grade::count::Greater`
+   = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<shadowed::ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>>` is not implemented for `grade::count::Greater`
    = note: a contract applies wherever a function returns, including errors that `?` returns early
 help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
   --> src/grade/flow.rs
@@ -148,7 +148,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
    |
    | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<shadowed::ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<shadowed::ids_len_minus_1, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
@@ -162,7 +162,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
    |     ^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
    |
    = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<reassigned::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<reassigned::ids_len, Times<1>>>`
-   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
    = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -213,7 +214,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
    |     ^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
    |
    = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<removed_alias::ids_len, Times<1>, Each<removed_alias::others_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<removed_alias::ids_len, Times<1>, Each<removed_alias::others_len, Times<0>>>>`
-   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
    = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -264,7 +266,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
    |     ^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
    |
    = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<conditional_alias::ids_len, Times<1>, Each<conditional_alias::others_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<conditional_alias::ids_len, Times<1>, Each<conditional_alias::others_len, Times<0>>>>`
-   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
    = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -315,7 +318,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |     ^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<exchanged_names::ids_len, Times<1>, Each<exchanged_names::others_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<exchanged_names::ids_len, Times<1>, Each<exchanged_names::others_len, Times<0>>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -366,7 +370,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                  ^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<hidden_by_a_constant::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<hidden_by_a_constant::ids_len, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -469,7 +474,8 @@ error[E0277]: cannot establish a finite effect bound: `Write` is declared as `At
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^ `Write` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Write, AtMost<Linear<Times<0>, Each<one_unknown_argument::users_len, Times<0>, Each<one_unknown_argument::orders_len, Times<1>>>>>>` is not implemented for `Linear<Times<0>, Each<one_unknown_argument::users_len, Times<0>, Each<one_unknown_argument::orders_len, Times<1>>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Write` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -497,7 +503,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<claimed_length::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<claimed_length::ids_len, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -546,7 +553,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<without_the_first::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<without_the_first::ids_len, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -588,39 +596,13 @@ note: required by a bound in `efekt::__private::can_end`
     | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
     |                   ^^^^^^ required by this bound in `can_end`
 
-error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>`, but may occur any number of times
-   --> tests/ui/graded_symbolic_slices.rs:171:17
-    |
-171 |         let _ = env.store().read(id).await;
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
-    |
-    = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
-    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
-    = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
-help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
-   --> src/grade/flow.rs
-    |
-    | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>>`
-    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
-    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::spend_each`
-   --> src/grade/iteration.rs
-    |
-    | pub fn spend_each<S, G, I, C>(
-...
-    |     G::Output: Allows<G, I>,
-    |                ^^^^^^^^^^^^ required by this bound in `spend_each`
-
-error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>`, but occurs between `Times<0>` and `WithoutLimit`
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>>`, but occurs between `Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>` and `Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>`
    --> tests/ui/graded_symbolic_slices.rs:173:5
     |
 173 |     Ok(())
     |     ^^^^^^ the function can end here
     |
-    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>, Times<0>, WithoutLimit>` is not implemented for `grade::count::Greater`
+    = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>>` is not implemented for `grade::count::Greater`
     = note: a contract applies wherever a function returns, including errors that `?` returns early
 help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
    --> src/grade/flow.rs
@@ -630,7 +612,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
     |
     | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
-    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<0>, Each<part_of_a_slice::ids_len, Times<1>>>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::CanEnd`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Linear<Times<1>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<part_of_a_slice::ids_len_minus_1, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
 note: required by a bound in `efekt::__private::can_end`
    --> src/grade/flow.rs
     |
@@ -644,7 +626,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<own_method::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<own_method::ids_len, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -739,7 +722,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Linear<Times<0>, Each<closure::users_len, Times<1>, Each<closure::orders_len, Times<0>>>>>>` is not implemented for `Linear<Times<0>, Each<closure::users_len, Times<1>, Each<closure::orders_len, Times<0>>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -767,7 +751,8 @@ error[E0277]: cannot establish a finite effect bound: `Write` is declared as `Ex
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Write` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Write, Exactly<Linear<Times<0>, Each<closure::users_len, Times<0>, Each<closure::orders_len, Times<1>>>>>>` is not implemented for `Linear<Times<0>, Each<closure::users_len, Times<0>, Each<closure::orders_len, Times<1>>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Write` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
@@ -843,7 +828,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtM
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<0>, Each<combined::ids_len, Times<2>>>>>` is not implemented for `Linear<Times<0>, Each<combined::ids_len, Times<2>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
     = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`

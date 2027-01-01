@@ -160,6 +160,15 @@ impl Size {
             Self::Constant(length) => Some(Self::Constant(length.checked_sub(count)?)),
         }
     }
+
+    /// The length without some elements, or 0 if there are fewer. Only a [`Window`](super::adapters::Window) can
+    /// have such a size, because nobody knows whether the slice has these elements.
+    pub fn after(self, count: u64) -> Option<Self> {
+        match self {
+            Self::Slice { .. } => self.without(count),
+            Self::Constant(length) => Some(Self::Constant(length.saturating_sub(count))),
+        }
+    }
 }
 
 /// A literal without a suffix, or with the one of a length.

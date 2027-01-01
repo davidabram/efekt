@@ -621,8 +621,11 @@ impl<L: ?Sized, B: Bound> Within<L, B> for WithoutLimit where B::Max: AllowsAny<
                any number of times",
     label = "`{L}` has no upper bound here",
     note = "an operation in a loop counts for every iteration; their number is known only for \
-            ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for \
+            ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an \
+            iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for \
             slices if the contract contains a length, as in `exactly(ids.len())`",
+    note = "a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, \
+            `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods",
     note = "a function whose contract contains a length can occur any number of times unless it is called \
             directly with a parameter of this function or a part of one",
     note = "declare `{L}` as `unlimited` or `at_least(N)` if there is no limit"

@@ -6,7 +6,7 @@ use proc_macro2::Ident;
 use syn::Attribute;
 
 use super::Place;
-use super::slices::Size;
+use super::adapters::Window;
 
 /// What happens one after the other.
 pub type Steps = Vec<Step>;
@@ -173,10 +173,10 @@ impl Loop {
 /// What decides whether another iteration follows.
 #[derive(Clone)]
 pub enum Head {
-    /// A `for`. If the number of iterations is known, it is the type of a slot, or the length of a slice.
+    /// A `for`. If the number of iterations is known, it is the type of a slot, or follows from a length.
     For {
         slot: Option<Ident>,
-        size: Option<Size>,
+        window: Option<Window>,
     },
     While(Condition),
     Loop,

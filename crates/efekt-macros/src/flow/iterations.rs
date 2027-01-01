@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
-use quote::{ToTokens, quote_spanned};
+use quote::ToTokens;
 use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
@@ -16,7 +16,8 @@ use syn::{
     Signature, Type, UnOp, parse_quote_spanned,
 };
 
-use super::slices::Operand;
+use super::adapters::{Chain, Window};
+use super::slices::{Operand, Size};
 use crate::{names, number};
 
 /// Names that can refer to something that only exists at runtime.
@@ -142,22 +143,28 @@ impl Count {
         }
     }
 
-    /// Returns an iterator that puts its number of elements into the slot.
+    /// The number of elements of an iterator with these adapters, if that is certain.
+    pub fn adapted(self, chain: &Chain) -> Option<(Self, Window)> {
+        let size = match &self {
+            Self::Literal(count, _) => Some(Size::Constant(*count)),
+            Self::Constant { .. } => None,
+        };
+        let window = chain.window(size);
+        let is_known = size.is_some() || window == Window::of(None);
+        is_known.then_some((self, window))
+    }
+
+    /// Returns an iterator that puts the number of elements in a window of it into the slot.
     ///
     /// This is no [`Expr::Verbatim`], because the function would then need a future within its future.
-    pub fn wrap(&self, iterator: &Expr, slot: &Ident) -> Expr {
+    pub fn wrap(&self, iterator: &Expr, window: &Window, slot: &Ident) -> Expr {
         let first = iterator.to_token_stream().into_iter().next();
         let span = first.map_or_else(Span::call_site, |token| token.span());
         let span = span.resolved_at(Span::call_site());
         let (limits, is_inclusive) = match self {
             Self::Literal(count, greatest) => {
                 let greatest = number::digits(*greatest, span);
-                let count = if let Some(repetitions) = count.checked_sub(1) {
-                    let repetitions = number::digits(repetitions, span);
-                    quote_spanned!(span=> ::efekt::__private::Again<#repetitions>)
-                } else {
-                    quote_spanned!(span=> ::efekt::__private::Never)
-                };
+                let count = window.repetitions(*count);
                 return parse_quote_spanned! {span=>
                     ::efekt::__private::counted::<#count, #greatest, _>(#iterator, #slot)
                 };
@@ -194,17 +201,18 @@ impl Count {
     }
 }
 
-/// The slice that an iterator visits once: `items`, `&items[1..]`, `items.iter()` or `0..items.len()`.
+/// The slice that an iterator visits once: `items`, `&items[1..]`, `items.iter()` or `0..items.len()`. The flag
+/// tells whether this is an iterator already, and not only something with elements.
 ///
 /// The type of the variable decides whether that is true, and `efekt::__private::iterated` only accepts the
 /// right types. Other ranges are left out, because `items.len() + 1` can overflow.
-pub fn slice_of(iterator: &Expr) -> Option<Operand<'_>> {
+pub fn slice_of(iterator: &Expr) -> Option<(Operand<'_>, bool)> {
     match within_parentheses(iterator) {
-        slice @ (Expr::Path(_) | Expr::Reference(_)) => Some(Operand::Slice(slice)),
-        slice @ Expr::MethodCall(call) => {
-            let slice = number::receiver_of(call, "iter").unwrap_or(slice);
-            Some(Operand::Slice(slice))
-        }
+        slice @ (Expr::Path(_) | Expr::Reference(_)) => Some((Operand::Slice(slice), false)),
+        slice @ Expr::MethodCall(call) => Some(match number::receiver_of(call, "iter") {
+            Some(slice) => (Operand::Slice(slice), true),
+            None => (Operand::Slice(slice), false),
+        }),
         Expr::Range(range) if range.attrs.is_empty() => {
             let is_first = matches!(
                 within_parentheses(range.start.as_deref()?),
@@ -213,10 +221,15 @@ pub fn slice_of(iterator: &Expr) -> Option<Operand<'_>> {
             );
             let is_half_open = matches!(range.limits, RangeLimits::HalfOpen(_));
             let length = Operand::of(range.end.as_deref()?)?;
-            (is_first && is_half_open).then_some(length)
+            (is_first && is_half_open).then_some((length, true))
         }
         _ => None,
     }
+}
+
+/// Whether an iterator is a range, and not something else for which a [`Count`] exists.
+pub fn is_range(iterator: &Expr) -> bool {
+    matches!(within_parentheses(iterator), Expr::Range(_))
 }
 
 /// The beginning or the end of a range.
@@ -476,7 +489,7 @@ mod tests {
     fn an_iterator_is_wrapped_with_its_length() {
         let wrap = |iterator: Expr| {
             let count = count(&iterator).expect("a known length");
-            let wrapped = compact(count.wrap(&iterator, &parse_quote!(slot)));
+            let wrapped = compact(count.wrap(&iterator, &Window::of(None), &parse_quote!(slot)));
             wrapped
                 .replace("::efekt::__private::", "")
                 .replace("::efekt::grade::", "")

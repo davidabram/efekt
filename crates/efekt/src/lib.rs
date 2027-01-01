@@ -230,6 +230,7 @@ pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::computation::Checked;
     pub use crate::effect::{depending, graded, suspended};
+    pub use crate::grade::adapters::{Fallback, Trusted, Untrusted, adapted, limited};
     pub use crate::grade::arguments::{
         Exact, Length, Unmeasured, applied, called, constant, fact, known, part,
     };
@@ -239,8 +240,8 @@ pub mod __private {
         plus, restated, skipped, spend, unreachable, within_budget,
     };
     pub use crate::grade::iteration::{
-        Again, Counted, Elements, Never, Nonempty, UNKNOWN, after_each, counted, digit, fresh,
-        iterated, iterations, repeat, spend_each, visited,
+        Again, Counted, Elements, Never, Nonempty, Partly, UNKNOWN, after_each, counted, digit,
+        fresh, iterated, iterations, repeat, spend_each, visited,
     };
     pub use crate::grade::outcome::{attempt, can_fail, can_succeed, outcomes};
     pub use crate::outcome::Outcome;
@@ -471,6 +472,8 @@ pub mod __private {
 ///   range of literals or constants such as `0..4`, `1..=RETRIES` and `0..2 * limits::BATCH`, or as an
 ///   array such as `[1, 2, 3]`. `break`, `continue`, `return` and `?` can end the loop or an iteration
 ///   early, which lowers the least number.
+/// - `take` with a literal limits every iterator of the standard library: `for id in ids.iter().take(10)` has at
+///   most 10 iterations.
 /// - Any other loop can have any number of iterations. An operation in it has no upper limit, unless
 ///   the loop ends right after it.
 ///
@@ -555,7 +558,8 @@ pub mod __private {
 /// runs if there is an element.
 ///
 /// The results can be in variables without `mut`, as in `let count = ids.len();` and `let is_empty = count == 0;`.
-/// Patterns for a slice or its length divide the lengths:
+/// Patterns for a slice or its length divide the lengths, and so do `take`, `skip`, `enumerate` and `rev` of a
+/// slice:
 ///
 /// ```
 /// # use efekt::{effect, service};
@@ -570,7 +574,10 @@ pub mod __private {
 ///         return Ok(0);
 ///     };
 ///     let mut count = u64::from(env.database().find_user(*first).await.is_ok());
-///     for id in others {
+///     for id in others.iter().take(10) {
+///         count += u64::from(env.database().find_user(*id).await.is_ok());
+///     }
+///     for id in others.iter().skip(10) {
 ///         count += u64::from(env.database().find_user(*id).await.is_ok());
 ///     }
 ///     Ok(count)

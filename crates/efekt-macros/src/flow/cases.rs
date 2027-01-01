@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote};
 
+use super::adapters::{self, Window};
 use super::slices::Size;
 use super::steps::{Condition, Head, Jump, Kind, Loop, Steps};
 use crate::grade::Grade;
@@ -49,12 +50,11 @@ fn collect(steps: &Steps, cuts: &mut Cuts) {
             }) => condition.for_each_length(&mut add),
             Kind::Loop(iteration) => {
                 if let Head::For {
-                    size: Some(Size::Slice { slice, skipped }),
+                    window: Some(window),
                     ..
-                } = iteration.head
-                    && Departures::contain(iteration)
+                } = &iteration.head
                 {
-                    add(slice, skipped.saturating_add(1));
+                    window.for_each_length(Departures::contain(iteration), &mut add);
                 }
             }
             _ => {}
@@ -381,25 +381,56 @@ impl Case {
         quote!(::efekt::__private::Exact<#number>)
     }
 
-    /// How often a loop over a slice runs its body, or nothing if it never does.
-    pub fn iterations(&self, size: Size, symbols: &Symbols) -> Option<TokenStream> {
-        let digits = |number| number::digits(number, Span::call_site());
-        let count = match self.number(size) {
+    /// How many elements are in a window, as a number that is certain in this case and a slice that can have any
+    /// number in addition. The flag tells whether that is the number itself, and not only the greatest one.
+    ///
+    /// Returns nothing if nobody knows how many there are.
+    fn visited(&self, window: &Window) -> Option<(u64, Option<usize>, bool)> {
+        let limited = |length: u64| window.limit.map_or(length, |limit| limit.min(length));
+        let (slice, skipped) = match window.size {
+            None => return window.limit.map(|limit| (limit, None, false)),
+            Some(Size::Constant(length)) => return Some((limited(length), None, true)),
+            Some(Size::Slice { slice, skipped }) => (slice, skipped),
+        };
+        let interval = self.0[slice];
+        let least = interval.least.saturating_sub(skipped);
+        let greatest = interval
+            .greatest
+            .map(|length| length.saturating_sub(skipped));
+        if greatest == Some(least) || window.limit.is_some_and(|limit| limit <= least) {
+            return Some((limited(least), None, true));
+        }
+        let is_limited = window
+            .limit
+            .filter(|limit| greatest.is_none_or(|greatest| greatest > *limit));
+        Some(match is_limited {
+            Some(limit) => (limit, None, false),
+            None if interval.least < skipped => (interval.least, Some(slice), false),
+            None => (least, Some(slice), true),
+        })
+    }
+
+    /// How often a loop runs its body, or nothing if it never does.
+    pub fn iterations(&self, window: &Window, symbols: &Symbols) -> Option<TokenStream> {
+        let (count, is_certain) = match self.visited(window) {
             None => return Some(quote!(::efekt::__private::UNKNOWN)),
-            Some((0, None)) => return None,
-            Some((constant, None)) => {
-                let repetitions = digits(constant - 1);
-                quote!(::efekt::__private::Again<#repetitions>)
-            }
-            Some((0, Some(slice))) => {
+            Some((constant, None, is_certain)) => (adapters::repetitions(constant)?, is_certain),
+            Some((0, Some(slice), is_certain)) => {
                 let terms = self.terms(slice, symbols);
-                quote!(::efekt::__private::Elements<#terms>)
+                let count = quote!(::efekt::__private::Elements<#terms>);
+                (count, is_certain)
             }
-            Some((constant, slice)) => {
+            Some((constant, slice, is_certain)) => {
                 let repetitions = self.sum(constant - 1, slice, symbols);
                 let number = self.sum(constant, slice, symbols);
-                quote!(::efekt::__private::Nonempty<#repetitions, #number>)
+                let count = quote!(::efekt::__private::Nonempty<#repetitions, #number>);
+                (count, is_certain)
             }
+        };
+        let count = if is_certain && !window.is_partial {
+            count
+        } else {
+            quote!(::efekt::__private::Partly<#count>)
         };
         Some(quote!(::efekt::__private::iterations::<#count>()))
     }
@@ -554,6 +585,69 @@ mod tests {
             }
         }
         assert!(divided > 1_000 && undivided > 1_000);
+    }
+
+    /// The number of elements in a window, without any case.
+    fn count(window: &Window, length: u64) -> u64 {
+        let Some(Size::Slice { skipped, .. }) = window.size else {
+            unreachable!("the window belongs to a slice");
+        };
+        let count = length.saturating_sub(skipped);
+        window.limit.map_or(count, |limit| count.min(limit))
+    }
+
+    /// A case never claims anything wrong about the number of elements in a window. If the cases divide the lengths
+    /// for this window, it knows the number for each of them.
+    #[test]
+    fn a_case_is_right_for_the_elements_of_each_window() {
+        let mut numbers = Numbers(1);
+        let (mut divided, mut limits) = (0, 0);
+        for _ in 0..20_000 {
+            let window = Window {
+                size: Some(Size::Slice {
+                    slice: 0,
+                    skipped: numbers.cut() % (1 << 61),
+                }),
+                limit: (numbers.below(4) > 0).then(|| numbers.cut()),
+                is_partial: false,
+            };
+            let mut found = Cuts::new();
+            let is_divided = numbers.below(2) == 0;
+            if is_divided {
+                window.for_each_length(numbers.below(2) == 0, &mut |slice, length| {
+                    if length > 0 {
+                        found.entry(slice).or_default().insert(length);
+                    }
+                });
+            } else {
+                found.insert(0, BTreeSet::from([numbers.cut().max(1)]));
+            }
+            let cases = Case::all(&found, 1);
+            let mut lengths: Vec<u64> = found.values().flatten().copied().collect();
+            lengths.push(numbers.cut());
+            for length in lengths {
+                let length = length.saturating_add(numbers.below(4)).saturating_sub(2);
+                let case = cases.iter().find(|case| contains(case, &[length]));
+                let case = case.expect("every length has a case");
+                let count = count(&window, length);
+                let Some((constant, slice, is_certain)) = case.visited(&window) else {
+                    panic!("a window of a slice has a greatest number");
+                };
+                let others = slice.map_or(0, |_| length - case.0[0].least);
+                if is_certain {
+                    assert_eq!(count, constant + others, "{window:?} for {length}");
+                    divided += 1;
+                } else {
+                    assert!(
+                        count <= constant.saturating_add(others),
+                        "{window:?} for {length}"
+                    );
+                    assert!(!is_divided, "{window:?} is not certain for {length}");
+                    limits += 1;
+                }
+            }
+        }
+        assert!(divided > 1_000 && limits > 1_000);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! If nothing can leave the loop or skip a part of its body, the order of the iterations does not matter.
 //! Then each operation in it counts as often as the loop runs, and there is no need to describe anything else.
 
+use core::iter::{Enumerate, Filter, FilterMap, Rev, Skip, Take};
 use core::marker::PhantomData;
 use core::ops::{Range, RangeInclusive};
 
@@ -30,6 +31,9 @@ pub struct Elements<U>(PhantomData<U>);
 
 /// The body runs once, and then `M` more times, where `M` depends on the length of a slice. `N` is the sum.
 pub struct Nonempty<M, N>(PhantomData<(M, N)>);
+
+/// The body runs at most as often as `C` says, and maybe never.
+pub struct Partly<C>(PhantomData<C>);
 
 /// The body runs any number of times.
 pub enum Unknown {}
@@ -223,6 +227,11 @@ impl<S, U> Iterate<S, Unreachable> for Elements<U> {
     type Completed = S;
 }
 
+impl<S, C> Iterate<S, Unreachable> for Partly<C> {
+    type Within = S;
+    type Completed = S;
+}
+
 impl<S, M, N> Iterate<S, ()> for Again<M, N> {
     type Within = S;
     type Completed = S;
@@ -234,6 +243,11 @@ impl<S, M, N> Iterate<S, ()> for Nonempty<M, N> {
 }
 
 impl<S, U> Iterate<S, ()> for Elements<U> {
+    type Within = S;
+    type Completed = S;
+}
+
+impl<S, C> Iterate<S, ()> for Partly<C> {
     type Within = S;
     type Completed = S;
 }
@@ -254,6 +268,11 @@ impl<S: Accumulate<(H, T), Self>, M, N, H, T> Iterate<S, (H, T)> for Nonempty<M,
 }
 
 impl<S: Accumulate<(H, T), Self>, U, H, T> Iterate<S, (H, T)> for Elements<U> {
+    type Within = S::Within;
+    type Completed = S::Completed;
+}
+
+impl<S: Accumulate<(H, T), Self>, C, H, T> Iterate<S, (H, T)> for Partly<C> {
     type Within = S::Within;
     type Completed = S::Completed;
 }
@@ -336,6 +355,15 @@ impl<M, N, Min: PerIteration<N>, Max: PerIteration<N>> Total<Min, Max> for Nonem
 
 impl<M, N, Max: PerIteration<M>> Previous<Max> for Nonempty<M, N> {
     type Output = Max::Greatest;
+}
+
+impl<C: Total<Min, Max>, Min, Max> Total<Min, Max> for Partly<C> {
+    type Least = Times<0>;
+    type Greatest = C::Greatest;
+}
+
+impl<C: Previous<Max>, Max> Previous<Max> for Partly<C> {
+    type Output = C::Output;
 }
 
 impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
@@ -422,8 +450,9 @@ pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
 
 /// Returns the iterator of a loop that visits each element of a slice once, and remembers that.
 ///
-/// The macro only passes `items`, `items.iter()` and `0..items.len()` for a variable of the type `&[T]`. The
-/// methods of a slice come before those of any trait for such a variable, whatever is in scope.
+/// The macro only passes `items`, `items.iter()` and `0..items.len()` for a variable of the type `&[T]`, and
+/// adapters that keep the number of elements. The methods of a slice come before those of any trait for such a
+/// variable, whatever is in scope.
 pub fn iterated<I: Visits, U>(iterator: I, _: Length<U>, _: Iterations<Elements<U>>) -> I {
     iterator
 }
@@ -438,7 +467,7 @@ pub fn visited<I: Visits>(iterator: I) -> I {
     iterator
 }
 
-/// An iterator over the elements of a slice, or over their positions.
+/// An iterator over the elements of a slice or over their positions, or over some of them.
 pub trait Visits {}
 
 impl<T> Visits for &[T] {}
@@ -446,6 +475,18 @@ impl<T> Visits for &[T] {}
 impl<T> Visits for core::slice::Iter<'_, T> {}
 
 impl Visits for Range<usize> {}
+
+impl<I: Visits> Visits for Enumerate<I> {}
+
+impl<I: Visits, F> Visits for Filter<I, F> {}
+
+impl<I: Visits, F> Visits for FilterMap<I, F> {}
+
+impl<I: Visits> Visits for Rev<I> {}
+
+impl<I: Visits> Visits for Skip<I> {}
+
+impl<I: Visits> Visits for Take<I> {}
 
 /// An iterator whose length can be told from the way in which it is written.
 ///
