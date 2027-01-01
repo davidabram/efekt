@@ -4,6 +4,7 @@
 //! by the argument at that position.
 
 pub mod counter;
+pub mod pages;
 
 use efekt::{Environment, effect};
 use records::{

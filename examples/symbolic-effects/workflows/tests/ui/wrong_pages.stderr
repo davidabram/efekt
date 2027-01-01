@@ -1,0 +1,97 @@
+error[E0277]: effect count mismatch on success: `records::Read<User>` is declared as `Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>`, but occurs between `Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>` and `Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>`
+  --> tests/ui/wrong_pages.rs:18:5
+   |
+18 |     Ok(())
+   |     ^^^^^^ the function can return `Ok` here
+   |
+   = help: the trait `grade::outcome::FulfillsSuccess<records::Read<User>, Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>>` is not implemented for `grade::count::Greater`
+   = note: `on_ok(...)` applies wherever the function returns `Ok`, and wherever it is not known whether it does
+   = note: a bound outside of `on_ok(...)` and `on_err(...)` applies to both outcomes
+help: the following other types implement trait `grade::outcome::FulfillsSuccess<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> FulfillsSuccess<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<records::Read<User>, OnOutcome<Exactly<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>, AtMost<Linear<Times<1>, Each<ids_len_minus_1, Times<1>>>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>, Linear<Times<0>, Each<ids_len_minus_1, Times<1>>>>, ())` to implement `grade::outcome::CanSucceed`
+note: required by a bound in `efekt::__private::can_succeed`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
+   |                       ^^^^^^^^^^ required by this bound in `can_succeed`
+
+error[E0277]: effect count mismatch: `records::Read<User>` is declared as `Exactly<Linear<Times<0, Times<1>>, Each<ids_len_minus_10, Times<1>>>>`, but occurs between `Times<0, Times<1>>` and `Times<0, Times<1>>`
+  --> tests/ui/wrong_pages.rs:31:5
+   |
+31 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<records::Read<User>, Exactly<Linear<Times<0, Times<1>>, Each<ids_len_minus_10, Times<1>>>>, Times<0, Times<1>>, Times<0, Times<1>>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<records::Read<User>, Exactly<Linear<Times<0, Times<1>>, Each<ids_len_minus_10, Times<1>>>>, Times<0, Times<1>>, Times<0, Times<1>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: effect count mismatch: `records::Read<User>` is declared as `Exactly<Linear<Times<0, Times<2>>, Each<ids_len_minus_20, Times<1>>>>`, but occurs between `Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>` and `Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>`
+  --> tests/ui/wrong_pages.rs:31:5
+   |
+31 |     Ok(())
+   |     ^^^^^^ the function can end here
+   |
+   = help: the trait `grade::flow::Fulfills<records::Read<User>, Exactly<Linear<Times<0, Times<2>>, Each<ids_len_minus_20, Times<1>>>>, Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>, Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>>` is not implemented for `grade::count::Greater`
+   = note: a contract applies wherever a function returns, including errors that `?` returns early
+help: the following other types implement trait `grade::flow::Fulfills<L, B, Min, Max>`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Less {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Less`
+   |
+   | impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
+   = note: required for `(grade::flow::Tally<records::Read<User>, Exactly<Linear<Times<0, Times<2>>, Each<ids_len_minus_20, Times<1>>>>, Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>, Linear<Times<0, Times<1>>, Each<ids_len_minus_20, Times<1>>>>, ())` to implement `grade::flow::CanEnd`
+note: required by a bound in `efekt::__private::can_end`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+   |                   ^^^^^^ required by this bound in `can_end`
+
+error[E0277]: cannot establish a finite effect bound: `records::Read<Order>` is declared as `AtMost<Times<0, Times<1>>>`, but may occur any number of times
+  --> tests/ui/wrong_pages.rs:39:9
+   |
+39 |         env.database().load_order(*id).await?;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `records::Read<Order>` has no upper bound here
+   |
+   = help: the trait `grade::flow::AllowsAny<records::Read<Order>, AtMost<Times<0, Times<1>>>>` is not implemented for `Times<0, Times<1>>`
+   = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, for an iterator of the standard library with a literal, as in `ids.iter().take(4)`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+   = note: a length is followed through variables without `mut` and the adapters `enumerate`, `filter`, `filter_map`, `rev`, `skip` and `take`, but not through calculations or other methods
+   = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+   = note: declare `records::Read<Order>` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+  --> $WORKSPACE/crates/efekt/src/grade/flow.rs
+   |
+   | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: required for `WithoutLimit` to implement `grade::flow::Within<records::Read<Order>, AtMost<Times<0, Times<1>>>>`
+   = note: required for `(Occurs<records::Read<Order>, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<records::Read<Order>, AtMost<Times<0, Times<1>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<records::Read<Order>, AtMost<Times<0, Times<1>>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<records::Read<Order>, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `((grade::flow::Tally<records::Read<Order>, AtMost<Times<0, Times<1>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<records::Read<Order>, AtMost<Times<0, Times<1>>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<records::Read<Order>, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
+   |
+   | pub fn attempt<S, G, I>(
+...
+   |     G::Output: Pair + BothAllow<G, I>,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
