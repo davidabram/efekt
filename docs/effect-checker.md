@@ -530,17 +530,30 @@ are those of [`Ok` and `Err`](#which-outcomes-are-known), with the same rules fo
 loop over a slice, `Departures` finds out whether there is an operation after which the loop never continues.
 Only then is there a difference between no iteration and one: everything else occurs for each element anyway.
 
+**Every length has a case.** `Interval::between` begins at 0, each interval begins where the one before it ends,
+and the last one has no end. So every length is in exactly one interval, whatever the cuts are, and all
+combinations of the intervals contain all combinations of the lengths. A missing or unnecessary cut can only
+make a condition unknown, or lead to a case more. No case is left out because it looks impossible.
+
 **How many cases there are.** At most `CASES`, which is 12, for all slices together. If there are at most
-`WIDTH` lengths between two cuts, each of them is a case of its own. In wider gaps, such as 0 to 19 in
-`if items.len() < 20 { … }`, the numbers have to be right for all lengths from 0: more than necessary, but never
-too little.
-If there are still too many cases, the slices with the most of them are not divided. Then a comparison can have
-both results, and a part has an unknown length. The number of cases does not depend on how many ways there are
-through the function.
+`WIDTH` lengths between two cuts, which is 4, each of them is a case of its own. In wider gaps, such as 0 to 19
+in `if items.len() < 20 { … }`, the numbers have to be right for all lengths from 0: more than necessary, but
+never too little.
+If there are still too many cases, the slices with the most of them are not divided. For these:
+
+- A comparison can have both results, so both branches count.
+- A part has an unknown length. A loop over it has no upper limit, and a lower limit of 0.
+- An access such as `&items[2..]` might panic or not. What comes before it has to fit into the contract for an
+  empty slice as well, and what comes after it counts.
+
+So a contract can be rejected only because there are too many cases, but never accepted. The number of cases does
+not depend on how many ways there are through the function.
 
 **Parts.** `Size` is the length of a parameter without a number of elements, or a literal. So `&items[2..][1..]`
 is `items.len() - 3`, and `&items[..3]` is 3. A variable for a part has a companion like one for the slice
-itself. In a pattern such as `Some((head, tail))`, it is declared at the beginning of the branch.
+itself. In a pattern such as `Some((head, tail))`, it is declared at the beginning of the branch. So the names
+belong to this condition and this branch. An `if` within the condition has names of its own, which end with its
+branch.
 
 ### Which slice
 
@@ -586,7 +599,8 @@ The length of `[T; N]` and `Vec<T>` is as certain as that of a slice, if the par
   a trait in scope, if there is one for `[T; N]`. Therefore, the trait `SliceMethods` is in scope where such a
   method decides about a length. It has the same names, so together with another trait the call is ambiguous.
   The compiler looks at `Vec<T>`, `&Vec<T>` and `&mut Vec<T>` before it gets to the slice, and there is one
-  check for each of them.
+  check for each of them. This depends on what the method is called on: `(&ids).first()` needs the checks for a
+  reference, and `let (list) = ids;` those for `ids`. Only a variable with the type `&[T]` needs none.
 
 The length of an array is a symbol like the others. That it is the number `N` is not used, so
 `at_most(ids.len())` and `at_most(3)` are different contracts for `ids: [u64; 3]`. Within a function whose
@@ -667,6 +681,7 @@ These could be supported, and count as unknown today:
 - The guards of a `match`. They can be evaluated more than once, and the next arm can be the one that runs.
 - Constants in place of literals: `&items[..LIMIT]`. The macro needs the number to find the cases.
 - `items.first().is_some()` and `matches!(items.first(), Some(_))`.
+- `(&items).first()`, if `items` is a slice already. It is supported for arrays and vectors.
 - `items.iter().skip(1)` and `take(1)`.
 - `exactly(items.len() - 1)` in a contract. It has no meaning for an empty slice, and with
   `saturating_sub` callers would need cases as well.
