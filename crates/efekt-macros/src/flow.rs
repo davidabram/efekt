@@ -73,6 +73,7 @@ impl Flow {
                 bindings: Bindings::of(signature, environment, relevant),
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
                 interest,
+                only_upper_bounds: contract.only_upper_bounds(),
                 ..Tracer::default()
             };
             tracer.function(body);
@@ -315,6 +316,8 @@ struct Tracer {
     /// What the names in the current block have to refer to.
     proofs: Proofs,
     interest: Interest,
+    /// Whether fewer effects never violate the contract.
+    only_upper_bounds: bool,
     /// Whether an outcome decides about anything. Without proofs, the description is not valid then.
     is_decisive: bool,
     is_unsafe: bool,
@@ -693,6 +696,12 @@ impl Tracer {
             Expr::ForLoop(iteration) => self.iterate(iteration),
             Expr::If(branch) => {
                 let (condition, then) = self.with_names(|tracer| {
+                    if tracer.only_upper_bounds
+                        && branch.else_branch.is_none()
+                        && let Some(parts) = tracer.optional_if_let(branch)
+                    {
+                        return parts;
+                    }
                     let condition = tracer.condition(&mut branch.cond);
                     let then = tracer.part(|tracer| tracer.block(&mut branch.then_branch));
                     (condition, then)

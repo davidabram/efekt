@@ -121,6 +121,18 @@ impl Grade {
         self.success.is_some()
     }
 
+    /// Whether skipping an operation can only help satisfy the contract.
+    pub fn only_upper_bounds(&self) -> bool {
+        fn upper(bound: &Bound) -> bool {
+            match bound {
+                Bound::AtMost(_) | Bound::Unlimited(_) => true,
+                Bound::OnOutcome(ok, err) => upper(ok) && upper(err),
+                _ => false,
+            }
+        }
+        self.entries.iter().all(|entry| upper(&entry.bound))
+    }
+
     /// Adds the parts of another attribute.
     fn merge(&mut self, other: Self) -> syn::Result<()> {
         self.entries.extend(other.entries);

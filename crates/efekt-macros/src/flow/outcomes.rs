@@ -14,12 +14,12 @@ use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::{
-    Attribute, Block, Expr, ExprCall, ExprMethodCall, ExprPath, Ident, Pat, PatGuard, Path,
+    Attribute, Block, Expr, ExprCall, ExprIf, ExprMethodCall, ExprPath, Ident, Pat, PatGuard, Path,
     PathArguments, Stmt, parse_quote,
 };
 
 use super::bindings::{self, Matches, Reliance as Evidence, Stored};
-use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step};
+use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step, Steps};
 use super::{Guards, Interest, Place, Tracer, attributes};
 use crate::names;
 
@@ -652,6 +652,39 @@ impl Tracer {
         self.prove_variables(&reliance);
         let condition = self.outcome(value);
         Some(Condition::Matches(Box::new(condition), reach))
+    }
+
+    /// Describes an `if let` without an `else`, for a contract that only has upper bounds.
+    ///
+    /// A name in `Ok(limit)` can be a constant, which only matches some values. If the body does nothing
+    /// but perform operations, the other values have the same outcome and fewer effects, so the matching
+    /// side covers them as well. Only otherwise does the name have to be a variable.
+    ///
+    /// Returns nothing without describing anything if the pattern does not depend on such a name.
+    pub fn optional_if_let(&mut self, branch: &mut ExprIf) -> Option<(Condition, Steps)> {
+        let Expr::Let(test) = &mut *branch.cond else {
+            return None;
+        };
+        if !test.attrs.is_empty() || has_guard(&test.pat) || !self.has_outcomes(&test.expr) {
+            return None;
+        }
+        let mut reliance = Reliance::default();
+        let matched = reach(&test.pat, &mut reliance);
+        if matched.has_both() || reliance.variables.is_empty() {
+            return None;
+        }
+        self.prove(&reliance);
+        let source = self.source(&test.expr);
+        let condition = self.outcome(&mut test.expr);
+        self.expressions += 1;
+        let mut pattern = test.pat.clone();
+        self.introduce(&mut pattern, source.as_ref());
+        let then = self.part(|tracer| tracer.block(&mut branch.then_branch));
+        let is_operation = |step: &Step| matches!(step.kind, Kind::Perform { .. });
+        if !then.iter().all(is_operation) {
+            self.prove_variables(&reliance);
+        }
+        Some((Condition::Matches(Box::new(condition), matched), then))
     }
 
     /// Describes the outcome that decides between patterns, and which outcomes lead to each of them.

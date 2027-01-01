@@ -360,3 +360,46 @@ fn iterations_are_counted() {
         }
     }
 }
+
+#[test]
+#[allow(non_upper_case_globals)]
+fn a_lowercase_constant_can_match_part_of_a_success() {
+    check! {
+        (Read = at_most(5)) (1..=5, 0..=0);
+        matching {
+            let result = batch().await;
+            if let Ok(limit) = result { let _ = extra().await; }
+            result
+        }
+    }
+    check! {
+        (Read = at_most(5)) (1..=4, 0..=0);
+        missing {
+            let result = batch().await;
+            if let Ok(missing_limit) = result { let _ = extra().await; }
+            result
+        }
+    }
+}
+
+/// The name is a variable here, so the second result is known to be a success if it does not match.
+#[test]
+fn a_variable_matches_every_error() {
+    check! {
+        (Read = at_most(9)) (2..=9, 0..=0);
+        related {
+            let first = batch().await;
+            let second = batch().await;
+            if first.is_err() && second.is_err() { return first; }
+            if let Err(error) = second { let _ = extra().await; }
+            first?;
+            let _ = extra().await;
+            second
+        }
+    }
+}
+
+#[allow(non_upper_case_globals)]
+const limit: u32 = 1;
+#[allow(non_upper_case_globals)]
+const missing_limit: u32 = 2;
