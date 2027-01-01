@@ -93,6 +93,10 @@ where
     type Output = <T::Output as Shift>::Output;
 }
 
+impl<N: Repeat> Multiply<N> for WithoutLimit {
+    type Output = N::Output;
+}
+
 /// This number ten times.
 pub trait Shift {
     type Output;

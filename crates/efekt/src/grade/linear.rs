@@ -242,6 +242,10 @@ where
     type Max = Each<L, Max<K1, K2>, T1::Max>;
 }
 
+impl<C: Multiply<N>, T: Scale<N>, D: Multiply<N>, N> Multiply<N> for Linear<C, T, D> {
+    type Output = Linear<Product<C, N>, T::Output, Product<D, N>>;
+}
+
 /// Every factor multiplied by `N`.
 pub trait Scale<N> {
     type Output;

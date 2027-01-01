@@ -8,7 +8,9 @@ use core::marker::PhantomData;
 use core::ops::{Range, RangeInclusive};
 
 use super::arguments::Length;
-use super::count::{Add, Compare, Equal, Less, Multiply, Ordering, Product, Repeat, Sum, Trim};
+use super::count::{
+    Add, Compare, Equal, Increment, Less, Multiply, Ordering, Product, Repeat, Sum, Trim,
+};
 use super::flow::{Slot, State, Tally, Unreachable};
 use super::linear::PerElement;
 use super::{Times, WithoutLimit};
@@ -16,8 +18,8 @@ use super::{Times, WithoutLimit};
 /// The body never runs.
 pub enum Never {}
 
-/// The body runs once, and then `N` more times, unless something leaves the loop.
-pub struct Again<N>(PhantomData<N>);
+/// The body runs once, and then `M` more times, unless something leaves the loop. `N` is the sum.
+pub struct Again<M, N = <M as Increment>::Output>(PhantomData<(M, N)>);
 
 /// The body runs once for each element of a slice, unless something leaves the loop. `U` is the length of
 /// the slice, which can be 0.
@@ -114,7 +116,7 @@ impl<S, D> Iterate<S, D> for Never {
     type Completed = S;
 }
 
-impl<S, N> Iterate<S, Unreachable> for Again<N> {
+impl<S, M, N> Iterate<S, Unreachable> for Again<M, N> {
     type Within = S;
     type Completed = Unreachable;
 }
@@ -129,7 +131,7 @@ impl<S, U> Iterate<S, Unreachable> for Elements<U> {
     type Completed = S;
 }
 
-impl<S, N> Iterate<S, ()> for Again<N> {
+impl<S, M, N> Iterate<S, ()> for Again<M, N> {
     type Within = S;
     type Completed = S;
 }
@@ -144,7 +146,7 @@ impl<S> Iterate<S, ()> for Unknown {
     type Completed = S;
 }
 
-impl<S: Accumulate<(H, T), Self>, N, H, T> Iterate<S, (H, T)> for Again<N> {
+impl<S: Accumulate<(H, T), Self>, M, N, H, T> Iterate<S, (H, T)> for Again<M, N> {
     type Within = S::Within;
     type Completed = S::Completed;
 }
@@ -196,15 +198,10 @@ pub trait Total<Min, Max> {
     type Greatest;
 }
 
-impl<N, Min, Max> Total<Min, Max> for Again<N>
-where
-    N: Multiply<Min> + Multiply<Max>,
-    Product<N, Min>: Add<Min>,
-    Product<N, Max>: Add<Max>,
-{
-    type Least = Sum<Product<N, Min>, Min>;
-    type Previous = Product<N, Max>;
-    type Greatest = Sum<Product<N, Max>, Max>;
+impl<M, N, Min: Multiply<N>, Max: Multiply<M> + Multiply<N>> Total<Min, Max> for Again<M, N> {
+    type Least = Product<Min, N>;
+    type Previous = Product<Max, M>;
+    type Greatest = Product<Max, N>;
 }
 
 impl<U, Min: PerElement<U>, Max: PerElement<U>> Total<Min, Max> for Elements<U> {
@@ -381,9 +378,14 @@ impl<T> Count for Times<TOO_MANY, T> {
 
 macro_rules! digits {
     ($($digit:literal)*) => {
-        $(impl<T: Trim> Count for Times<$digit, T> {
-            type Output = Again<Times<$digit, T::Output>>;
-        })*
+        $(
+            impl<T: Trim> Count for Times<$digit, T>
+            where
+                Times<$digit, T::Output>: Increment,
+            {
+                type Output = Again<Times<$digit, T::Output>>;
+            }
+        )*
     };
 }
 
