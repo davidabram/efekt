@@ -216,6 +216,27 @@ fn a_comparison_with_a_literal_shows_how_many_elements_there_are() {
 }
 
 #[test]
+fn a_literal_can_be_far_away_from_the_others() {
+    #[effect]
+    #[requires(Store)]
+    #[effects(on_ok(Read = exactly(ids.len())), on_err(Read = at_most(ids.len())))]
+    async fn rotated(ids: &[u64]) -> Result<(), String> {
+        if ids.len() < 9 {
+            return read_all(ids).await;
+        }
+        let (start, end) = ids.split_at(9);
+        read_all(end).await?;
+        read_all(start).await
+    }
+
+    for length in 0..12_u64 {
+        let ids: Vec<u64> = (0..length).collect();
+        let (reads, is_ok) = observe!(rotated(&ids), None);
+        assert_eq!((reads.len(), is_ok), (ids.len(), true));
+    }
+}
+
+#[test]
 fn a_part_of_a_slice_has_the_rest_of_its_length() {
     #[effect]
     #[requires(Store)]
@@ -298,6 +319,18 @@ fn a_slice_can_be_taken_apart() {
 
     #[effect]
     #[requires(Store)]
+    #[effects(on_ok(Read = exactly(ids.len())), on_err(Read = at_most(ids.len())))]
+    async fn branches(ids: &[u64]) -> Result<(), String> {
+        if let Some((head, tail)) = ids.split_first() {
+            env.store().read(head).await?;
+            read_all(tail).await
+        } else {
+            Ok(())
+        }
+    }
+
+    #[effect]
+    #[requires(Store)]
     #[effects(Read = at_most(ids.len()))]
     async fn middle(ids: &[u64]) -> Result<(), String> {
         if let Some(third) = ids.get(2) {
@@ -313,6 +346,7 @@ fn a_slice_can_be_taken_apart() {
 
     check!(head_and_tail, until);
     check!(last, until);
+    check!(branches, until);
     check!(middle, |ids: &[u64], failure| match ids {
         [start @ .., _] if start.len() >= 2 => until(&[&ids[2..], &ids[..2]].concat(), failure),
         _ => first(ids, failure),

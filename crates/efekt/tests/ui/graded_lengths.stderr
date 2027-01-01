@@ -248,10 +248,37 @@ note: required by a bound in `efekt::__private::attempt`
     |     G::Output: Pair + BothAllow<G, I>,
     |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
-error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<some_heads::ids_len_minus_1, Times<1>>>>`, but occurs between `Times<0>` and `Times<0>`
-   --> tests/ui/graded_lengths.rs:116:16
+error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>`, but may occur any number of times
+   --> tests/ui/graded_lengths.rs:123:13
     |
-116 |         return Ok(());
+123 |             env.store().read(id).await?;
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
+    |
+    = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>>` is not implemented for `Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function or a part of one
+    = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
+help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
+   --> src/grade/flow.rs
+    |
+    | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>>`
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+    = note: required for `(grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+    = note: required for `((grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<Read, AtMost<Linear<Times<1>, Each<tail_of_another_block::ids_len_minus_1, Times<1>>>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::attempt`
+   --> src/grade/outcome.rs
+    |
+    | pub fn attempt<S, G, I>(
+...
+    |     G::Output: Pair + BothAllow<G, I>,
+    |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+
+error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Linear<Times<1>, Each<some_heads::ids_len_minus_1, Times<1>>>>`, but occurs between `Times<0>` and `Times<0>`
+   --> tests/ui/graded_lengths.rs:134:16
+    |
+134 |         return Ok(());
     |                ^^^^^^ the function can end here
     |
     = help: the trait `grade::flow::Fulfills<Read, Exactly<Linear<Times<1>, Each<some_heads::ids_len_minus_1, Times<1>>>>, Times<0>, Times<0>>` is not implemented for `grade::count::Greater`
@@ -272,9 +299,9 @@ note: required by a bound in `efekt::__private::can_end`
     |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Linear<Times<0>, Each<left_out::ids_len_is_0, Times<0>>>>`, but may occur `Times<1>`
-   --> tests/ui/graded_lengths.rs:130:5
+   --> tests/ui/graded_lengths.rs:148:5
     |
-130 |     env.store().read(&0).await?;
+148 |     env.store().read(&0).await?;
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
     |
     = help: the trait `grade::flow::AllowedBy<Read, AtMost<Linear<Times<0>, Each<left_out::ids_len_is_0, Times<0>>>>, Times<1>>` is not implemented for `grade::count::Greater`
@@ -300,9 +327,9 @@ note: required by a bound in `efekt::__private::attempt`
     |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Linear<Times<0>, Each<own_method::ids_len, Times<1>>>>`, but may occur `Times<1>`
-   --> tests/ui/graded_lengths.rs:148:9
+   --> tests/ui/graded_lengths.rs:166:9
     |
-148 |         env.store().read(head).await?;
+166 |         env.store().read(head).await?;
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ exceeds the budget for `Read`
     |
     = help: the trait `grade::flow::AllowedBy<Read, AtMost<Linear<Times<0>, Each<own_method::ids_len, Times<1>>>>, Times<1>>` is not implemented for `grade::linear::Unordered`
@@ -328,9 +355,9 @@ note: required by a bound in `efekt::__private::attempt`
     |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Linear<Times<0>, Each<own_method::ids_len, Times<1>>>>`, but may occur any number of times
-   --> tests/ui/graded_lengths.rs:149:9
+   --> tests/ui/graded_lengths.rs:167:9
     |
-149 |         read_all(tail).await?;
+167 |         read_all(tail).await?;
     |         ^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<0>, Each<own_method::ids_len, Times<1>>>>>` is not implemented for `Linear<Times<0>, Each<own_method::ids_len, Times<1>>>`
@@ -357,14 +384,14 @@ note: required by a bound in `efekt::__private::attempt`
     |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Linear<Times<1>, Each<another_tail::ids_len_minus_1, Times<1>, Each<tail_len, Times<0>>>>>`, but may occur any number of times
-   --> tests/ui/graded_lengths.rs:162:17
+   --> tests/ui/graded_lengths.rs:180:17
     |
-154 | macro_rules! two_tails {
+172 | macro_rules! two_tails {
 ...
-162 |                 read_all($tail).await?;
+180 |                 read_all($tail).await?;
     |                 ^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
 ...
-169 | two_tails!(tail);
+187 | two_tails!(tail);
     | ---------------- in this macro invocation
     |
     = help: the trait `grade::flow::AllowsAny<Read, AtMost<Linear<Times<1>, Each<another_tail::ids_len_minus_1, Times<1>, Each<tail_len, Times<0>>>>>>` is not implemented for `Linear<Times<1>, Each<another_tail::ids_len_minus_1, Times<1>, Each<tail_len, Times<0>>>>`

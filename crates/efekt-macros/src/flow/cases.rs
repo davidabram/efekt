@@ -483,6 +483,79 @@ mod tests {
         assert_eq!(cases[1].reaches(1, 1), Some(true));
     }
 
+    /// Numbers that look random, but are the same in every run.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, limit: u64) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mixed = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            (mixed ^ (mixed >> 31)) % limit
+        }
+
+        fn cut(&mut self) -> u64 {
+            match self.below(4) {
+                0 => self.below(3),
+                1 | 2 => self.below(3 * WIDTH),
+                _ => [u64::MAX, u64::MAX - 1, 1 << 60][usize::try_from(self.below(3)).unwrap()],
+            }
+        }
+    }
+
+    /// Every length has a case, whatever the function asks for, and a case never claims anything wrong about it.
+    #[test]
+    fn a_case_is_right_for_each_of_its_lengths() {
+        let mut numbers = Numbers(0);
+        let (mut divided, mut undivided) = (0, 0);
+        for _ in 0..3_000 {
+            let cuts: Vec<Vec<u64>> = (0..=numbers.below(4))
+                .map(|_| (0..numbers.below(6)).map(|_| numbers.cut()).collect())
+                .collect();
+            let positive = |cuts: &Vec<u64>| cuts.iter().copied().filter(|cut| *cut > 0).collect();
+            let found: Cuts = cuts.iter().map(positive).enumerate().collect();
+            let needed: usize = found.values().map(|cuts| cuts.len() + 1).product();
+            let cases = Case::all(&found, cuts.len());
+            assert!((1..=CASES).contains(&cases.len()), "{cuts:?}");
+            for _ in 0..20 {
+                let lengths = cuts.iter().map(|cuts| match cuts.as_slice() {
+                    [] => numbers.cut(),
+                    cuts => {
+                        let cut = cuts[usize::try_from(numbers.below(cuts.len() as u64)).unwrap()];
+                        cut.saturating_add(numbers.below(4)).saturating_sub(2)
+                    }
+                });
+                let lengths: Vec<_> = lengths.collect();
+                let mut found = cases.iter().filter(|case| contains(case, &lengths));
+                let (Some(case), None) = (found.next(), found.next()) else {
+                    panic!("{lengths:?} needs one case for {cuts:?}");
+                };
+                for (slice, (length, cuts)) in lengths.iter().zip(&cuts).enumerate() {
+                    for cut in cuts {
+                        match case.reaches(slice, *cut) {
+                            Some(answer) => assert_eq!(answer, length >= cut, "{lengths:?}"),
+                            None => assert!(needed > CASES, "{cuts:?} is not too much"),
+                        }
+                    }
+                    let skipped = numbers.cut();
+                    match case.number(Size::Slice { slice, skipped }) {
+                        Some((constant, None)) => {
+                            divided += 1;
+                            assert_eq!(length.checked_sub(skipped), Some(constant));
+                        }
+                        Some((constant, Some(other))) => {
+                            divided += 1;
+                            assert_eq!(other, slice);
+                            assert!(length.checked_sub(skipped) >= Some(constant));
+                        }
+                        None => undivided += 1,
+                    }
+                }
+            }
+        }
+        assert!(divided > 1_000 && undivided > 1_000);
+    }
+
     #[test]
     fn a_part_has_no_length_where_it_might_not_exist() {
         let cases = cases(&[&[2]]);

@@ -107,6 +107,7 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_stored_names.rs");
     cases.compile_fail("tests/ui/graded_invalid_number.rs");
     cases.compile_fail("tests/ui/graded_labels.rs");
+    cases.compile_fail("tests/ui/graded_length_cases.rs");
     cases.compile_fail("tests/ui/graded_length_evidence.rs");
     cases.compile_fail("tests/ui/graded_lengths.rs");
 }

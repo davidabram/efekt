@@ -110,6 +110,24 @@ async fn hidden_tail(ids: &[u64], others: &[u64]) -> Result<(), String> {
 
 #[effect]
 #[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn tail_of_another_block(ids: &[u64], others: Option<&[u64]>) -> Result<(), String> {
+    if let Ok(()) = (if let Some((_, tail)) = ids.split_first() {
+        let _ = tail;
+        Ok::<(), ()>(())
+    } else {
+        Err(())
+    }) && let Some(tail) = others
+    {
+        for id in tail {
+            env.store().read(id).await?;
+        }
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
 #[effects(Read = exactly(ids.len()))]
 async fn some_heads(ids: &[u64]) -> Result<(), String> {
     let Some((0, tail)) = ids.split_first() else {

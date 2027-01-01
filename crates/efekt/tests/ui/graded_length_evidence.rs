@@ -62,6 +62,50 @@ async fn constant(ids: &[u64]) -> Result<(), String> {
     Ok(())
 }
 
+trait Invented: Sized {
+    fn first(self) -> Option<u64> {
+        Some(0)
+    }
+
+    fn iter(self) -> std::slice::Iter<'static, u64> {
+        [0; 8].iter()
+    }
+}
+
+impl<const N: usize> Invented for &[u64; N] {}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn borrowed_for_the_method<const N: usize>(ids: [u64; N]) -> Result<(), String> {
+    if let Some(id) = (&ids).first() {
+        env.store().read(&id).await?;
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn borrowed_for_the_loop<const N: usize>(ids: [u64; N]) -> Result<(), String> {
+    for id in (&ids).iter() {
+        env.store().read(id).await?;
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn alias_in_parentheses<const N: usize>(ids: [u64; N]) -> Result<(), String> {
+    #[expect(unused_parens)]
+    let (list) = ids;
+    if let Some(id) = list.first() {
+        env.store().read(&id).await?;
+    }
+    Ok(())
+}
+
 mod nothing {
     #[expect(non_upper_case_globals)]
     pub const None: Option<()> = Some(());

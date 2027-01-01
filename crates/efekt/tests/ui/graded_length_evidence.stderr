@@ -52,30 +52,99 @@ help: disambiguate the method for candidate #2
 39 + Endless::len(&#[effect])
    |
 
-error[E0308]: mismatched types
-  --> tests/ui/graded_length_evidence.rs:80:9
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_length_evidence.rs:81:30
    |
-67 |     pub const None: Option<()> = Some(());
-   |     -------------------------- constant defined here
-...
-79 |     match ids.first() {
-   |           --- this expression has type `Option<&()>`
-80 |         None => return Ok(()),
-   |         ^^^^
-   |         |
-   |         expected `Option<&()>`, found `Option<()>`
-   |         `None` is interpreted as a constant, not a new binding
+81 |     if let Some(id) = (&ids).first() {
+   |                              ^^^^^ multiple `first` found
    |
-   = note: expected enum `Option<&()>`
-              found enum `Option<()>`
-help: introduce a new binding instead
+note: candidate #1 is defined in an impl of the trait `Invented` for the type `&[u64; N]`
+  --> tests/ui/graded_length_evidence.rs:66:5
    |
-80 -         None => return Ok(()),
-80 +         other_none => return Ok(()),
+66 |     fn first(self) -> Option<u64> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: candidate #2 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+help: disambiguate the method for candidate #1
+   |
+77 - #[effect]
+77 + Invented::first(#[effect])
+   |
+help: disambiguate the method for candidate #2
+   |
+77 - #[effect]
+77 + efekt::__private::SliceMethods::first(#[effect])
    |
 
-error[E0080]: evaluation panicked: `None` is not the variant of `core::option::Option` here
-  --> tests/ui/graded_length_evidence.rs:80:9
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_length_evidence.rs:91:22
    |
-80 |         None => return Ok(()),
-   |         ^^^^ evaluation of `replaced_variant::{closure#0}::{closure#0}::_` failed here
+91 |     for id in (&ids).iter() {
+   |                      ^^^^ multiple `iter` found
+   |
+note: candidate #1 is defined in an impl of the trait `Invented` for the type `&[u64; N]`
+  --> tests/ui/graded_length_evidence.rs:70:5
+   |
+70 |     fn iter(self) -> std::slice::Iter<'static, u64> {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = note: candidate #2 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+help: disambiguate the method for candidate #1
+   |
+87 - #[effect]
+87 + Invented::iter(#[effect])
+   |
+help: disambiguate the method for candidate #2
+   |
+87 - #[effect]
+87 + efekt::__private::SliceMethods::iter(#[effect])
+   |
+
+error[E0034]: multiple applicable items in scope
+   --> tests/ui/graded_length_evidence.rs:103:28
+    |
+103 |     if let Some(id) = list.first() {
+    |                            ^^^^^ multiple `first` found
+    |
+note: candidate #1 is defined in an impl of the trait `Invented` for the type `&[u64; N]`
+   --> tests/ui/graded_length_evidence.rs:66:5
+    |
+ 66 |     fn first(self) -> Option<u64> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = note: candidate #2 is defined in an impl of the trait `efekt::__private::SliceMethods` for the type `C`
+help: disambiguate the method for candidate #1
+    |
+ 97 - #[effect]
+ 97 + Invented::first(#[effect])
+    |
+help: disambiguate the method for candidate #2
+    |
+ 97 - #[effect]
+ 97 + efekt::__private::SliceMethods::first(#[effect])
+    |
+
+error[E0308]: mismatched types
+   --> tests/ui/graded_length_evidence.rs:124:9
+    |
+111 |     pub const None: Option<()> = Some(());
+    |     -------------------------- constant defined here
+...
+123 |     match ids.first() {
+    |           --- this expression has type `Option<&()>`
+124 |         None => return Ok(()),
+    |         ^^^^
+    |         |
+    |         expected `Option<&()>`, found `Option<()>`
+    |         `None` is interpreted as a constant, not a new binding
+    |
+    = note: expected enum `Option<&()>`
+               found enum `Option<()>`
+help: introduce a new binding instead
+    |
+124 -         None => return Ok(()),
+124 +         other_none => return Ok(()),
+    |
+
+error[E0080]: evaluation panicked: `None` is not the variant of `core::option::Option` here
+   --> tests/ui/graded_length_evidence.rs:124:9
+    |
+124 |         None => return Ok(()),
+    |         ^^^^ evaluation of `replaced_variant::{closure#0}::{closure#0}::_` failed here
