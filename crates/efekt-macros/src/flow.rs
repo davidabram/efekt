@@ -580,10 +580,15 @@ impl Tracer {
     /// Describes a block that only runs if a pattern has given names to these slices.
     fn block_with(&mut self, named: Vec<Named>, block: &mut Block) {
         self.within_block(block, |tracer, statements| {
-            let lengths = tracer.measure(named).into_iter();
-            tracer.insertions.extend(lengths.map(|length| (0, length)));
+            tracer.measure_block(named);
             tracer.statements(statements, true);
         });
+    }
+
+    /// Introduces the variables for the lengths of these slices at the beginning of the current block.
+    fn measure_block(&mut self, named: Vec<Named>) {
+        let lengths = self.measure(named).into_iter();
+        self.insertions.extend(lengths.map(|length| (0, length)));
     }
 
     /// Describes a block, and proves there what the description relies on.
@@ -949,9 +954,8 @@ impl Tracer {
 
     /// Describes a block that only runs if a condition is true. Returns the condition.
     fn guarded(&mut self, condition: &mut Expr, block: &mut Block) -> Condition {
-        let outer = std::mem::take(&mut self.slices.named);
-        let condition = self.condition(condition);
-        let named = std::mem::replace(&mut self.slices.named, outer);
+        let mut named = Vec::new();
+        let condition = self.condition(condition, &mut named);
         self.block_with(named, block);
         condition
     }
@@ -1091,7 +1095,7 @@ impl Tracer {
         } = operation;
         match op {
             BinOp::And(_) | BinOp::Or(_) => {
-                let condition = self.connective(left, op, right);
+                let condition = self.connective(left, op, right, &mut Vec::new());
                 self.branch(condition, Steps::new(), Steps::new());
             }
             BinOp::Add(_)
@@ -1138,8 +1142,8 @@ impl Tracer {
         self.push(Kind::AnyOrder(left, right));
     }
 
-    /// Describes an expression that decides what follows.
-    fn condition(&mut self, expression: &mut Expr) -> Condition {
+    /// Describes an expression that decides what follows, and adds the slices that have names if it is true.
+    fn condition(&mut self, expression: &mut Expr, named: &mut Vec<Named>) -> Condition {
         if !attributes(expression).is_empty() {
             return Condition::Evaluate(self.part(|tracer| tracer.expression(expression)));
         }
@@ -1149,8 +1153,7 @@ impl Tracer {
             if let Some(condition) = self.match_outcome(pat, expr) {
                 self.expressions += 1;
                 self.introduce(pat, value.as_ref());
-                let named = self.named(parts);
-                self.slices.named.extend(named);
+                named.extend(self.named(parts));
                 return condition;
             }
         }
@@ -1168,11 +1171,11 @@ impl Tracer {
                 ..
             }) => {
                 self.expressions += 1;
-                self.connective(left, op, right)
+                self.connective(left, op, right, named)
             }
             Expr::Group(ExprGroup { expr, .. }) | Expr::Paren(ExprParen { expr, .. }) => {
                 self.expressions += 1;
-                self.condition(expr)
+                self.condition(expr, named)
             }
             Expr::Lit(ExprLit {
                 lit: Lit::Bool(literal),
@@ -1187,7 +1190,7 @@ impl Tracer {
                 ..
             }) => {
                 self.expressions += 1;
-                match self.condition(expr) {
+                match self.condition(expr, named) {
                     condition if condition.is_unknown() => condition,
                     condition => Condition::Not(Box::new(condition)),
                 }
@@ -1197,9 +1200,15 @@ impl Tracer {
     }
 
     /// Describes `left && right` or `left || right`.
-    fn connective(&mut self, left: &mut Expr, operator: &BinOp, right: &mut Expr) -> Condition {
-        let left = Box::new(self.condition(left));
-        let right = Box::new(self.condition(right));
+    fn connective(
+        &mut self,
+        left: &mut Expr,
+        operator: &BinOp,
+        right: &mut Expr,
+        named: &mut Vec<Named>,
+    ) -> Condition {
+        let left = Box::new(self.condition(left, named));
+        let right = Box::new(self.condition(right, named));
         match operator {
             _ if left.is_unknown() && right.is_unknown() => Condition::unknown(),
             BinOp::And(_) => Condition::And(left, right),

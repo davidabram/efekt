@@ -19,6 +19,7 @@ use syn::{
 };
 
 use super::bindings::{self, Matches, Reliance as Evidence, Stored};
+use super::slices::Named;
 use super::steps::{Condition, Ending, Extent, Jump, Kind, Reach, Step, Steps};
 use super::{Guards, Interest, Place, Tracer, attributes};
 use crate::names;
@@ -421,8 +422,10 @@ impl Tracer {
             Expr::If(branch) if branch.else_branch.is_some() => {
                 self.expressions += 1;
                 let (condition, then) = self.with_names(|tracer| {
-                    let condition = tracer.condition(&mut branch.cond);
-                    let then = tracer.part(|tracer| tracer.tail(&mut branch.then_branch, sink));
+                    let mut named = Vec::new();
+                    let condition = tracer.condition(&mut branch.cond, &mut named);
+                    let block = &mut branch.then_branch;
+                    let then = tracer.part(|tracer| tracer.tail_with(named, block, sink));
                     (condition, then)
                 });
                 let otherwise = self.part(|tracer| {
@@ -574,8 +577,14 @@ impl Tracer {
 
     /// Describes a block whose value is a `Result`, and what happens with it.
     pub fn tail(&mut self, block: &mut Block, sink: Sink) {
+        self.tail_with(Vec::new(), block, sink);
+    }
+
+    /// Describes such a block that only runs if a pattern has given names to these slices.
+    fn tail_with(&mut self, named: Vec<Named>, block: &mut Block, sink: Sink) {
         let end = Place::at(block.brace_token.span.close());
         self.within_block(block, |tracer, statements| {
+            tracer.measure_block(named);
             if let Some((Stmt::Expr(last, None), others)) = statements.split_last_mut()
                 && attributes(last).is_empty()
             {

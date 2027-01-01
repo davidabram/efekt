@@ -424,8 +424,6 @@ pub struct Slices {
     pub needs_cases: bool,
     /// The lengths of the arguments of calls, by the names of their slots.
     pub calls: BTreeMap<String, Vec<Option<Size>>>,
-    /// The slices that the current condition names, if it is true.
-    pub named: Vec<Named>,
 }
 
 impl Tracer {
