@@ -616,16 +616,21 @@ functions that contain such code, and would check all of them again after each e
 The types are enough for everything except one thing: `Lent<'a>` and `Lent<'b>` are two labels, and only the
 borrow checker can tell them apart.
 
-So one call is before the body, where the borrow checker sees it:
+So three things are where the borrow checker sees them. The comments tell what each of them compares:
 
 ```rust,ignore
-let (contract, (slot0, (slot1, ()))) = link::<Contract, (_, (_, ()))>();
+graded(move |environment, contract| async move {             // the signature, and `contract`
+    let (slot0, (slot1, ())) = link::<Contract, _>(contract); // `contract`, and each slot
+    let first = recorded(load(first), &environment, slot0).await?; // a slot, and its operation
+    // ...
+})
 ```
 
-It requires `G: DeclaredIn<Contract, I>` for each slot, where `G` is the grade of the operation and `I` lists
+`link` requires `G: DeclaredIn<Contract, I>` for each slot, where `G` is the grade of the operation and `I` lists
 the positions of its labels in the contract. The description infers the same `I`, because `Charge` finds each
 label at its position in the state. So the numbers are counted for exactly those labels that the borrow
-checker has compared. `graded_lifetimes.rs` in the compile-fail tests fails without this call.
+checker has compared. The description uses nothing but these positions, so it can stay in the
+branch that the borrow checker skips.
 
 Two positions are special:
 
@@ -635,9 +640,66 @@ Two positions are special:
 - `Undeclared` is for a label that the contract does not have. `DeclaredIn` accepts it, and no state does. The
   only purpose is that the message names the label.
 
-**The grade is stated twice if it depends on a slice.** The types that stand for the lengths are declared in
-the body, where they can hide a label of the same name. The argument of `graded` is in their scope, and has to
-be the grade in the signature. Without it, a function could promise one effect and perform another one.
+### Which lifetime a label has
+
+Labels are equal if they are the same type, including all lifetimes. It does not matter whether a contract
+names them. This one is correct:
+
+```rust,ignore
+#[effect]
+#[effects(Lent<'_> = exactly(1))]
+async fn lends(book: &u64) -> Result<u64, String> {
+    lend(book).await
+}
+```
+
+And this one is an error, because callers would read that the function has lent `book`:
+
+```rust,ignore
+#[effect]
+#[effects(Lent<'_> = exactly(1))]
+async fn lends_another_book(book: &u64) -> Result<u64, String> {
+    let other = 1;
+    lend(&other).await // error: `other` does not live long enough
+}
+```
+
+**A contract is written twice, and only the signature gives it a meaning.** The macro needs the contract in the
+return type and in the body. The same words can mean something else there. In a return type, `'_` is the
+lifetime of the only parameter that has one. In a body, it is any lifetime that fits. The same is true for
+everything that leaves out a lifetime without showing it: `Lent` instead of `Lent<'_>`, `&str`, an alias or a
+macro that contains one of them, and `Box<dyn Page>`, which means `dyn Page + 'static` in a signature.
+
+Therefore the contract in the body is never used on its own. `graded` passes a value to the body whose type is
+the grade in the signature, and `link` requires that the contract in the body is the type of this value. This
+does not depend on how somebody has written a lifetime. So the macro does not have to recognize the forms, and
+none of them is forbidden. If a signature is not clear, for example `'_` with two parameters that have
+lifetimes, the compiler asks for a name as in every other signature.
+
+**Labels do not become longer or shorter.** The compiler can use a `Page<'static>` as a `Page<'a>` if `Page`
+contains just a reference. An effect on one is still not an effect on the other, and `check_grade` has never
+accepted that. So `Slot` and `Operation` are invariant in the grade: they contain it as a parameter and as a
+result of a function pointer. Without that, a label could change on the way from the operation to the
+contract. The reference itself can become shorter before the call, as always. `lend(&BOOK)` with a `static`
+lends the book for as long as the contract says.
+
+**A contract about slices has other types in the body.** The types that stand for the lengths are declared
+there, while the signature contains `Argument<0>`. So `restated` takes the place of the first `link`. It
+requires the same labels in the same order, and ignores the numbers, which the macro has written. It also
+finds out if one of the types for the lengths hides a label with the same name.
+
+The compile-fail tests `graded_elided_lifetimes.rs`, `graded_lifetime_variance.rs` and `graded_lifetimes.rs`
+contain contracts that are wrong in each of these ways, and `graded_lifetime_forms.rs` contains correct ones.
+They are examples, and not a proof.
+
+What is left:
+
+- A contract cannot contain two labels that differ only in their lifetimes. The trait solver finds the
+  position of a label before the borrow checker knows its lifetimes, so it asks for type annotations. Use two
+  different types.
+- The messages about lifetimes come from the borrow checker. It names the operation if a value does not live
+  long enough. Otherwise it points at `#[effect]` and the parameters, and not at the label.
+- `#[emits(Lent<'_>)]` and `assume_grade` are [trusted](#what-is-trusted), and so are their lifetimes.
 
 ## What it costs
 
@@ -786,7 +848,7 @@ relate to that:
 | `Linear`, `Each` in a signature | Checked | Like every grade. A label without `Depends` stands for any number |
 | `Planned`, `Computation` for an own type | Rejected | The field of `Effect` is private, so there is no effect of that type |
 | `grade!` and `#[emits]` with a length | Rejected | Errors of the macros |
-| `__private::Length`, `Slot`, `Checked`, `called`, `graded` | Internal | The generated code needs them |
+| `__private::Length`, `Slot`, `Checked`, `called`, `graded`, `depending` | Internal | The generated code needs them |
 | `Operation::__new`, `Tracked::__new`, `__efekt_track` | Internal | The same |
 
 **Why the internal part is not sealed.** The macros expand in the crate of the user, so the compiler cannot

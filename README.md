@@ -994,6 +994,8 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - In a block that contains an item with an attribute macro, such as another function with `#[effect]`, no name
   counts as a slice or a stored result. The attribute could declare the same name. Move the item out of the
   function.
+- Labels with different lifetimes are different effects, even if Rust could use one type as the other. A
+  contract cannot contain two labels that differ only in their lifetimes.
 - Names that begin with `__efekt_` are reserved in a function with `#[effects]`.
 
 If two services of a function have accessors with the same name, calling that accessor is an error, as
@@ -1493,7 +1495,7 @@ corresponds to `Effect<A, E, R>`.
   where
       __Env: HasDatabase,
   {
-      suspended(move |environment: __Env| async move {
+      suspended(move |environment: __Env, _| async move {
           let result: Result<User, DatabaseError> = {
               let env = &environment;
               let id = id;
@@ -1517,9 +1519,9 @@ corresponds to `Effect<A, E, R>`.
   operation in a zero-sized slot, and describes the control flow of the body as function calls:
 
   ```rust,ignore
-  async move {
+  graded(move |environment: __Env, contract| async move {
       type Contract = (Occurs<Read, Between<Times<1>, Times<2>>>, ());
-      let (contract, (slot0, (slot1, ()))) = link::<Contract, (_, (_, ()))>();
+      let (slot0, (slot1, ())) = link::<Contract, (_, (_, ()))>(contract);
       let result = {
           let env = <__Env as HasDatabase>::track(&environment, ());
           let first = recorded(load_user(first), &environment, slot0).await?;
@@ -1536,8 +1538,11 @@ corresponds to `Effect<A, E, R>`.
           can_end(state);
       }
       (environment, result)
-  }
+  })
   ```
+
+  The type of `contract` is the grade in the signature. So a lifetime that the contract leaves out, as in
+  `Lent<'_>`, is the same one for the body as for the callers.
 
   A state is a type with the least and the greatest number of occurrences of each label. The trait
   solver computes the next one, so mistakes are type errors and the calls never have to run. They do
