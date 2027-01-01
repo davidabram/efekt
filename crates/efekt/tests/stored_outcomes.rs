@@ -800,6 +800,90 @@ fn an_iteration_can_decide_with_results_from_outside() {
 }
 
 #[test]
+fn a_block_can_decide_with_a_variable_of_its_own() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4), Write = exactly(1)))
+        [Some((4..=4, 0..=0)), Some((1..=4, 1..=1))];
+        by_if_let {
+            let first = batch().await;
+            if let Ok(()) = ({
+                if first.is_err() { save(1).await?; }
+                let second = logged().await;
+                second
+            }) {}
+            first
+        }
+        by_match {
+            let first = batch().await;
+            match { if first.is_err() { save(1).await?; } { let second = logged().await; second } } {
+                Ok(()) => first,
+                Err(()) => first,
+            }
+        }
+        by_while_let {
+            let first = batch().await;
+            if first.is_err() { save(1).await?; }
+            while let Err(()) = ({ let second = logged().await; second }) { return first; }
+            first
+        }
+        by_matches {
+            let first = batch().await;
+            let second = { if first.is_err() { save(1).await?; } let third = logged().await; third };
+            if matches!(second, Ok(())) { first } else { first }
+        }
+    }
+}
+
+/// A pattern with a constant of this kind is an error if the function relies on it.
+#[test]
+#[allow(non_upper_case_globals, reason = "they look like variables")]
+fn a_variable_that_is_hidden_is_not_inspected() {
+    const limit: u32 = 1;
+    check! {
+        (on_ok(Read = between(5, 8)), on_err(Read = between(2, 8)))
+        [Some((5..=8, 0..=0)), Some((2..=8, 0..=0))];
+        by_a_tuple {
+            let result = batch().await;
+            if let Ok(limit) = ({ let (result, _) = (batch().await, 0); result }) {}
+            result
+        }
+        by_a_late_value {
+            let result = batch().await;
+            if let Ok(limit) = ({
+                let value = batch().await;
+                let result: Result<u32, ()>;
+                result = value;
+                result
+            }) {}
+            result
+        }
+        by_an_arm {
+            let result = batch().await;
+            if let Ok(limit) = (match Some(batch().await) {
+                Some(result) => result,
+                None => unreachable!(),
+            }) {}
+            result
+        }
+        by_a_condition {
+            let result = batch().await;
+            if let Ok(limit) = (if let (true, Some(result)) = (true, Some(batch().await)) {
+                result
+            } else {
+                unreachable!()
+            }) {}
+            result
+        }
+        by_an_item {
+            let result = batch().await;
+            let _ = batch().await;
+            if let Ok(limit) = ({ const result: Result<u32, ()> = Ok(2); result }) {}
+            result
+        }
+    }
+}
+
+#[test]
 fn a_place_that_is_never_reached_needs_no_declaration() {
     check! {
         (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;

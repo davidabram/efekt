@@ -256,15 +256,21 @@ impl Tracer {
                 let Some((_, otherwise)) = &branch.else_branch else {
                     return Preview::default();
                 };
-                let branches = [
-                    self.preview_block(&branch.then_branch),
-                    self.preview(otherwise),
-                ];
-                Preview::any(branches)
+                let then = self.with_names(|tracer| {
+                    tracer.preview_names(&branch.cond);
+                    tracer.preview_block(&branch.then_branch)
+                });
+                Preview::any([then, self.preview(otherwise)])
             }
             Expr::Match(selection) => {
-                let arms = selection.arms.iter();
-                Preview::any(arms.map(|arm| self.preview(&arm.body)))
+                let value = self.bindings.find(&selection.expr);
+                let arms = selection.arms.iter().map(|arm| {
+                    self.with_names(|tracer| {
+                        tracer.bindings.introduce(&mut arm.pat.clone(), value);
+                        tracer.preview(&arm.body)
+                    })
+                });
+                Preview::any(arms)
             }
             Expr::MethodCall(call) => {
                 known(self.keeps_outcome(call) && self.has_outcomes(&call.receiver))
@@ -283,28 +289,48 @@ impl Tracer {
         }
     }
 
+    /// Adds the variables of the patterns in the condition of an `if`.
+    fn preview_names(&mut self, condition: &Expr) {
+        match condition {
+            Expr::Binary(operation) => {
+                self.preview_names(&operation.left);
+                self.preview_names(&operation.right);
+            }
+            Expr::Group(group) => self.preview_names(&group.expr),
+            Expr::Let(condition) => {
+                let value = self.bindings.find(&condition.expr);
+                self.bindings.introduce(&mut condition.pat.clone(), value);
+            }
+            Expr::Paren(parentheses) => self.preview_names(&parentheses.expr),
+            _ => {}
+        }
+    }
+
     /// Looks at the last expression of a block, which can be a variable of the block.
     fn preview_block(&mut self, block: &Block) -> Preview {
         let Some((Stmt::Expr(last, None), statements)) = block.stmts.split_last() else {
             return Preview::default();
         };
         self.with_names(|tracer| {
+            tracer.bindings.enter(block);
             for statement in statements {
                 let Stmt::Local(local) = statement else {
                     continue;
                 };
                 let name = bindings::variable_of(&local.pat);
-                if let Some((name, init)) = name.zip(local.init.as_ref()) {
-                    let value = tracer.preview(&init.expr);
-                    let is_stored = value.has_outcomes && !value.is_exclusive;
-                    let stored = is_stored.then_some(Stored {
-                        result: usize::MAX,
-                        is_reference: value.is_reference,
-                        companion: None,
-                        origin: None,
-                    });
-                    tracer.bindings.store(name, stored);
-                }
+                let Some((name, init)) = name.zip(local.init.as_ref()) else {
+                    tracer.bindings.introduce(&mut local.pat.clone(), None);
+                    continue;
+                };
+                let value = tracer.preview(&init.expr);
+                let is_stored = value.has_outcomes && !value.is_exclusive;
+                let stored = is_stored.then_some(Stored {
+                    result: usize::MAX,
+                    is_reference: value.is_reference,
+                    companion: None,
+                    origin: None,
+                });
+                tracer.bindings.store(name, stored);
             }
             tracer.preview(last)
         })
@@ -549,11 +575,23 @@ impl Tracer {
     }
 
     /// Describes a `Result` whose outcome decides what follows.
+    ///
+    /// If it is the value of a block, the results that the block has stored are forgotten together with
+    /// those of the block around it. Otherwise, something would follow the decision, which then only
+    /// jumps could express.
     fn outcome(&mut self, expression: &mut Expr) -> Condition {
         let (success, failure) = (self.scope_count, self.scope_count + 1);
         self.scope_count += 2;
         let sink = Sink::Branch { success, failure };
         let mut steps = self.part(|tracer| tracer.result(expression, sink));
+        let is_forgotten =
+            |step: &Step| step.conditions.is_empty() && matches!(step.kind, Kind::Forget(_));
+        let length = steps
+            .iter()
+            .rev()
+            .take_while(|step| is_forgotten(step))
+            .count();
+        let forgotten = steps.split_off(steps.len() - length);
         let condition = match steps.last() {
             Some(Step {
                 conditions,
@@ -565,6 +603,7 @@ impl Tracer {
                 condition.clone()
             }
             _ => {
+                steps.extend(forgotten);
                 return Condition::Outcome {
                     success,
                     failure,
@@ -573,6 +612,11 @@ impl Tracer {
             }
         };
         steps.pop();
+        for step in forgotten {
+            if let Kind::Forget(results) = step.kind {
+                self.stored.extend(results);
+            }
+        }
         Condition::After(steps, Box::new(condition))
     }
 
