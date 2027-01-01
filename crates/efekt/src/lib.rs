@@ -523,6 +523,9 @@ pub mod __private {
 /// the function directly. For all other arguments, such as `&ids[1..]`, and for combinators, the effects can
 /// occur any number of times. The same is true for a loop over a slice within another one.
 ///
+/// Only the function with this contract tells which of its arguments it is about. A function without
+/// `#[effect]` that returns its effect can have passed on other slices, so it cannot be called in this way.
+///
 /// ## What can be awaited
 ///
 /// Every operation needs a known grade. These have one:

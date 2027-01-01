@@ -792,7 +792,9 @@ async fn read_groups(users: &[u64], orders: &[u64]) -> Result<u64, String> {
 - **Calls.** If the contract of another function depends on a length, call and await it directly, as in
   `read_all(users).await`, with a parameter of the own function. For anything else, as in
   `read_all(&users[1..])`, a combinator or a closure, the compiler only knows that the effects can occur any
-  number of times. The function can be in another crate.
+  number of times. The function can be in another crate. But it has to be the one with `#[effect]`: if
+  another function returns its effect, nobody knows which slices that function has passed on. Calling that one
+  with your slices is an error, even if its signature contains the same grade.
 
 If a contract is wrong, the compiler shows the numbers as types. `items_len` stands for `items.len()`:
 
@@ -992,6 +994,7 @@ Some correct contracts are rejected as well, because the compiler only sees the 
 - In a block that contains an item with an attribute macro, such as another function with `#[effect]`, no name
   counts as a slice or a stored result. The attribute could declare the same name. Move the item out of the
   function.
+- Names that begin with `__efekt_` are reserved in a function with `#[effects]`.
 
 If two services of a function have accessors with the same name, calling that accessor is an error, as
 it is without a contract. Choose another name with `#[service(accessor = "...")]`, or use each service

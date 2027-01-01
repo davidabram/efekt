@@ -502,6 +502,11 @@ a macro. Two things have to agree before a loop or an argument counts as a slice
 not `&[T]`, or a `#[cfg]` could remove the statement. Everything else has no companion: parts of slices,
 variables from patterns, and the values of blocks.
 
+Hygiene keeps macros from declaring a companion, but not the user, whose names have the same origin. With
+`let __efekt_length_others = __efekt_length_items;`, a loop over `others` would count as one over `items`. So a
+graded function cannot contain a name that begins with `__efekt_`, not even as a raw identifier or in the
+arguments of a macro.
+
 `iterated(iterator, companion, slot)` accepts only `&[T]`, `slice::Iter<T>` and `Range<usize>`. The iterator is
 `items`, `items.iter()` or `0..items.len()`, where `items` has a type that is written as `&[T]`. The own methods
 of slices come before those of any trait, so nobody can define another `len` or `iter` for them. Ranges such
@@ -522,21 +527,33 @@ Grade = Depends<
 >
 ```
 
-For `process(all, users).await`, the macro generates `called(process, process(all, users), (L0, (L1, ())), slot)`.
-`L0` is the companion of `all`, or `Unmeasured` if there is none. `Apply` replaces each `Argument<I>` by the
+For `process(all, users).await`, the macro generates this:
+
+```rust,ignore
+let callee = Slot::NEW;
+called(callee, callee(process, callee)(all, users), (L0, (L1, ())), slot).await
+```
+
+The function `callee` returns `process`, and tells the variable `callee` its type. So the parameters that are
+compared are those of the function that is called, with the same generic arguments. `L0` is the companion of `all`, or `Unmeasured` if there is none. `Apply` replaces each `Argument<I>` by the
 list in `LI`, multiplied by its factor, and adds everything. With `Unmeasured`, the number is anything from 0
 to `WithoutLimit`. This only uses the type of the function, so it makes no difference in which crate it is,
 or under which name.
 
 **A call is not always the call of the function with the contract.** `second(users, read_all(orders))` returns
-an effect whose contract is about `orders`, and `users` is at position 0. Three things rule that out:
+an effect whose contract is about `orders`, and `users` is at position 0. The types of both slices can be the
+same, so types alone never tell which one is meant. Three things rule that out:
 
 - `Depends` contains the types of all parameters, and `called` requires that `process` has exactly those. A
   function that receives the effect would have a parameter whose type contains itself.
 - A closure such as `|a, b| copy(b, a)` has the right types. So the macro uses `called` only if the function is
   the name of an item: a path with several segments, or a name that no pattern in the function introduces.
-- An item has to state the contract in its signature. `grade!` and `#[emits]` cannot express one about lengths,
-  so only `#[effect]` does. Writing `Depends` by hand is like `assume_grade`.
+- An item can have `Depends` in its signature as well, and return `copy(b, a)`. The types are right then, and the
+  grade is that of `copy`. But it is about the parameters of `copy`, and not about those of the item. So
+  `called` also requires `Checked`, which only the effect that `#[effect]` creates implements. A type
+  `impl Computation` has no other traits than those in the signature, and only the macro writes this one.
+
+If one of them is missing, the call is an error. Nothing falls back to the types.
 
 The types of the parameters are in the return type, so their lifetimes need names. The macro adds `'__efekt_0`
 and so on, also for a return type that borrows from the only one of them. That is why `impl Trait` is not
@@ -694,11 +711,39 @@ function: its contract is all that remains of its results.
 | `untracked(future)` | The future performs no effect that a contract is about |
 | `assume_grade()` | The effect has this grade |
 
-Implementing `Planned` by hand is no way around the checker. Only the constructors and combinators create
-an `Effect`, because its field is private.
+Nothing else that the documentation of `efekt` mentions can make a contract wrong. This is how all parts
+relate to that:
 
-`efekt::__private` and names that begin with `__efekt` belong to the generated code. Using them by hand
-is not supported, and can break these rules.
+| Part | Kind | Why |
+|---|---|---|
+| `#[effects]` | Checked | The compiler follows every path. What it does not understand is an error |
+| `check_grade` | Checked | The grade of the effect has to respect the contract. `Depends` is not accepted as a contract |
+| Calls with slices | Checked | See [What callers know](#what-callers-know) |
+| Combinators, `provide_to`, other arguments than slices | Approximated | Lengths can be any number |
+| Loops over slices within each other, `while`, other iterators | Approximated | No upper limit |
+| Where ways meet | Approximated | The range contains all of them |
+| `#[emits]`, and implementations of services | Trusted | Nobody looks into an implementation |
+| `assume_grade`, `untracked` | Trusted | That is what they are for |
+| `Depends`, `Argument` in a signature | Checked, without lengths | The effect has to have this grade, and callers learn nothing about their slices from it. That is also true after `assume_grade` |
+| `Linear`, `Each` in a signature | Checked | Like every grade. A label without `Depends` stands for any number |
+| `Planned`, `Computation` for an own type | Rejected | The field of `Effect` is private, so there is no effect of that type |
+| `grade!` and `#[emits]` with a length | Rejected | Errors of the macros |
+| `__private::Length`, `Slot`, `Checked`, `called`, `graded` | Internal | The generated code needs them |
+| `Operation::__new`, `Tracked::__new`, `__efekt_track` | Internal | The same |
+
+**Why the internal part is not sealed.** The macros expand in the crate of the user, so the compiler cannot
+tell generated code from code that somebody has written. Whatever the macro can name, others can name as well.
+A private constructor does not help: a type in `Grade = ...` is a statement without a value. So what is left
+is to keep all of it apart from everything that somebody would use by accident. To state a wrong contract about
+lengths, a signature has to contain `efekt::__private::Checked`. `Depends` alone, for example from a message of
+the compiler, is not enough.
+
+Everything in `efekt::__private`, every name that begins with `__efekt`, and every method that begins with `__`
+belongs to the generated code. Using them by hand is not supported, and is like `assume_grade`, but without
+saying so.
+
+**Attribute macros below `#[effect]`** receive the generated function after it has been checked. Such a macro can
+change anything, for example the order of the parameters. Macros above `#[effect]` only change what is checked.
 
 Code that does not use `env` is outside of all contracts. It can open a file, or block on an effect
 with an environment of its own.
