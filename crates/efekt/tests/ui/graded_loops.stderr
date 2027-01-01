@@ -177,7 +177,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtM
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, AtMost<Times<0, Times<0, Times<1>>>>>` is not implemented for `Times<0, Times<0, Times<1>>>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
    --> src/grade/flow.rs
@@ -203,7 +204,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Times<4>>>` is not implemented for `Times<4>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
    --> src/grade/flow.rs
@@ -249,7 +251,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Times<6>>>` is not implemented for `Times<6>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
    --> src/grade/flow.rs
@@ -330,7 +333,8 @@ error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exa
     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Read` has no upper bound here
     |
     = help: the trait `grade::flow::AllowsAny<Read, Exactly<Times<1>>>` is not implemented for `Times<1>`
-    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`
+    = note: an operation in a loop counts for every iteration; their number is known only for ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for slices if the contract contains a length, as in `exactly(ids.len())`
+    = note: a function whose contract contains a length can occur any number of times unless it is called directly with a parameter of this function
     = note: declare `Read` as `unlimited` or `at_least(N)` if there is no limit
 help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
    --> src/grade/flow.rs

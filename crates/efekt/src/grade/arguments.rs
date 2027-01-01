@@ -1,0 +1,250 @@
+//! How a caller finds out what a contract says about its own slices.
+//!
+//! The contract of a function can only refer to the parameters of that function. What an argument is, only
+//! the caller knows. So [`called`] replaces each length by that of the argument. Everything else treats
+//! the lengths as unknown, for example the combinators of [`Effect`](crate::Effect).
+
+use core::marker::PhantomData;
+
+use super::count::{Add, Repeat, Sum};
+use super::flow::{Charge, Respects, Slot};
+use super::linear::PerElement;
+use super::outcome::{Dependent, Divide};
+use super::{
+    AndThen, AtLeast, AtMost, Between, Depends, Each, Exactly, Linear, Occurs, OnOutcome, Optional,
+    OrElse, Then, Times, Ungraded, Unlimited, WithoutLimit,
+};
+use crate::perform::Graded;
+
+/// The length of a slice, which a variable next to that of the slice stands for.
+///
+/// It has the same scope as the variable, and the same origin if macros are involved. So the compiler
+/// decides which slice a name refers to. `U` is the length as a list of [`Each`].
+pub struct Length<U>(PhantomData<fn() -> U>);
+
+impl<U> Length<U> {
+    /// Only the macro may use this, next to the parameter that has the length.
+    pub const NEW: Self = Self(PhantomData);
+}
+
+impl<U> Clone for Length<U> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<U> Copy for Length<U> {}
+
+/// Takes the place of a [`Length`] if nothing is known about an argument.
+#[derive(Clone, Copy)]
+pub struct Unmeasured;
+
+/// Tells the slot of a call its grade, and returns the operation.
+///
+/// `lengths` contains a [`Length`] or [`Unmeasured`] for each argument.
+///
+/// A contract that depends on the arguments states the types of all parameters, and `function` must have
+/// exactly these. So it cannot be a function that only returns an effect which it has received, like
+/// `second(users, load_all(orders))`: the type of that effect would have to contain itself.
+///
+/// A closure could have the same parameters and use them in another order. The macro therefore only calls
+/// this if `function` is the name of an item. An item has to state the contract that it returns, and only
+/// the macro writes [`Depends`].
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "it only exists for its type")]
+pub fn called<F, A, O, L>(
+    function: F,
+    operation: O,
+    lengths: L,
+    slot: Slot<<O::Grade as Apply<A, L>>::Output>,
+) -> O
+where
+    F: Function<A, Output = O>,
+    O: Graded,
+    O::Grade: Apply<A, L>,
+{
+    let _ = (function, lengths, slot);
+    operation
+}
+
+/// A function with parameters of the types `A`.
+pub trait Function<A> {
+    type Output;
+}
+
+macro_rules! functions {
+    ($($first:ident $($others:ident)*)?) => {
+        $(
+            impl<F, O, $first, $($others),*> Function<($first, $($others,)*)> for F
+            where
+                F: FnOnce($first, $($others),*) -> O,
+            {
+                type Output = O;
+            }
+
+            functions!($($others)*);
+        )?
+    };
+}
+
+functions!(A0 A1 A2 A3 A4 A5 A6 A7 A8 A9 A10 A11);
+
+/// The grade of a function with parameters of the types `A` whose arguments have the lengths `L`.
+#[diagnostic::on_unimplemented(
+    message = "cannot establish the effect count: ungraded operation inside a graded function",
+    label = "nothing is known about the effects of this operation",
+    note = "an effect has a grade if its function has `#[effects(...)]`, or if its signature states \
+            a `Grade`"
+)]
+pub trait Apply<A, L> {
+    type Output;
+}
+
+/// The types of the parameters of a function, which a contract about its arguments states as `A`.
+#[diagnostic::on_unimplemented(
+    message = "cannot tell which slices this effect is about",
+    label = "returns the effect of another function",
+    note = "the contract of this effect depends on the arguments of the function with the parameters `{A}`; \
+            await a call of that function directly, as in `load_all(items).await`"
+)]
+pub trait Parameters<A> {}
+
+impl<A> Parameters<A> for A {}
+
+macro_rules! constant {
+    ($([$($parameter:ident)*] $grade:ty),* $(,)?) => {
+        $(impl<$($parameter,)* A, L> Apply<A, L> for $grade { type Output = Self; })*
+    };
+}
+
+constant! {
+    [] (),
+    [H T] (H, T),
+    [G H] Then<G, H>,
+    [G] Optional<G>,
+    [G H] AndThen<G, H>,
+    [G H] OrElse<G, H>,
+    [] Ungraded,
+}
+
+impl<P, A: Parameters<P>, L, G: Measure<L>> Apply<A, L> for Depends<P, G> {
+    type Output = G::Output;
+}
+
+/// A list of labels whose bounds depend on lengths, which `L` states as far as they are known.
+///
+/// A shorter list means that the others are not known.
+pub trait Measure<L> {
+    type Output;
+}
+
+impl<L> Measure<L> for () {
+    type Output = Self;
+}
+
+impl<E: ?Sized, B: Measure<L>, G: Measure<L>, L> Measure<L> for (Occurs<E, B>, G) {
+    type Output = (Occurs<E, B::Output>, G::Output);
+}
+
+impl<N: Evaluate<L>, L> Measure<L> for Exactly<N> {
+    type Output = Between<N::Least, N::Greatest>;
+}
+
+impl<N: Evaluate<L>, L> Measure<L> for AtMost<N> {
+    type Output = Between<Times<0>, N::Greatest>;
+}
+
+impl<N: Evaluate<L>, L> Measure<L> for AtLeast<N> {
+    type Output = Between<N::Least, WithoutLimit>;
+}
+
+impl<M: Evaluate<L>, N: Evaluate<L>, L> Measure<L> for Between<M, N> {
+    type Output = Between<M::Least, N::Greatest>;
+}
+
+impl<L> Measure<L> for Unlimited {
+    type Output = Self;
+}
+
+impl<S: Measure<L>, F: Measure<L>, L> Measure<L> for OnOutcome<S, F> {
+    type Output = OnOutcome<S::Output, F::Output>;
+}
+
+/// A number that depends on lengths, as the range that is certain.
+///
+/// Both limits are the same if all lengths are known that matter. Others can be any number.
+pub trait Evaluate<L> {
+    type Least;
+    type Greatest;
+}
+
+impl<L, const DIGIT: u8, T> Evaluate<L> for Times<DIGIT, T> {
+    type Least = Self;
+    type Greatest = Self;
+}
+
+impl<L> Evaluate<L> for WithoutLimit {
+    type Least = Self;
+    type Greatest = Self;
+}
+
+impl<L, C, T: Evaluate<L>> Evaluate<L> for Linear<C, T>
+where
+    C: Add<T::Least> + Add<T::Greatest>,
+{
+    type Least = Sum<C, T::Least>;
+    type Greatest = Sum<C, T::Greatest>;
+}
+
+impl<L> Evaluate<L> for () {
+    type Least = Times<0>;
+    type Greatest = Times<0>;
+}
+
+impl<P, K: Repeat, T: Evaluate<()>> Evaluate<()> for Each<P, K, T>
+where
+    K::Output: Add<T::Greatest>,
+{
+    type Least = T::Least;
+    type Greatest = Sum<K::Output, T::Greatest>;
+}
+
+impl<P, K: Repeat, T: Evaluate<L>, L> Evaluate<(Unmeasured, L)> for Each<P, K, T>
+where
+    K::Output: Add<T::Greatest>,
+{
+    type Least = T::Least;
+    type Greatest = Sum<K::Output, T::Greatest>;
+}
+
+impl<P, K: PerElement<U>, T: Evaluate<L>, U, L> Evaluate<(Length<U>, L)> for Each<P, K, T>
+where
+    K::Least: Add<T::Least>,
+    K::Greatest: Add<T::Greatest>,
+{
+    type Least = Sum<K::Least, T::Least>;
+    type Greatest = Sum<K::Greatest, T::Greatest>;
+}
+
+impl<S, M, I, A, G: Measure<()>> Charge<S, M, I> for Depends<A, G>
+where
+    G::Output: Charge<S, M, I>,
+{
+    type Output = <G::Output as Charge<S, M, I>>::Output;
+}
+
+impl<S, I, A, G: Measure<()>> Divide<S, I> for Depends<A, G>
+where
+    G::Output: Divide<S, I>,
+{
+    type Output = <G::Output as Divide<S, I>>::Output;
+}
+
+impl<S, I, A, G: Measure<()>> Respects<S, I> for Depends<A, G> where G::Output: Respects<S, I> {}
+
+impl<A, G: Measure<()>> Dependent for Depends<A, G>
+where
+    G::Output: Dependent,
+{
+    type Outcomes = <G::Output as Dependent>::Outcomes;
+}

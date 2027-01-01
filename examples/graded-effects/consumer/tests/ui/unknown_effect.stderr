@@ -12,6 +12,7 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
              `()` implements `grade::flow::Charge<S, M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
              `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
              `Optional<G>` implements `grade::flow::Charge<S, M, I>`
              `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`

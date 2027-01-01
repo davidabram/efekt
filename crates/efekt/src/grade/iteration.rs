@@ -7,8 +7,10 @@
 use core::marker::PhantomData;
 use core::ops::{Range, RangeInclusive};
 
+use super::arguments::Length;
 use super::count::{Add, Compare, Equal, Less, Multiply, Ordering, Product, Repeat, Sum, Trim};
 use super::flow::{Slot, State, Tally, Unreachable};
+use super::linear::PerElement;
 use super::{Times, WithoutLimit};
 
 /// The body never runs.
@@ -16,6 +18,10 @@ pub enum Never {}
 
 /// The body runs once, and then `N` more times, unless something leaves the loop.
 pub struct Again<N>(PhantomData<N>);
+
+/// The body runs once for each element of a slice, unless something leaves the loop. `U` is the length of
+/// the slice, which can be 0.
+pub struct Elements<U>(PhantomData<U>);
 
 /// The body runs any number of times.
 pub enum Unknown {}
@@ -118,7 +124,17 @@ impl<S> Iterate<S, Unreachable> for Unknown {
     type Completed = S;
 }
 
+impl<S, U> Iterate<S, Unreachable> for Elements<U> {
+    type Within = S;
+    type Completed = S;
+}
+
 impl<S, N> Iterate<S, ()> for Again<N> {
+    type Within = S;
+    type Completed = S;
+}
+
+impl<S, U> Iterate<S, ()> for Elements<U> {
     type Within = S;
     type Completed = S;
 }
@@ -129,6 +145,11 @@ impl<S> Iterate<S, ()> for Unknown {
 }
 
 impl<S: Accumulate<(H, T), Self>, N, H, T> Iterate<S, (H, T)> for Again<N> {
+    type Within = S::Within;
+    type Completed = S::Completed;
+}
+
+impl<S: Accumulate<(H, T), Self>, U, H, T> Iterate<S, (H, T)> for Elements<U> {
     type Within = S::Within;
     type Completed = S::Completed;
 }
@@ -186,6 +207,12 @@ where
     type Greatest = Sum<Product<N, Max>, Max>;
 }
 
+impl<U, Min: PerElement<U>, Max: PerElement<U>> Total<Min, Max> for Elements<U> {
+    type Least = Min::Least;
+    type Previous = Max::Previous;
+    type Greatest = Max::Greatest;
+}
+
 impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
     type Least = Times<0>;
     type Previous = Max::Output;
@@ -199,6 +226,23 @@ impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
 pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
     iterator
 }
+
+/// Returns the iterator of a loop that visits each element of a slice once, and remembers that.
+///
+/// The macro only passes `items`, `items.iter()` and `0..items.len()` for a variable of the type `&[T]`. The
+/// methods of a slice come before those of any trait for such a variable, whatever is in scope.
+pub fn iterated<I: Visits, U>(iterator: I, _: Length<U>, _: Slot<Elements<U>>) -> I {
+    iterator
+}
+
+/// An iterator over the elements of a slice, or over their positions.
+pub trait Visits {}
+
+impl<T> Visits for &[T] {}
+
+impl<T> Visits for core::slice::Iter<'_, T> {}
+
+impl Visits for Range<usize> {}
 
 /// An iterator whose length can be told from the way in which it is written.
 ///

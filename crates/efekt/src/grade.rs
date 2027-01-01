@@ -33,6 +33,13 @@
 //! A sum is never truncated. If numbers have more than eleven digits, the compiler can reach its
 //! default recursion limit when it adds them, which is an error.
 //!
+//! [`Linear<C, T>`](Linear) is a number that depends on the lengths of slices. `C` is the constant part,
+//! and `T` lists how often each length counts. `1 + 2 * items.len()` is
+//! `Linear<Times<1>, Each<items_len, Times<2>>>`. Every function has types such as `items_len` of its own
+//! to name the lengths of its slices in messages. In its signature, they are [`Argument<0>`](Argument) for
+//! the first parameter, and so on. [`Depends`] marks such a contract, and callers replace the lengths by
+//! those of their arguments.
+//!
 //! # Checks
 //!
 //! A contract is a list of labels with their bounds. The compiler finds each label of an operation in
@@ -66,9 +73,11 @@
 
 use core::marker::PhantomData;
 
+pub(crate) mod arguments;
 pub(crate) mod count;
 pub(crate) mod flow;
 pub(crate) mod iteration;
+pub(crate) mod linear;
 pub(crate) mod outcome;
 
 use count::{Compare, Number, Ordering, Select};
@@ -85,6 +94,24 @@ pub struct Times<const DIGIT: u8, Tens = ()>(PhantomData<Tens>);
 
 /// More occurrences than any number.
 pub enum WithoutLimit {}
+
+/// A number that depends on the lengths of slices: `C + T - D`.
+///
+/// `T` is a list of [`Each`]. Only messages about the inside of a loop contain `D`, for the iteration that is
+/// not complete yet.
+pub struct Linear<C, T, D = Times<0>>(PhantomData<(C, T, D)>);
+
+/// `K` times the length `L`, in addition to the lengths in `T`.
+pub struct Each<L, K, T = ()>(PhantomData<(L, K, T)>);
+
+/// The length of a slice that a function takes as the parameter at this position, beginning with 0.
+pub enum Argument<const POSITION: usize> {}
+
+/// The contract `G` of a function with parameters of the types `A`, if it depends on their lengths.
+///
+/// Callers that await the function directly replace each [`Argument`] by what they know about the slice at
+/// that position. For everything else, such as combinators, it can be any number.
+pub struct Depends<A, G>(PhantomData<(A, G)>);
 
 /// Marks a contract that has the same bounds for both outcomes.
 #[doc(hidden)]

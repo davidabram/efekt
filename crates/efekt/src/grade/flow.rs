@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Select, Sum};
 use super::outcome::{Accepts, Dependent, Divide};
-use super::{Bound, Occurs, Optional, Then, Times, WithoutLimit};
+use super::{Bound, Linear, Occurs, Optional, Then, Times, WithoutLimit};
 use crate::{Effect, Planned};
 
 /// The grade of an operation, which the compiler infers where the operation is awaited.
@@ -54,6 +54,12 @@ pub enum Unreachable {}
 /// The state in which a function with the contract `G` begins.
 #[must_use]
 pub fn start<G: Contract>() -> State<G::Start> {
+    State::NEW
+}
+
+/// Like [`start`], for a contract that a slot names.
+#[must_use]
+pub fn begin<G: Contract>(_: &Slot<G>) -> State<G::Start> {
     State::NEW
 }
 
@@ -444,6 +450,15 @@ where
 {
 }
 
+impl<L, B, C, T, D> Within<L, B> for Linear<C, T, D>
+where
+    L: ?Sized,
+    B: Bound,
+    Self: Compare<B::Max>,
+    Ordering<Self, B::Max>: AllowedBy<L, B, Self>,
+{
+}
+
 impl<L: ?Sized, B: Bound> Within<L, B> for WithoutLimit where B::Max: AllowsAny<L, B> {}
 
 /// The greatest number of occurrences of the bound `B`, if there is no limit.
@@ -452,7 +467,10 @@ impl<L: ?Sized, B: Bound> Within<L, B> for WithoutLimit where B::Max: AllowsAny<
                any number of times",
     label = "`{L}` has no upper bound here",
     note = "an operation in a loop counts for every iteration; their number is known only for \
-            ranges of literals or constants, as in `for id in 0..4`, and for `for id in [1, 2]`",
+            ranges of literals or constants, as in `for id in 0..4`, for `for id in [1, 2]`, and for \
+            slices if the contract contains a length, as in `exactly(ids.len())`",
+    note = "a function whose contract contains a length can occur any number of times unless it is called \
+            directly with a parameter of this function",
     note = "declare `{L}` as `unlimited` or `at_least(N)` if there is no limit"
 )]
 pub trait AllowsAny<L: ?Sized, B> {}
