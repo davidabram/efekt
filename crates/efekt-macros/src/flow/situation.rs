@@ -215,12 +215,17 @@ impl Situation {
     }
 
     /// The sum of the current state and of pairs, unless that is only the current state.
+    ///
+    /// A state without effects is left out only together with all pairs. Otherwise, the sum could hide
+    /// that this place is never reached, although the state or one of the other pairs says so.
     pub fn sum(&self, pairs: impl IntoIterator<Item = usize>) -> Option<TokenStream> {
-        let effects = self.effects(pairs);
-        if effects.is_empty() {
+        let pairs: Vec<_> = pairs.into_iter().collect();
+        if pairs.is_empty() {
             return None;
         }
-        let state = (!self.is_empty).then(|| state().into_token_stream());
+        let is_complete = pairs.len() == self.pairs.len();
+        let effects = self.effects(pairs);
+        let state = (!self.is_empty || !is_complete).then(|| state().into_token_stream());
         add(state.into_iter().chain(effects))
     }
 

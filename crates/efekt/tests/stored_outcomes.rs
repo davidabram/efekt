@@ -62,7 +62,10 @@ macro_rules! check {
         #[effect]
         #[requires(Store)]
         #[effects $contract]
-        #[allow(clippy::all, clippy::pedantic, unused_braces, unused_parens, reason = "unusual on purpose")]
+        #[allow(
+            clippy::all, clippy::pedantic, unreachable_code, unused_braces, unused_parens,
+            reason = "unusual on purpose"
+        )]
         $(#[$attribute])*
         async fn $name() -> Result<u32, ()> $body
         assert_eq!(observe_outcomes!($name()), $expected, stringify!($name));
@@ -792,6 +795,81 @@ fn an_iteration_can_decide_with_results_from_outside() {
             }
             first?;
             second
+        }
+    }
+}
+
+#[test]
+fn a_place_that_is_never_reached_needs_no_declaration() {
+    check! {
+        (on_ok(Read = exactly(4)), on_err(Read = between(1, 4))) FORWARDED;
+        after_a_return {
+            #[cfg(all())] let _value: u32 = return batch().await;
+            let result = batch().await;
+            if result.is_ok() {}
+            save(1).await?;
+            result
+        }
+        after_several_results {
+            #[cfg(all())] let _value: u32 = return batch().await;
+            let first = batch().await;
+            let second = batch().await;
+            save(1).await?;
+            first.and(second)
+        }
+        after_a_loop_that_runs {
+            for _ in 0..3 { return batch().await; }
+            let result = batch().await;
+            if result.is_ok() {}
+            save(1).await?;
+            result
+        }
+        in_a_loop {
+            #[cfg(all())] let _value: u32 = return batch().await;
+            for _ in 0..3 {
+                let result = batch().await;
+                if result.is_ok() { save(1).await?; }
+            }
+            Ok(1)
+        }
+        after_an_earlier_result {
+            let result = batch().await;
+            #[cfg(all())] let _value: u32 = return result;
+            {
+                let other = logged().await;
+                if result.is_ok() { save(1).await?; }
+                if other.is_ok() { save(1).await?; }
+            }
+            save(1).await?;
+            Ok(1)
+        }
+        after_an_inner_result {
+            let result = batch().await;
+            #[cfg(all())] let _value: u32 = return result;
+            let other = logged().await;
+            { let inner = batch().await; if inner.is_ok() {} }
+            save(1).await?;
+            if other.is_ok() { result } else { Ok(1) }
+        }
+        after_a_choice_between_results {
+            let result = batch().await;
+            #[cfg(all())] let _value: u32 = return result;
+            let other = logged().await;
+            let chosen = if other.is_ok() == true { result } else { batch().await };
+            save(1).await?;
+            if other.is_ok() { chosen } else { Ok(1) }
+        }
+        after_both_ways {
+            let result = batch().await;
+            let other = if result.is_ok() {
+                #[cfg(all())] let _value: u32 = return result;
+                logged().await
+            } else {
+                #[cfg(all())] let _value: u32 = return result;
+                batch().await.map(drop)
+            };
+            save(1).await?;
+            other.map(|()| 1)
         }
     }
 }

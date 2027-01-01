@@ -1285,7 +1285,7 @@ mod tests {
         ] {
             let (_, flow) = trace_outcomes(parse_quote!(#body)).unwrap();
             let checks = compact(&flow.checks);
-            assert!(!checks.contains("__efekt_success") && !checks.contains("__efekt_empty"));
+            assert!(!checks.contains("__efekt_success") && !checks.contains("::fresh("));
         }
     }
 
@@ -1803,7 +1803,7 @@ mod tests {
         });
         let (_, flow) = trace_outcomes(body).expect("a supported body");
         let checks = compact(&flow.checks);
-        let (outside, others) = checks.split_once("::fresh(").expect("a loop");
+        let (outside, others) = checks.split_once("__efekt_start=").expect("a loop");
         let (iteration, _) = others.split_once("::within(").expect("a whole loop");
         let mentions = |text: &str, number: usize| {
             ["success", "failure"].map(|side| text.contains(&format!("__efekt_{side}{number}")))

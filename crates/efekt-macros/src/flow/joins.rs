@@ -6,7 +6,7 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{ToTokens, quote};
 use syn::Attribute;
 
-use super::description::{Describer, empty, state, variable};
+use super::description::{Describer, fresh, state, variable};
 use super::situation::{Conflict, Link, Situation, View, add, side};
 
 /// A way to the same place as others.
@@ -94,8 +94,10 @@ impl Describer<'_> {
         situation.pairs.insert(pair, source.outcome);
         self.situation = situation;
         self.change(true);
-        let (variables, empty) = (self.situation.variables(first), empty());
-        quote!(#others #sides #enter let #state = #empty; #variables)
+        let sides_of_pair = [true, false].map(|is_success| side(pair, is_success));
+        let both = either(sides_of_pair.map(|side| Some(side.into_token_stream())));
+        let (variables, fresh) = (self.situation.variables(first), fresh(&both));
+        quote!(#others #sides #enter let #state = #fresh; #variables)
     }
 
     /// Adds pairs to the current state whose outcome is known, unless another way still needs them.
@@ -418,12 +420,13 @@ fn contribute(
     } = edge;
     let state = state();
     let missing = situation.missing_in(target);
+    let is_complete = missing.len() == situation.pairs.len();
     let (deciding, others): (Vec<_>, Vec<_>) = missing.into_iter().partition(|pair| match view {
         Some(View::Unknown(link)) => situation.pairs.get(pair) == Some(&link.outcome),
         _ => false,
     });
     let settled = situation.sum(others);
-    let is_empty = situation.is_empty && settled.is_none() && !deciding.is_empty();
+    let is_empty = situation.is_empty && is_complete && settled.is_none() && !deciding.is_empty();
     let settlement = settled.map(|total| quote!(let #state = #total;));
     let values = [true, false].map(|is_success| {
         let is_inverted = match view {

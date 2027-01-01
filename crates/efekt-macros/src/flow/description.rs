@@ -26,17 +26,15 @@ use crate::names;
 
 /// Describes the steps of a function that has a contract.
 pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade) -> TokenStream {
-    let (state, empty) = (state(), empty());
+    let state = state();
     let mut describer = Describer {
         is_checked: true,
         is_by_outcome: contract.is_by_outcome(),
         ..Describer::new(uses)
     };
     let checks = describer.steps(steps);
-    let empty = (!uses.is_empty()).then(|| quote!(let #empty = #state;));
     quote! {
         let #state = ::efekt::__private::start::<#contract>();
-        #empty
         #checks
     }
 }
@@ -51,9 +49,12 @@ fn start() -> Ident {
     variable("start")
 }
 
-/// The variable that holds a state without any effect.
-pub fn empty() -> Ident {
-    variable("empty")
+/// A state without any effect, which is unreachable if another one is.
+///
+/// The macro does not always know whether a place is reached. It depends on `#[cfg]` attributes and on
+/// the number of iterations of a loop. So the types of all states have to tell.
+pub fn fresh(state: &TokenStream) -> TokenStream {
+    quote!(::efekt::__private::fresh(&#state))
 }
 
 pub fn variable(name: &str) -> Ident {
@@ -121,7 +122,10 @@ impl<'a> Describer<'a> {
             count: 0,
             is_in_loop: false,
             uses,
-            situation: Situation::default(),
+            situation: Situation {
+                is_empty: true,
+                ..Situation::default()
+            },
             pairs: 0,
             outcomes: 0,
             versions: 0,
@@ -410,14 +414,14 @@ impl<'a> Describer<'a> {
             Kind::Block { scope, steps } => self.block(*scope, steps),
             Kind::Loop(iteration) if !self.is_checked || self.is_in_loop => self.repeat(iteration),
             Kind::Loop(iteration) => {
-                let (state, start) = (state(), start());
+                let (start, fresh) = (start(), fresh(&state().into_token_stream()));
                 let mut iterations = TokenStream::new();
                 self.describe_iterations(kind, &mut iterations);
                 self.is_in_loop = true;
                 let description = self.repeat(iteration);
                 self.is_in_loop = false;
                 quote!({
-                    let #start = ::efekt::__private::fresh(&#state);
+                    let #start = #fresh;
                     #iterations
                     #description
                 })
@@ -443,7 +447,9 @@ impl<'a> Describer<'a> {
     /// the operation has nothing to add.
     fn store(&mut self, result: usize, slot: &Ident, place: Place) -> TokenStream {
         let sums = self.prepare(&self.open_pairs(None));
-        let (state, empty) = (state(), empty());
+        let state = state();
+        let fresh = fresh(&state.to_token_stream());
+        let reset = (!self.situation.is_empty).then(|| quote!(let #state = #fresh;));
         let (pair, outcome) = (self.pair(), self.outcome());
         let (success, failure) = (side(pair, true), side(pair, false));
         let (outcomes, checks) = self.outcomes(slot, place, [&success, &failure]);
@@ -454,7 +460,7 @@ impl<'a> Describer<'a> {
             #sums
             let (#success, #failure) = #outcomes;
             #checks
-            let #state = #empty;
+            #reset
         }
     }
 
@@ -969,7 +975,6 @@ impl<'a> Describer<'a> {
             conditions,
         } = iteration;
         let (state, start) = (state(), start());
-        self.situation.is_empty = !self.uses.is_empty();
         let target = self.situation.clone();
         self.exits.push(Exits {
             scope: *scope,
