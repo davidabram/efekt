@@ -160,6 +160,63 @@ fn contracts_that_can_be_violated_are_rejected() {
     });
 }
 
+/// In these programs, every way through a function visits the slice once. If one of them does not, it is the only one.
+#[test]
+fn a_contract_holds_for_each_way_through_a_function() {
+    let compiler = compiler(env!("CARGO_TARGET_TMPDIR"));
+    let settings = || settings(400, 4_000, 40_000);
+    let violation = |(function, contract): &(Function, Contract)| {
+        let mut executions = function.run(None).into_iter();
+        executions.find(|execution| !contract.allows(execution))
+    };
+    let examine = |cases: &[(Function, Contract)]| {
+        let sources = cases.iter().enumerate();
+        let sources = sources.map(|(index, (function, contract))| {
+            function.render(&format!("f{index}"), contract, "")
+        });
+        let sources: Vec<_> = sources.collect();
+        let errors = in_batches(50, &sources, |batch| compiler.errors(DECLARATIONS, batch));
+        let errors = errors.unwrap_or_else(|failure| panic!("{failure}"));
+        sources.into_iter().zip(errors).collect::<Vec<_>>()
+    };
+    let mistake = |case: &(Function, Contract), source: &str, errors: &[(_, String)]| {
+        let other = errors
+            .iter()
+            .find(|(_, message)| !is_about_effects(message));
+        let problem = match (other, errors) {
+            (Some((_, message)), _) => message.clone(),
+            (None, []) => format!("accepted, in spite of {:?}", violation(case)?),
+            (None, _) => return None,
+        };
+        Some(format!("{source}// {problem}"))
+    };
+    let cases = search::collect(settings(), Function::draw_visit);
+    let results = examine(&cases);
+    let count = |is_violated: bool, is_accepted: bool| {
+        let results = cases.iter().zip(&results);
+        let results = results.filter(|(case, (_, errors))| {
+            violation(case).is_some() == is_violated && errors.is_empty() == is_accepted
+        });
+        results.count()
+    };
+    println!(
+        "{} functions; violated: {} rejected, {} accepted; fulfilled: {} accepted, {} rejected",
+        cases.len(),
+        count(true, false),
+        count(true, true),
+        count(false, true),
+        count(false, false),
+    );
+    let failures = cases.iter().zip(&results);
+    let failures = failures.map(|(case, (source, errors))| mistake(case, source, errors));
+    let failures: Vec<_> = failures.collect();
+    let known: Vec<_> = cases.into_iter().zip(failures).collect();
+    search::report(settings(), Function::draw_visit, &known, |case| {
+        let (source, errors) = examine(std::slice::from_ref(case)).remove(0);
+        mistake(case, &source, &errors)
+    });
+}
+
 /// The model decides what the other test expects, so it has to agree with programs that run.
 #[test]
 fn the_model_agrees_with_programs_that_run() {

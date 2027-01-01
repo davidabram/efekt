@@ -8,7 +8,10 @@ use std::fmt::{self, Write as _};
 use hegel::{TestCase, generators as gs};
 
 /// The names that parameters and variables have.
-const NAMES: [&str; 4] = ["items", "others", "rest", "r#type"];
+const NAMES: [&str; 6] = ["items", "others", "rest", "r#type", "count", "is_done"];
+
+/// How many of them slices can have. Lengths and answers can have any of the names.
+const SLICES: usize = 4;
 
 /// The greatest length that is tried for each slice.
 pub const LENGTH: usize = 6;
@@ -100,6 +103,10 @@ pub enum Value {
     Name(usize),
     /// The same, with the type written out.
     Typed(usize),
+    /// The same, in parentheses.
+    Parenthesized(usize),
+    /// All of its elements.
+    Whole(usize),
     /// Everything but the first element, if there is one.
     Tail(usize),
     /// Everything but this number of elements. Without them, the function panics.
@@ -116,6 +123,8 @@ impl Value {
         match self {
             Self::Name(slice) => format!(" = {}", NAMES[slice]),
             Self::Typed(slice) => format!(": &[_] = {}", NAMES[slice]),
+            Self::Parenthesized(slice) => format!(" = ({})", NAMES[slice]),
+            Self::Whole(slice) => format!(" = &({})[..]", NAMES[slice]),
             Self::Tail(slice) => format!(" = &{0}[{0}.len().min(1)..]", NAMES[slice]),
             Self::From(slice, count) => format!(" = &{}[{count}..]", NAMES[slice]),
             Self::Until(slice, count) => format!(" = &{}[..{count}]", NAMES[slice]),
@@ -192,10 +201,20 @@ impl Question {
         }
     }
 
+    /// Writes the question for a slice.
     fn render(self, slice: &str) -> String {
         match self {
             Self::Empty(true) => format!("{slice}.is_empty()"),
             Self::Empty(false) => format!("!{slice}.is_empty()"),
+            Self::Compared(..) => self.compare(&format!("{slice}.len()")),
+        }
+    }
+
+    /// Writes the question for a length.
+    fn compare(self, length: &str) -> String {
+        match self {
+            Self::Empty(true) => format!("{length} == 0"),
+            Self::Empty(false) => format!("{length} != 0"),
             Self::Compared(operator, number, is_reversed) => {
                 let operator = match operator {
                     Operator::Equal => "==",
@@ -206,9 +225,9 @@ impl Question {
                     Operator::AtLeast => ">=",
                 };
                 if is_reversed {
-                    format!("{number} {operator} {slice}.len()")
+                    format!("{number} {operator} {length}")
                 } else {
-                    format!("{slice}.len() {operator} {number}")
+                    format!("{length} {operator} {number}")
                 }
             }
         }
@@ -220,6 +239,10 @@ impl Question {
 pub enum Condition {
     /// Asks for the length of a slice.
     Ask(Question, usize),
+    /// Asks for a length that a variable contains.
+    Compare(Question, usize),
+    /// Uses an answer that a variable contains. It is in parentheses if this is true.
+    Stored(usize, bool),
     /// Performs the effect with this index, and asks whether it succeeds.
     Operate(usize),
     /// Asks the script.
@@ -236,6 +259,9 @@ impl Condition {
     fn render(&self) -> String {
         match self {
             Self::Ask(question, slice) => question.render(NAMES[*slice]),
+            Self::Compare(question, length) => question.compare(NAMES[*length]),
+            Self::Stored(name, false) => NAMES[*name].to_owned(),
+            Self::Stored(name, true) => format!("({})", NAMES[*name]),
             Self::Operate(label) => format!("env.store().{}().await.is_ok()", METHODS[*label]),
             Self::Decide => "env.store().decide()".to_owned(),
             Self::Not(condition) => format!("!({})", condition.render()),
@@ -279,6 +305,152 @@ impl Split {
             Self::Other => format!(
                 "match {slice}.split_first() {{\nSome((_, {name})) => {then}\n_ => {otherwise}\n}}\n"
             ),
+        }
+    }
+}
+
+/// What is between the elements that a pattern names one by one.
+#[derive(Clone, Copy, Debug)]
+pub enum Rest {
+    /// Nothing, so the pattern is for a single length.
+    Nothing,
+    /// `..`
+    Anything,
+    /// `rest @ ..`
+    Named(usize),
+}
+
+/// What a pattern matches.
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    /// `[_, rest @ .., _]` for a slice.
+    Elements {
+        /// The elements before and after the others.
+        sides: [usize; 2],
+        /// The other elements.
+        rest: Rest,
+        /// Whether the first element has to be 0, as all of them are, or 1. The compiler does not know which one
+        /// matches.
+        first: Option<bool>,
+    },
+    /// `0 | 2..=4` for a length. Without a last one, all greater lengths match as well.
+    Lengths(Vec<(usize, Option<usize>)>),
+    /// A new name for the slice or the length.
+    Name(usize),
+}
+
+impl Pattern {
+    /// The variables of the pattern and their values, if it matches.
+    fn matched(&self, length: usize) -> Option<Vec<(usize, usize)>> {
+        match self {
+            Self::Elements { sides, rest, first } => {
+                let others = length.checked_sub(sides[0] + sides[1])?;
+                let is_matched = match rest {
+                    Rest::Nothing => others == 0,
+                    Rest::Anything | Rest::Named(_) => true,
+                };
+                let variable = match rest {
+                    Rest::Named(name) => vec![(*name, others)],
+                    Rest::Nothing | Rest::Anything => Vec::new(),
+                };
+                (is_matched && *first != Some(false)).then_some(variable)
+            }
+            Self::Lengths(ranges) => {
+                let mut ranges = ranges.iter();
+                let is_matched = ranges.any(|(least, greatest)| match greatest {
+                    Some(greatest) => (*least..=*greatest).contains(&length),
+                    None => length >= *least,
+                });
+                is_matched.then(Vec::new)
+            }
+            Self::Name(name) => Some(vec![(*name, length)]),
+        }
+    }
+
+    fn render(&self) -> String {
+        match self {
+            Self::Elements { sides, rest, first } => {
+                let mut elements = vec!["_".to_owned(); sides[0]];
+                elements.extend(match rest {
+                    Rest::Nothing => None,
+                    Rest::Anything => Some("..".to_owned()),
+                    Rest::Named(name) => Some(format!("{} @ ..", NAMES[*name])),
+                });
+                elements.extend(vec!["_".to_owned(); sides[1]]);
+                if let Some(is_matched) = first {
+                    elements[0] = u8::from(!is_matched).to_string();
+                }
+                format!("[{}]", elements.join(", "))
+            }
+            Self::Lengths(ranges) => {
+                let ranges = ranges.iter().map(|(least, greatest)| match greatest {
+                    Some(greatest) if least == greatest => least.to_string(),
+                    Some(greatest) if least % 2 == 0 => format!("{least}..={greatest}"),
+                    Some(greatest) => format!("{least}..{}", greatest + 1),
+                    None => format!("{least}.."),
+                });
+                ranges.collect::<Vec<_>>().join(" | ")
+            }
+            Self::Name(name) => NAMES[*name].to_owned(),
+        }
+    }
+}
+
+/// What a `match` is about.
+#[derive(Clone, Copy, Debug)]
+pub enum Subject {
+    /// A slice.
+    Slice(usize),
+    /// The length of a slice.
+    Length(usize),
+    /// A variable that contains a length.
+    Number(usize),
+}
+
+/// An arm of a `match`.
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pattern: Pattern,
+    guard: Option<Condition>,
+    body: Vec<Statement>,
+}
+
+/// A method that turns an iterator into another one.
+#[derive(Clone, Copy, Debug)]
+pub enum Adapter {
+    /// `take(2)`
+    Take(usize),
+    /// `skip(2)`
+    Skip(usize),
+    /// `enumerate()`
+    Enumerate,
+    /// `rev()`
+    Rev,
+    /// `filter(|_| true)`, or `false`. The compiler does not know what the closure returns.
+    Filter(bool),
+}
+
+impl Adapter {
+    /// Does the same with a list.
+    fn adapt(self, elements: &mut Vec<usize>) {
+        match self {
+            Self::Take(count) => elements.truncate(count),
+            Self::Skip(count) => {
+                elements.drain(..count.min(elements.len()));
+            }
+            Self::Enumerate => {}
+            Self::Rev => elements.reverse(),
+            Self::Filter(is_kept) => elements.retain(|_| is_kept),
+        }
+    }
+
+    fn render(self) -> String {
+        match self {
+            Self::Take(count) => format!(".take({count})"),
+            Self::Skip(count) => format!(".skip({count})"),
+            Self::Enumerate => ".enumerate()".to_owned(),
+            Self::Rev => ".rev()".to_owned(),
+            Self::Filter(is_kept) => format!(".filter(|_| {is_kept})"),
         }
     }
 }
@@ -356,6 +528,25 @@ impl Way {
     }
 }
 
+/// A part of a function that stores what is known about a length, or uses it.
+#[derive(Clone, Debug)]
+pub enum Followed {
+    /// Visits what is left of a slice, or of `0..count` if this is true.
+    Adapted(bool, usize, Vec<Adapter>, Vec<Statement>),
+    /// `let count = items.len();`
+    Measure(usize, usize),
+    /// `let is_done = items.is_empty();`
+    Store(usize, Condition),
+    /// Gives a length or an answer another name. The old one is in parentheses if this is true.
+    Alias(usize, usize, bool),
+    /// `match`, where the last statements are for everything that no arm matches.
+    Select(Subject, Vec<Arm>, Vec<Statement>),
+    /// `if is_done && let [_, rest @ ..] = items`
+    Destructure(Option<Condition>, usize, Pattern, [Vec<Statement>; 2]),
+    /// Takes a slice apart, or returns.
+    DestructureOrReturn(usize, Pattern, bool),
+}
+
 /// A part of a function.
 #[derive(Clone, Debug)]
 pub enum Statement {
@@ -367,6 +558,8 @@ pub enum Statement {
     Match(usize, Vec<Statement>, Vec<Statement>),
     /// Visits a slice.
     Each(Visit, usize, Vec<Statement>),
+    /// Stores what is known about a length, or uses it.
+    Follow(Followed),
     /// Does something a fixed number of times.
     Repeat(usize, Vec<Statement>),
     /// Asks the script.
@@ -447,7 +640,7 @@ fn handling(tc: &TestCase) -> Handling {
 }
 
 fn visit(tc: &TestCase, is_certain: bool) -> Visit {
-    match index(tc, if is_certain { 6 } else { 8 }) {
+    match index(tc, if is_certain { 7 } else { 8 }) {
         0..2 => Visit::Elements,
         2 | 3 => Visit::Iterator,
         4 | 5 => Visit::Indices,
@@ -456,10 +649,23 @@ fn visit(tc: &TestCase, is_certain: bool) -> Visit {
     }
 }
 
+/// What a variable contains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Slice,
+    Number,
+    Answer,
+}
+
 /// What is possible at some place in a function.
 #[derive(Clone)]
 struct Place {
+    /// The names of slices. A name can occur several times, which makes it more likely.
     names: Vec<usize>,
+    /// The names of variables that contain a length.
+    numbers: Vec<usize>,
+    /// The names of variables that contain an answer.
+    answers: Vec<usize>,
     loops: usize,
     depth: usize,
     /// Whether the function can call the other one.
@@ -474,6 +680,25 @@ impl Place {
         self.names[index(tc, self.names.len())]
     }
 
+    fn introduce(&mut self, kind: Kind, name: usize) {
+        let kinds = [Kind::Slice, Kind::Number, Kind::Answer];
+        let names = [&mut self.names, &mut self.numbers, &mut self.answers];
+        for (other, names) in kinds.into_iter().zip(names) {
+            if kind == other {
+                names.push(name);
+            } else {
+                names.retain(|other| *other != name);
+            }
+        }
+    }
+
+    /// Draws any name for something other than a slice, unless it hides the last slice.
+    fn other_name(&self, tc: &TestCase) -> usize {
+        let name = index(tc, NAMES.len());
+        let is_possible = self.names.iter().any(|other| *other != name);
+        if is_possible { name } else { SLICES }
+    }
+
     fn statements(&self, tc: &TestCase, is_loop: bool) -> Vec<Statement> {
         let mut place = self.clone();
         place.depth += 1;
@@ -483,8 +708,10 @@ impl Place {
     }
 
     fn statement(&mut self, tc: &TestCase) -> Statement {
-        if index(tc, 5) == 0 {
-            return self.informed(tc);
+        match index(tc, 6) {
+            0 => return self.informed(tc),
+            1 => return Statement::Follow(self.followed(tc)),
+            _ => {}
         }
         let choices = if self.depth > 3 { 7 } else { 16 };
         self.choose(tc, index(tc, choices))
@@ -493,18 +720,18 @@ impl Place {
     /// Generates a statement that says something about the length of a slice, or depends on it.
     fn informed(&mut self, tc: &TestCase) -> Statement {
         let slice = self.name(tc);
-        let name = index(tc, NAMES.len());
+        let name = index(tc, SLICES);
         match index(tc, if self.depth > 3 { 5 } else { 8 }) {
             0 => {
-                self.names.push(name);
+                self.introduce(Kind::Slice, name);
                 Statement::Bind(name, Value::From(slice, index(tc, 3)))
             }
             1 => {
-                self.names.push(name);
+                self.introduce(Kind::Slice, name);
                 Statement::Bind(name, Value::Until(slice, index(tc, 3)))
             }
             2 => {
-                self.names.push(name);
+                self.introduce(Kind::Slice, name);
                 Statement::SplitOrReturn(slice, name, tc.draw_silent(gs::booleans()))
             }
             3 => Statement::Index(slice, index(tc, 3)),
@@ -519,7 +746,7 @@ impl Place {
             }
             6 => {
                 let mut place = self.clone();
-                place.names.push(name);
+                place.introduce(Kind::Slice, name);
                 let then = place.statements(tc, false);
                 let splits = [
                     Split::First,
@@ -542,10 +769,169 @@ impl Place {
         }
     }
 
+    /// Generates a statement that stores a length or an answer, or a pattern or an iterator that depends on one.
+    fn followed(&mut self, tc: &TestCase) -> Followed {
+        let slice = self.name(tc);
+        match index(tc, if self.depth > 3 { 6 } else { 12 }) {
+            0 => {
+                let name = self.other_name(tc);
+                self.introduce(Kind::Number, name);
+                Followed::Measure(name, slice)
+            }
+            1 | 2 => {
+                let condition = self.condition(tc, 1);
+                let name = self.other_name(tc);
+                self.introduce(Kind::Answer, name);
+                Followed::Store(name, condition)
+            }
+            3 => {
+                let count = self.numbers.len() + self.answers.len();
+                if count == 0 {
+                    return self.followed(tc);
+                }
+                let position = index(tc, count);
+                let (kind, other) = match self.numbers.get(position) {
+                    Some(number) => (Kind::Number, *number),
+                    None => (Kind::Answer, self.answers[position - self.numbers.len()]),
+                };
+                let name = self.other_name(tc);
+                self.introduce(kind, name);
+                Followed::Alias(name, other, tc.draw_silent(gs::booleans()))
+            }
+            4 => {
+                let pattern = self.elements(tc);
+                Followed::DestructureOrReturn(slice, pattern, tc.draw_silent(gs::booleans()))
+            }
+            5 => {
+                let body = vec![Statement::Operate(index(tc, LABELS), handling(tc))];
+                self.adapted(tc, body)
+            }
+            6 | 7 => {
+                let body = self.statements(tc, true);
+                self.adapted(tc, body)
+            }
+            8 | 9 => {
+                let first = (index(tc, 3) == 0).then(|| self.condition(tc, 1));
+                let mut place = self.clone();
+                let pattern = place.elements(tc);
+                let branches = [place.statements(tc, false), self.statements(tc, false)];
+                Followed::Destructure(first, slice, pattern, branches)
+            }
+            _ => self.select(tc, |place, tc| place.statements(tc, false)),
+        }
+    }
+
+    /// Generates a loop that visits only some of the elements.
+    fn adapted(&self, tc: &TestCase, body: Vec<Statement>) -> Followed {
+        let is_number = !self.numbers.is_empty() && index(tc, 3) == 0;
+        let name = if is_number {
+            self.numbers[index(tc, self.numbers.len())]
+        } else {
+            self.name(tc)
+        };
+        let count = usize::from(!is_number) + index(tc, 3);
+        let mut is_filtered = false;
+        let adapters = (0..count).map(|_| match index(tc, 10) {
+            0..4 => Adapter::Take(index(tc, LENGTH)),
+            4..7 => Adapter::Skip(index(tc, 4)),
+            7 if self.can_call => {
+                is_filtered = true;
+                Adapter::Filter(tc.draw_silent(gs::booleans()))
+            }
+            8 if !is_filtered => Adapter::Rev,
+            _ => Adapter::Enumerate,
+        });
+        let adapters = adapters.collect();
+        Followed::Adapted(is_number, name, adapters, body)
+    }
+
+    /// Generates a pattern for a slice, and introduces its variable.
+    fn elements(&mut self, tc: &TestCase) -> Pattern {
+        let sides = [index(tc, 3), index(tc, 4).saturating_sub(2)];
+        let rest = match index(tc, 4) {
+            0 => Rest::Nothing,
+            1 => Rest::Anything,
+            _ => {
+                let name = index(tc, SLICES);
+                self.introduce(Kind::Slice, name);
+                Rest::Named(name)
+            }
+        };
+        let is_first = sides[0] > 0 && index(tc, 3) == 0;
+        let first = is_first.then(|| tc.draw_silent(gs::booleans()));
+        Pattern::Elements { sides, rest, first }
+    }
+
+    /// Generates a `match`.
+    ///
+    /// A guard can run once for each alternative that matches. So it only asks the script if there is one.
+    fn select(&self, tc: &TestCase, body: impl Fn(&Self, &TestCase) -> Vec<Statement>) -> Followed {
+        let subject = match index(tc, 4) {
+            0 if !self.numbers.is_empty() => {
+                Subject::Number(self.numbers[index(tc, self.numbers.len())])
+            }
+            0 | 1 => Subject::Length(self.name(tc)),
+            _ => Subject::Slice(self.name(tc)),
+        };
+        let count = 1 + index(tc, 3);
+        let arms = (0..count).map(|_| {
+            let mut place = self.clone();
+            let pattern = match (index(tc, 6), subject) {
+                (0, Subject::Slice(_)) => {
+                    let name = index(tc, SLICES);
+                    place.introduce(Kind::Slice, name);
+                    Pattern::Name(name)
+                }
+                (0, _) => {
+                    let name = place.other_name(tc);
+                    place.introduce(Kind::Number, name);
+                    Pattern::Name(name)
+                }
+                (_, Subject::Slice(_)) => place.elements(tc),
+                _ => {
+                    let ranges = (0..=index(tc, 2)).map(|_| {
+                        let least = index(tc, LENGTH);
+                        let greatest = index(tc, 4).checked_sub(1);
+                        (least, greatest.map(|others| least + others))
+                    });
+                    Pattern::Lengths(ranges.collect())
+                }
+            };
+            let is_single = !matches!(&pattern, Pattern::Lengths(ranges) if ranges.len() > 1);
+            let guard = tc.draw_silent(gs::booleans()).then(|| match index(tc, 3) {
+                0 if is_single => Condition::Decide,
+                _ => place.question(tc),
+            });
+            let body = body(&place, tc);
+            Arm {
+                pattern,
+                guard,
+                body,
+            }
+        });
+        let arms = arms.collect();
+        Followed::Select(subject, arms, body(self, tc))
+    }
+
+    /// Generates a condition that depends on a length, or that is already known.
+    fn question(&self, tc: &TestCase) -> Condition {
+        match index(tc, 4) {
+            0 if !self.numbers.is_empty() => {
+                let number = self.numbers[index(tc, self.numbers.len())];
+                Condition::Compare(Question::draw(tc), number)
+            }
+            1 | 2 if !self.answers.is_empty() => {
+                let answer = self.answers[index(tc, self.answers.len())];
+                Condition::Stored(answer, tc.draw_silent(gs::booleans()))
+            }
+            _ => Condition::Ask(Question::draw(tc), self.name(tc)),
+        }
+    }
+
     fn condition(&self, tc: &TestCase, depth: usize) -> Condition {
         let part = || Box::new(self.condition(tc, depth - 1));
         match index(tc, if depth == 0 { 6 } else { 10 }) {
-            0..4 => Condition::Ask(Question::draw(tc), self.name(tc)),
+            0..4 => self.question(tc),
             4 => Condition::Operate(index(tc, LABELS)),
             5 => Condition::Decide,
             6 => Condition::Not(part()),
@@ -601,6 +987,178 @@ impl Place {
         statements
     }
 
+    /// Generates a function that stores what it finds out about the lengths, and then uses it.
+    ///
+    /// Whether the compiler takes an arm of a `match` for impossible is only visible if the arms do something
+    /// that a contract with a length tells apart, and nothing else decides about that.
+    fn remembered(&mut self, tc: &TestCase) -> Vec<Statement> {
+        let count = index(tc, 4);
+        let mut statements: Vec<_> = (0..count)
+            .map(|_| Statement::Follow(self.followed(tc)))
+            .collect();
+        let label = index(tc, LABELS);
+        let operation = || vec![Statement::Operate(label, handling(tc))];
+        let arm = |place: &Self, tc: &TestCase| match index(tc, 4) {
+            0 => Vec::new(),
+            1 => operation(),
+            _ => vec![Statement::Each(
+                visit(tc, true),
+                place.name(tc),
+                operation(),
+            )],
+        };
+        statements.push(match index(tc, 6) {
+            0 => Statement::Follow(self.adapted(tc, operation())),
+            1 => Statement::Test(self.question(tc), operation(), Vec::new()),
+            2 if self.can_call => {
+                let latest = self.names[self.names.len() - 1];
+                Statement::Call(Way::Direct, [latest, self.name(tc)], handling(tc))
+            }
+            2 | 3 => Statement::Each(visit(tc, true), self.name(tc), operation()),
+            _ => Statement::Follow(self.select(tc, arm)),
+        });
+        statements
+    }
+
+    /// Generates statements that read once for each element of a slice, whichever way they take.
+    ///
+    /// Sometimes, one of the ways is wrong. Since nothing else is, this is visible if the compiler confuses two ways.
+    fn visit(&self, tc: &TestCase, slice: usize, depth: usize) -> Vec<Statement> {
+        let mut place = self.clone();
+        let name = Some(place.other_name(tc)).filter(|name| *name != slice);
+        let name = name.unwrap_or(SLICES);
+        match index(tc, if depth == 0 { 1 } else { 7 }) {
+            0 => Self::visit_directly(tc, slice, name),
+            1 => {
+                let branches = [(); 2].map(|()| self.visit(tc, slice, depth - 1));
+                let [then, otherwise] = branches;
+                vec![Statement::Test(self.pure(tc), then, otherwise)]
+            }
+            2 => {
+                let condition = self.pure(tc);
+                place.introduce(Kind::Answer, name);
+                let branches = [(); 2].map(|()| place.visit(tc, slice, depth - 1));
+                let [then, otherwise] = branches;
+                let answer = Condition::Stored(name, tc.draw_silent(gs::booleans()));
+                let is_reversed = tc.draw_silent(gs::booleans());
+                let condition_of_branch = if is_reversed {
+                    Condition::Not(Box::new(answer))
+                } else {
+                    answer
+                };
+                vec![
+                    Statement::Follow(Followed::Store(name, condition)),
+                    Statement::Test(condition_of_branch, then, otherwise),
+                ]
+            }
+            3 => {
+                let first = (index(tc, 3) == 0).then(|| self.pure(tc));
+                let pattern = place.elements(tc);
+                let then = place.visit_matched(tc, slice, &pattern, depth - 1);
+                let branches = [then, self.visit(tc, slice, depth - 1)];
+                let item = Followed::Destructure(first, slice, pattern, branches);
+                vec![Statement::Follow(item)]
+            }
+            4 => {
+                let arms = (0..=index(tc, 2)).map(|_| {
+                    let least = index(tc, LENGTH);
+                    let greatest = index(tc, 4).checked_sub(1).map(|others| least + others);
+                    Arm {
+                        pattern: Pattern::Lengths(vec![(least, greatest)]),
+                        guard: (index(tc, 3) == 0).then(|| self.pure(tc)),
+                        body: self.visit(tc, slice, depth - 1),
+                    }
+                });
+                let arms = arms.collect();
+                let otherwise = self.visit(tc, slice, depth - 1);
+                let item = Followed::Select(Subject::Length(slice), arms, otherwise);
+                vec![Statement::Follow(item)]
+            }
+            _ => {
+                let arms = (0..=index(tc, 2)).map(|_| {
+                    let mut place = self.clone();
+                    let pattern = place.elements(tc);
+                    Arm {
+                        guard: (index(tc, 3) == 0).then(|| place.pure(tc)),
+                        body: place.visit_matched(tc, slice, &pattern, depth - 1),
+                        pattern,
+                    }
+                });
+                let arms = arms.collect();
+                let otherwise = self.visit(tc, slice, depth - 1);
+                let item = Followed::Select(Subject::Slice(slice), arms, otherwise);
+                vec![Statement::Follow(item)]
+            }
+        }
+    }
+
+    /// Visits what a pattern has matched: each of its elements, and the others by their new name.
+    fn visit_matched(
+        &self,
+        tc: &TestCase,
+        slice: usize,
+        pattern: &Pattern,
+        depth: usize,
+    ) -> Vec<Statement> {
+        let Pattern::Elements {
+            sides,
+            rest: Rest::Named(name),
+            ..
+        } = pattern
+        else {
+            return self.visit(tc, slice, depth);
+        };
+        let count = sides[0] + sides[1];
+        let mut statements = vec![Statement::Operate(0, Handling::Ignore); count];
+        statements.extend(self.visit(tc, *name, depth));
+        statements
+    }
+
+    /// Visits a slice with one or two loops. `name` is free for a variable.
+    fn visit_directly(tc: &TestCase, slice: usize, name: usize) -> Vec<Statement> {
+        let body = || vec![Statement::Operate(0, Handling::Ignore)];
+        let adapted =
+            |adapters| Statement::Follow(Followed::Adapted(false, slice, adapters, body()));
+        let count = index(tc, LENGTH);
+        match index(tc, 12) {
+            0..3 => vec![Statement::Each(Visit::Elements, slice, body())],
+            3 => vec![Statement::Each(Visit::Indices, slice, body())],
+            4 => vec![adapted(vec![Adapter::Enumerate, Adapter::Rev])],
+            5 => vec![
+                Statement::Follow(Followed::Measure(name, slice)),
+                Statement::Follow(Followed::Adapted(true, name, Vec::new(), body())),
+            ],
+            6..9 => vec![
+                adapted(vec![Adapter::Take(count)]),
+                adapted(vec![Adapter::Skip(count)]),
+            ],
+            9 => vec![
+                adapted(vec![Adapter::Take(count + 2), Adapter::Skip(count)]),
+                adapted(vec![Adapter::Take(count)]),
+                adapted(vec![Adapter::Skip(count), Adapter::Skip(2)]),
+            ],
+            _ => match index(tc, 5) {
+                0 => Vec::new(),
+                1 => vec![adapted(Vec::new()), Statement::Operate(0, Handling::Ignore)],
+                2 => vec![adapted(vec![Adapter::Filter(
+                    tc.draw_silent(gs::booleans()),
+                )])],
+                3 => vec![adapted(vec![Adapter::Skip(1)])],
+                _ => vec![adapted(vec![Adapter::Take(count)])],
+            },
+        }
+    }
+
+    /// Generates a condition without effects.
+    fn pure(&self, tc: &TestCase) -> Condition {
+        match index(tc, 5) {
+            0 => Condition::Decide,
+            1 => Condition::And(Box::new(self.question(tc)), Box::new(self.question(tc))),
+            2 => Condition::Or(Box::new(self.question(tc)), Box::new(Condition::Decide)),
+            _ => self.question(tc),
+        }
+    }
+
     /// Generates names for slices, and then statements that use one of the names.
     ///
     /// A mistake about a name is only visible if nothing else decides about the contract.
@@ -636,8 +1194,8 @@ impl Place {
             2 => Statement::Operate(0, Handling::Ignore),
             4 if self.can_call => {
                 let (first, second) = (self.name(tc), self.name(tc));
-                let name = index(tc, NAMES.len());
-                self.names.push(name);
+                let name = index(tc, SLICES);
+                self.introduce(Kind::Slice, name);
                 Statement::Reassign(name, first, second)
             }
             3 | 4 if self.can_call && index(tc, 4) == 0 => {
@@ -647,22 +1205,24 @@ impl Place {
                 }
                 let is_present = tc.draw_silent(gs::booleans());
                 let name = if is_present {
-                    index(tc, NAMES.len())
+                    index(tc, SLICES)
                 } else {
                     second
                 };
-                self.names.push(name);
+                self.introduce(Kind::Slice, name);
                 Statement::Conditional(is_present, name, first)
             }
             3 | 4 => {
                 let value = match index(tc, if self.can_call { 6 } else { 4 }) {
-                    0..3 => Value::Name(self.name(tc)),
+                    0 => Value::Name(self.name(tc)),
+                    1 => Value::Parenthesized(self.name(tc)),
+                    2 => Value::Whole(self.name(tc)),
                     3 => Value::Typed(self.name(tc)),
                     4 => Value::Tail(self.name(tc)),
                     _ => Value::Either(self.name(tc), self.name(tc)),
                 };
-                let name = index(tc, NAMES.len());
-                self.names.push(name);
+                let name = index(tc, SLICES);
+                self.introduce(Kind::Slice, name);
                 Statement::Bind(name, value)
             }
             5 if self.loops > 0 => {
@@ -702,6 +1262,14 @@ enum Flow {
     Continue(usize),
     Return(bool),
     Panic,
+}
+
+/// The latest value of a variable. Answers are 0 or 1.
+fn value(variables: &[(usize, usize)], name: usize) -> usize {
+    let variable = variables.iter().rfind(|(other, _)| *other == name);
+    variable
+        .expect("the generator only uses variables that exist")
+        .1
 }
 
 struct Machine<'a> {
@@ -752,7 +1320,10 @@ impl Machine<'_> {
 
     fn is_true(&mut self, condition: &Condition, length: &impl Fn(usize) -> usize) -> bool {
         match condition {
-            Condition::Ask(question, slice) => question.is_true(length(*slice)),
+            Condition::Ask(question, name) | Condition::Compare(question, name) => {
+                question.is_true(length(*name))
+            }
+            Condition::Stored(name, _) => length(*name) == 1,
             Condition::Operate(label) => self.operate(*label),
             Condition::Decide => self.decide(),
             Condition::Not(condition) => !self.is_true(condition, length),
@@ -761,6 +1332,83 @@ impl Machine<'_> {
             }
             Condition::Or(left, right) => self.is_true(left, length) || self.is_true(right, length),
         }
+    }
+
+    fn followed(&mut self, item: &Followed, variables: &mut Vec<(usize, usize)>) -> Flow {
+        let known = variables.clone();
+        let length = |name: usize| value(&known, name);
+        match item {
+            Followed::Adapted(_, name, adapters, body) => {
+                let mut elements = (0..length(*name)).collect();
+                for adapter in adapters {
+                    adapter.adapt(&mut elements);
+                }
+                self.repeat(elements.len(), body, variables)
+            }
+            Followed::Measure(name, other) | Followed::Alias(name, other, _) => {
+                variables.push((*name, length(*other)));
+                Flow::Next
+            }
+            Followed::Store(name, condition) => {
+                let is_true = self.is_true(condition, &length);
+                variables.push((*name, usize::from(is_true)));
+                Flow::Next
+            }
+            Followed::Select(subject, arms, otherwise) => {
+                let (Subject::Slice(name) | Subject::Length(name) | Subject::Number(name)) =
+                    subject;
+                self.select(length(*name), arms, otherwise, variables)
+            }
+            Followed::Destructure(first, slice, pattern, [then, otherwise]) => {
+                let is_possible = first
+                    .as_ref()
+                    .is_none_or(|first| self.is_true(first, &length));
+                let matched = pattern.matched(length(*slice)).filter(|_| is_possible);
+                let Some(variable) = matched else {
+                    return self.statements(otherwise, variables);
+                };
+                let depth = variables.len();
+                variables.extend(variable);
+                let flow = self.statements(then, variables);
+                variables.truncate(depth);
+                flow
+            }
+            Followed::DestructureOrReturn(slice, pattern, is_success) => {
+                let Some(variable) = pattern.matched(length(*slice)) else {
+                    return Flow::Return(*is_success);
+                };
+                variables.extend(variable);
+                Flow::Next
+            }
+        }
+    }
+
+    /// Tries the arms one after the other.
+    fn select(
+        &mut self,
+        length: usize,
+        arms: &[Arm],
+        otherwise: &[Statement],
+        variables: &mut Vec<(usize, usize)>,
+    ) -> Flow {
+        let depth = variables.len();
+        for arm in arms {
+            let Some(variable) = arm.pattern.matched(length) else {
+                continue;
+            };
+            variables.extend(variable);
+            let is_chosen = arm
+                .guard
+                .as_ref()
+                .is_none_or(|guard| self.is_true(guard, &|name| value(variables, name)));
+            if is_chosen {
+                let flow = self.statements(&arm.body, variables);
+                variables.truncate(depth);
+                return flow;
+            }
+            variables.truncate(depth);
+        }
+        self.statements(otherwise, variables)
     }
 
     fn repeat(
@@ -783,12 +1431,7 @@ impl Machine<'_> {
 
     fn statement(&mut self, statement: &Statement, variables: &mut Vec<(usize, usize)>) -> Flow {
         let known = variables.clone();
-        let length = |name: usize| {
-            let variable = known.iter().rfind(|(other, _)| *other == name);
-            variable
-                .expect("the generator only uses variables that exist")
-                .1
-        };
+        let length = |name: usize| value(&known, name);
         let after = |is_success: bool, handling: &Handling| match handling {
             Handling::Propagate if !is_success => Flow::Return(false),
             Handling::Propagate | Handling::Ignore => Flow::Next,
@@ -818,6 +1461,7 @@ impl Machine<'_> {
                 };
                 self.repeat(count, body, variables)
             }
+            Statement::Follow(item) => self.followed(item, variables),
             Statement::Repeat(count, body) => self.repeat(*count, body, variables),
             Statement::Choose(then, otherwise) => {
                 let branch = if self.decide() { then } else { otherwise };
@@ -853,7 +1497,10 @@ impl Machine<'_> {
             }
             Statement::Bind(name, value) => {
                 let value = match value {
-                    Value::Name(slice) | Value::Typed(slice) => length(*slice),
+                    Value::Name(slice)
+                    | Value::Typed(slice)
+                    | Value::Parenthesized(slice)
+                    | Value::Whole(slice) => length(*slice),
                     Value::Tail(slice) => length(*slice).saturating_sub(1),
                     Value::From(slice, count) => length(*slice) - count,
                     Value::Until(_, count) => *count,
@@ -888,25 +1535,66 @@ impl Function {
     /// Generates a function that calls another one, or a smaller function that does not.
     #[must_use]
     pub fn draw(tc: &TestCase, can_call: bool) -> Self {
-        let first = index(tc, NAMES.len());
-        let second = (first + 1 + index(tc, NAMES.len() - 1)) % NAMES.len();
+        let first = index(tc, SLICES);
+        let second = (first + 1 + index(tc, SLICES - 1)) % SLICES;
         let parameters = [first, second];
         let mut place = Place {
             names: parameters.to_vec(),
+            numbers: Vec::new(),
+            answers: Vec::new(),
             loops: 0,
             depth: if can_call { 0 } else { 2 },
             can_call,
         };
-        let statements = match index(tc, 8) {
+        let statements = match index(tc, 16) {
             0 | 1 => place.focused(tc),
             2 | 3 => place.statements(tc, false),
             4 if can_call => place.crowded(tc),
+            8.. => place.remembered(tc),
             _ => place.refined(tc),
         };
         Self {
             parameters,
             statements,
         }
+    }
+
+    /// Generates a function that visits each element of its first slice once, with a contract that says so.
+    ///
+    /// Some of the functions contain a mistake.
+    #[must_use]
+    pub fn draw_visit(tc: &TestCase) -> (Self, Contract) {
+        let first = index(tc, SLICES);
+        let second = (first + 1 + index(tc, SLICES - 1)) % SLICES;
+        let place = Place {
+            names: vec![first, second],
+            numbers: Vec::new(),
+            answers: Vec::new(),
+            loops: 0,
+            depth: 0,
+            can_call: false,
+        };
+        let statements = place.visit(tc, first, 2);
+        let parameters = [first, second];
+        let function = Self {
+            parameters,
+            statements,
+        };
+        let number = Number {
+            constant: 0,
+            factors: [1, 0],
+        };
+        let bound = match index(tc, 5) {
+            0 => Bound::AtMost(number),
+            1 => Bound::AtLeast(number),
+            _ => Bound::Exactly(number),
+        };
+        let contract = Contract {
+            bounds: [[bound, Bound::Unlimited]; 2],
+            is_split: false,
+            spelling: index(tc, 6),
+        };
+        (function, contract)
     }
 
     /// Runs the function with every script for all small lengths.
@@ -964,16 +1652,84 @@ fn statements(list: &[Statement], callee: &str, loops: usize, source: &mut Strin
     }
 }
 
+fn block(list: &[Statement], callee: &str, loops: usize) -> String {
+    let mut source = "{\n".to_owned();
+    statements(list, callee, loops, &mut source);
+    source + "}"
+}
+
+fn followed(item: &Followed, callee: &str, loops: usize) -> String {
+    let block = |list: &[Statement], loops: usize| block(list, callee, loops);
+    match item {
+        Followed::Adapted(is_number, name, adapters, body) => {
+            let name = NAMES[*name];
+            let adapters: String = adapters.iter().map(|adapter| adapter.render()).collect();
+            let iterator = match (is_number, adapters.as_str()) {
+                (true, "") => format!("0..{name}"),
+                (true, _) => format!("(0..{name}){adapters}"),
+                (false, _) => format!("{name}.iter(){adapters}"),
+            };
+            let body = block(body, loops + 1);
+            format!("'l{loops}: for _ in {iterator} {body}\n")
+        }
+        Followed::Measure(name, slice) => {
+            format!("let {} = {}.len();\n", NAMES[*name], NAMES[*slice])
+        }
+        Followed::Store(name, condition) => {
+            format!("let {} = {};\n", NAMES[*name], condition.render())
+        }
+        Followed::Alias(name, other, false) => {
+            format!("let {} = {};\n", NAMES[*name], NAMES[*other])
+        }
+        Followed::Alias(name, other, true) => {
+            format!("let {} = ({});\n", NAMES[*name], NAMES[*other])
+        }
+        Followed::Select(subject, arms, otherwise) => {
+            let mut source = match subject {
+                Subject::Slice(name) | Subject::Number(name) => {
+                    format!("match {} {{\n", NAMES[*name])
+                }
+                Subject::Length(name) => format!("match {}.len() {{\n", NAMES[*name]),
+            };
+            for Arm {
+                pattern,
+                guard,
+                body,
+            } in arms
+            {
+                source += &pattern.render();
+                if let Some(guard) = guard {
+                    let _ = write!(source, " if {}", guard.render());
+                }
+                let _ = writeln!(source, " => {}", block(body, loops));
+            }
+            source + &format!("_ => {}\n}}\n", block(otherwise, loops))
+        }
+        Followed::Destructure(first, slice, pattern, [then, otherwise]) => format!(
+            "if {}let {} = {} {} else {}\n",
+            first
+                .as_ref()
+                .map_or_else(String::new, |first| format!("{} && ", first.render())),
+            pattern.render(),
+            NAMES[*slice],
+            block(then, loops),
+            block(otherwise, loops),
+        ),
+        Followed::DestructureOrReturn(slice, pattern, is_success) => format!(
+            "let {} = {} else {{ return {}(()); }};\n",
+            pattern.render(),
+            NAMES[*slice],
+            if *is_success { "Ok" } else { "Err" },
+        ),
+    }
+}
+
 fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) {
     let perform = |operation: &str, handling: &Handling| match handling {
         Handling::Ignore => format!("let _ = {operation}.await;\n"),
         Handling::Propagate => format!("{operation}.await?;\n"),
     };
-    let block = |list: &[Statement], loops: usize| {
-        let mut source = "{\n".to_owned();
-        statements(list, callee, loops, &mut source);
-        source + "}"
-    };
+    let block = |list: &[Statement], loops: usize| block(list, callee, loops);
     let text = match item {
         Statement::Operate(label, handling) => {
             perform(&format!("env.store().{}()", METHODS[*label]), handling)
@@ -1002,6 +1758,7 @@ fn statement(item: &Statement, callee: &str, loops: usize, source: &mut String) 
                 block(body, loops + 1)
             )
         }
+        Statement::Follow(item) => followed(item, callee, loops),
         Statement::Repeat(count, body) => {
             format!(
                 "'l{loops}: for _ in 0..{count} {}\n",
@@ -1298,14 +2055,23 @@ impl Contract {
     }
 
     /// Generates a contract that restricts one effect, usually a little too much.
+    ///
+    /// The numbers can also be right, and only the kind of the bound wrong: the greatest number is not exact if one
+    /// of the branches does less.
     #[must_use]
     pub fn draw(tc: &TestCase, executions: &[Execution]) -> Self {
-        let (label, outcome) = (index(tc, LABELS), index(tc, 3).checked_sub(1));
+        let occurs = |label: &usize| executions.iter().any(|other| other.count(*label) > 0);
+        let labels: Vec<_> = (0..LABELS).filter(occurs).collect();
+        let label = match labels.as_slice() {
+            [] => index(tc, LABELS),
+            labels => labels[index(tc, labels.len())],
+        };
+        let outcome = index(tc, 3).checked_sub(1);
         let (mut least, mut greatest) = Self::observed(executions, outcome, label);
-        let (part, change) = (index(tc, 3), index(tc, 5));
+        let (part, change) = (index(tc, 3), index(tc, 7));
         match change {
-            0 => {}
-            1 | 2 => {
+            0..3 => {}
+            3 | 4 => {
                 least.factors.reverse();
                 greatest.factors.reverse();
             }
