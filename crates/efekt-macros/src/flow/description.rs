@@ -15,34 +15,96 @@
 //! are known, and which are not yet, is a [`Situation`]. It changes only while the description is
 //! written, so that it needs no types.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, quote};
 use syn::Attribute;
 
-use super::Place;
+use super::cases::{self, Case};
 use super::joins::{Edge, enter, settle};
 use super::situation::{Link, Situation, View, add, side};
+use super::slices::Size;
 use super::slots::Mentions;
 use super::steps::{
     Branch, Condition, Ending, Extent, Head, Jump, Kind, Loop, Reach, Step, Steps, Uses, any,
 };
+use super::{Place, Tracer};
 use crate::grade::Grade;
-use crate::{names, symbols};
+use crate::names;
+use crate::symbols::{self, Symbols};
+
+/// The description of a function.
+pub struct Description {
+    pub checks: TokenStream,
+    pub mentions: Mentions,
+    /// The names of types that stand for lengths.
+    pub symbols: BTreeSet<Ident>,
+}
 
 /// Describes the steps of a function that has a contract.
-pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade) -> (TokenStream, Mentions) {
+///
+/// With `symbols`, this happens once for each case of the lengths of these slices.
+pub fn describe(tracer: &Tracer, contract: &Grade, symbols: Option<&Symbols>) -> Description {
     let (state, slot) = (state(), symbols::contract());
-    let mut describer = Describer {
-        is_checked: true,
-        is_by_outcome: contract.is_by_outcome(),
-        ..Describer::new(uses)
+    let Tracer {
+        steps,
+        bindings,
+        slices,
+        ..
+    } = tracer;
+    let mut mentions = Mentions::default();
+    let mut describe = |case: Option<&Lengths>, start: &TokenStream| {
+        let mut describer = Describer {
+            is_checked: true,
+            is_by_outcome: contract.is_by_outcome(),
+            mentions: std::mem::take(&mut mentions),
+            ..Describer::new(&bindings.uses, case)
+        };
+        let checks = describer.steps(steps);
+        mentions = describer.mentions;
+        quote!(let #state = #start; #checks)
     };
-    let checks = describer.steps(steps);
-    let checks = quote! {
-        let #state = ::efekt::__private::begin(#slot);
-        #checks
+    let Some(symbols) = symbols else {
+        let checks = describe(None, &quote!(::efekt::__private::begin(#slot)));
+        return Description {
+            checks,
+            mentions,
+            symbols: BTreeSet::new(),
+        };
     };
-    (checks, describer.mentions)
+    let count = symbols.names().count();
+    let mut cases = Case::all(&cases::cuts(steps), count);
+    let contracts = cases.iter().map(|case| case.contract(contract, symbols));
+    let contracts = contracts.collect::<Option<Vec<_>>>().unwrap_or_else(|| {
+        cases = vec![Case::any(count)];
+        vec![symbols.contract(contract)]
+    });
+    let mut names = BTreeSet::new();
+    let mut checks = TokenStream::new();
+    for (case, contract) in cases.iter().zip(contracts) {
+        names.extend(case.names(symbols));
+        let lengths = Lengths {
+            case,
+            symbols,
+            calls: &slices.calls,
+        };
+        let start = quote!(::efekt::__private::assume::<#contract, _>(#slot));
+        let description = describe(Some(&lengths), &start);
+        checks.extend(quote!({ #description }));
+    }
+    Description {
+        checks,
+        mentions,
+        symbols: names,
+    }
+}
+
+/// The lengths of the slices in the case that is described, and what depends on them.
+struct Lengths<'a> {
+    case: &'a Case,
+    symbols: &'a Symbols,
+    calls: &'a BTreeMap<String, Vec<Option<Size>>>,
 }
 
 /// The variable that holds the current state.
@@ -117,6 +179,7 @@ pub struct Describer<'a> {
     /// Whether the iterations of the current loop have been described.
     is_in_loop: bool,
     uses: &'a Uses,
+    lengths: Option<&'a Lengths<'a>>,
     /// What is known at the current place.
     pub situation: Situation,
     /// The number of pairs, of outcomes and of states so far.
@@ -137,7 +200,7 @@ pub struct Describer<'a> {
 }
 
 impl<'a> Describer<'a> {
-    fn new(uses: &'a Uses) -> Self {
+    fn new(uses: &'a Uses, lengths: Option<&'a Lengths<'a>>) -> Self {
         Self {
             is_checked: false,
             is_by_outcome: false,
@@ -145,6 +208,7 @@ impl<'a> Describer<'a> {
             count: 0,
             is_in_loop: false,
             uses,
+            lengths,
             situation: Situation {
                 is_empty: true,
                 ..Situation::default()
@@ -359,7 +423,10 @@ impl<'a> Describer<'a> {
                 self.situation = situation;
                 quote!(#(#conditions)* { #steps })
             }
-            Kind::Diverge => {
+            Kind::Require { slice, length } if self.reaches(*slice, *length) != Some(false) => {
+                TokenStream::new()
+            }
+            Kind::Diverge | Kind::Require { .. } => {
                 self.change(false);
                 self.situation.is_unreachable = conditions.is_empty();
                 quote!(#(#conditions)* let #state = ::efekt::__private::unreachable();)
@@ -438,6 +505,7 @@ impl<'a> Describer<'a> {
             Kind::AnyOrder(left, right) => self.any_order(left, right),
             Kind::If(condition, then, otherwise) => self.decide(condition, then, otherwise),
             Kind::Block { scope, steps } => self.block(*scope, steps),
+            Kind::Loop(iteration) if self.count(iteration).is_none() => state().into_token_stream(),
             Kind::Loop(iteration) if iteration.only_performs() => {
                 let mut operations = Vec::new();
                 self.perform_each(iteration, None, &mut operations);
@@ -466,11 +534,52 @@ impl<'a> Describer<'a> {
         }
     }
 
+    /// Whether a slice has at least this number of elements, if that is certain.
+    fn reaches(&self, slice: usize, length: u64) -> Option<bool> {
+        self.lengths?.case.reaches(slice, length)
+    }
+
+    /// The number of iterations of a loop, or nothing if it never runs its body.
+    fn count(&self, iteration: &Loop) -> Option<TokenStream> {
+        if let Head::For { slot, size } = &iteration.head {
+            if let Some(slot) = slot {
+                return Some(slot.to_token_stream());
+            }
+            if let Some((size, Lengths { case, symbols, .. })) = size.zip(self.lengths) {
+                return case.iterations(size, symbols);
+            }
+        }
+        Some(quote!(::efekt::__private::UNKNOWN))
+    }
+
+    /// The slot for another mention of an operation.
+    ///
+    /// The grade of a call depends on the lengths of its arguments. They have other numbers in each case.
+    fn slot(&mut self, slot: &Ident) -> TokenStream {
+        let mention = self.mentions.add(slot).into_token_stream();
+        let Some(Lengths {
+            case,
+            symbols,
+            calls,
+        }) = self.lengths
+        else {
+            return mention;
+        };
+        let Some(arguments) = calls.get(&slot.to_string()) else {
+            return mention;
+        };
+        let lengths = arguments.iter().rfold(quote!(()), |rest, size| {
+            let length = case.argument(*size, symbols);
+            quote!((#length, #rest))
+        });
+        quote!(::efekt::__private::applied::<#lengths, _, _>(#mention))
+    }
+
     /// Describes an operation.
     ///
     /// `counts` are the numbers of iterations if the operation is repeated.
     fn perform(&mut self, slot: &Ident, place: Place, counts: Option<&TokenStream>) -> Operation {
-        let slot = self.mentions.add(slot);
+        let slot = self.slot(slot);
         let is_simple = self.is_checked && self.situation.pairs.is_empty();
         let function = match (is_simple, counts) {
             (true, None) => "spend",
@@ -495,7 +604,9 @@ impl<'a> Describer<'a> {
         outer: Option<&TokenStream>,
         operations: &mut Vec<Operation>,
     ) {
-        let count = iteration.count();
+        let Some(count) = self.count(iteration) else {
+            return;
+        };
         let counts = outer.map_or_else(|| count.clone(), |outer| quote!((#outer, #count)));
         for Step { kind, .. } in &iteration.body {
             match kind {
@@ -539,7 +650,7 @@ impl<'a> Describer<'a> {
         place: Place,
         sides: [&Ident; 2],
     ) -> (TokenStream, Option<TokenStream>) {
-        let (state, slot) = (state(), self.mentions.add(slot));
+        let (state, slot) = (state(), self.slot(slot));
         if self.is_checked && self.situation.pairs.is_empty() {
             let outcomes = place.call("attempt", &state, None, Some(&slot));
             return (outcomes, None);
@@ -560,7 +671,7 @@ impl<'a> Describer<'a> {
         place: Place,
         function: &str,
         other: Option<&Ident>,
-        slot: Option<&Ident>,
+        slot: Option<&TokenStream>,
     ) -> TokenStream {
         let state = state();
         let open = self.open_pairs(None);
@@ -803,6 +914,10 @@ impl<'a> Describer<'a> {
                 }
             }
             Condition::Known(is_true) => self.known(*is_true),
+            Condition::Reaches { slice, length } => match self.reaches(*slice, *length) {
+                Some(is_true) => self.known(is_true),
+                None => self.decision(&Condition::unknown()),
+            },
             Condition::Not(condition) => {
                 let Decision {
                     text,
@@ -1025,7 +1140,9 @@ impl<'a> Describer<'a> {
     /// Their variables have other numbers than those around the loop. So a mistake in the description
     /// of an iteration cannot make it use the effects of something outside.
     fn describe_iterations(&mut self, kind: &Kind, text: &mut TokenStream) {
-        if matches!(kind, Kind::Loop(iteration) if iteration.only_performs()) {
+        if let Kind::Loop(iteration) = kind
+            && (iteration.only_performs() || self.count(iteration).is_none())
+        {
             return;
         }
         for Step { kind, .. } in kind.parts().into_iter().flatten() {
@@ -1036,7 +1153,7 @@ impl<'a> Describer<'a> {
                 pairs: self.pairs,
                 count: self.count,
                 mentions: std::mem::take(&mut self.mentions),
-                ..Self::new(self.uses)
+                ..Self::new(self.uses, self.lengths)
             };
             text.extend(describer.iteration(iteration));
             self.mentions = describer.mentions;
@@ -1106,11 +1223,11 @@ impl<'a> Describer<'a> {
         (self.branch, self.scope) = (self.pairs, self.pairs);
         self.change(false);
         let (state, after) = (state(), variable("after"));
-        let count = iteration.count();
+        let count = self.count(iteration);
         let iteration = name_of_iteration(*scope);
         let unreachable = quote!(::efekt::__private::unreachable());
         let (head, end, is_endless) = match head {
-            Head::For(_) => (TokenStream::new(), after.to_token_stream(), false),
+            Head::For { .. } => (TokenStream::new(), after.to_token_stream(), false),
             Head::While(condition) => {
                 let first = self.pairs;
                 let Decision { text, yes, no } = self.condition(condition);

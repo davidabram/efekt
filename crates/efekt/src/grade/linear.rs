@@ -304,6 +304,38 @@ where
     type Greatest = Sum<C::Greatest, T::Output>;
 }
 
+/// This number for each of `N` iterations, where `N` depends on the length of a slice and is not 0.
+///
+/// As for [`PerElement`], the product of two lengths has no greatest number.
+pub trait PerIteration<N> {
+    /// At least this number in all iterations.
+    type Least;
+    /// At most this number in all iterations.
+    type Greatest;
+}
+
+impl<N, const DIGIT: u8, X> PerIteration<N> for Times<DIGIT, X>
+where
+    Self: Multiply<N>,
+{
+    type Least = Product<Self, N>;
+    type Greatest = Product<Self, N>;
+}
+
+impl<N> PerIteration<N> for WithoutLimit {
+    type Least = Times<0>;
+    type Greatest = Self;
+}
+
+impl<N, C: Multiply<N>, T: Repeat, D: Settle<C>> PerIteration<N> for Linear<C, T, D>
+where
+    D::Output: Multiply<N>,
+    C::Output: Add<T::Output>,
+{
+    type Least = Product<D::Output, N>;
+    type Greatest = Sum<C::Output, T::Output>;
+}
+
 /// A number that is at most `C` minus this one, which is exact if this one is 0.
 pub trait Settle<C> {
     type Output;

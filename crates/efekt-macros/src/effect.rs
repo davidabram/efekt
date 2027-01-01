@@ -280,7 +280,7 @@ impl Contract {
         let symbols = Symbols::of(signature, &grade)?;
         let flow = Flow::trace(signature, environment, body, &grade, symbols.as_ref())?;
         let (grade, symbols) = match symbols {
-            Some(symbols) => (symbols.exported(&grade), Some(symbols.types())),
+            Some(symbols) => (symbols.exported(&grade), Some(symbols.types(&flow.symbols))),
             None => (grade.into_token_stream(), None),
         };
         Ok(Some(Self {

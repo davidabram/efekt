@@ -11,6 +11,8 @@ use quote::{ToTokens, format_ident, quote};
 use syn::Attribute;
 
 use super::Flow;
+use super::description::Description;
+use super::slices::Size;
 use crate::grade::Grade;
 use crate::symbols::{self, Symbols};
 
@@ -53,14 +55,19 @@ fn mention(slot: &Ident, index: usize) -> Ident {
     format_ident!("{slot}_{index}")
 }
 
-/// Declares the variables that the body and the `checks` use.
+/// Declares the variables that the body and its description use.
 pub fn declare(
     contract: &Grade,
     symbols: Option<&Symbols>,
     slots: &[Slot],
-    mentions: &Mentions,
-    checks: &TokenStream,
+    description: Description,
+    is_divided: bool,
 ) -> Flow {
+    let Description {
+        checks,
+        mentions,
+        symbols: names,
+    } = description;
     let lengths = symbols.map_or_default(Symbols::lengths);
     let mut shared: Vec<_> = lengths
         .into_iter()
@@ -116,12 +123,20 @@ pub fn declare(
     } else {
         quote!(let #variables = ::efekt::__private::link::<#contract, #types>(#slot);)
     };
+    let slices = symbols.filter(|_| is_divided).into_iter();
+    let slices = slices.flat_map(Symbols::names).enumerate();
+    let slices = slices.map(|(slice, name)| {
+        let (slice, length) = (Size::of(slice), symbols::length(name));
+        quote!(let #slice = #length;)
+    });
     Flow {
         slots: quote! {
             #first
             #(#others)*
+            #(#slices)*
         },
         checks: quote!(#checks #skipped),
+        symbols: names,
     }
 }
 

@@ -15,7 +15,7 @@ use super::count::{
     Add, Compare, Equal, Increment, Less, Multiply, Ordering, Product, Repeat, Sum, Trim,
 };
 use super::flow::{Allows, Charge, LinkedTo, Nowhere, Once, Record, State, Tally, Unreachable};
-use super::linear::PerElement;
+use super::linear::{PerElement, PerIteration};
 use super::{AndThen, Bound, Occurs, Optional, OrElse, Then, Times, WithoutLimit};
 
 /// The body never runs.
@@ -27,6 +27,9 @@ pub struct Again<M, N = <M as Increment>::Output>(PhantomData<(M, N)>);
 /// The body runs once for each element of a slice, unless something leaves the loop. `U` is the length of
 /// the slice, which can be 0.
 pub struct Elements<U>(PhantomData<U>);
+
+/// The body runs once, and then `M` more times, where `M` depends on the length of a slice. `N` is the sum.
+pub struct Nonempty<M, N>(PhantomData<(M, N)>);
 
 /// The body runs any number of times.
 pub enum Unknown {}
@@ -52,6 +55,12 @@ impl<C, N, V: LinkedTo<C>> LinkedTo<C> for (Iterations<N>, V) {
 
 /// The number of iterations of a loop that states none.
 pub const UNKNOWN: Iterations<Unknown> = Iterations::NEW;
+
+/// The number of iterations `C`, which the macro knows.
+#[must_use]
+pub const fn iterations<C>() -> Iterations<C> {
+    Iterations::NEW
+}
 
 /// The state in which nothing has occurred yet, or `Unreachable` if this one is.
 #[must_use]
@@ -199,6 +208,11 @@ impl<S, M, N> Iterate<S, Unreachable> for Again<M, N> {
     type Completed = Unreachable;
 }
 
+impl<S, M, N> Iterate<S, Unreachable> for Nonempty<M, N> {
+    type Within = S;
+    type Completed = Unreachable;
+}
+
 impl<S> Iterate<S, Unreachable> for Unknown {
     type Within = S;
     type Completed = S;
@@ -214,6 +228,11 @@ impl<S, M, N> Iterate<S, ()> for Again<M, N> {
     type Completed = S;
 }
 
+impl<S, M, N> Iterate<S, ()> for Nonempty<M, N> {
+    type Within = S;
+    type Completed = S;
+}
+
 impl<S, U> Iterate<S, ()> for Elements<U> {
     type Within = S;
     type Completed = S;
@@ -225,6 +244,11 @@ impl<S> Iterate<S, ()> for Unknown {
 }
 
 impl<S: Accumulate<(H, T), Self>, M, N, H, T> Iterate<S, (H, T)> for Again<M, N> {
+    type Within = S::Within;
+    type Completed = S::Completed;
+}
+
+impl<S: Accumulate<(H, T), Self>, M, N, H, T> Iterate<S, (H, T)> for Nonempty<M, N> {
     type Within = S::Within;
     type Completed = S::Completed;
 }
@@ -303,6 +327,15 @@ impl<U, Min: PerElement<U>, Max: PerElement<U>> Total<Min, Max> for Elements<U> 
 
 impl<U, Max: PerElement<U>> Previous<Max> for Elements<U> {
     type Output = Max::Previous;
+}
+
+impl<M, N, Min: PerIteration<N>, Max: PerIteration<N>> Total<Min, Max> for Nonempty<M, N> {
+    type Least = Min::Least;
+    type Greatest = Max::Greatest;
+}
+
+impl<M, N, Max: PerIteration<M>> Previous<Max> for Nonempty<M, N> {
+    type Output = Max::Greatest;
 }
 
 impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
@@ -392,6 +425,16 @@ pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
 /// The macro only passes `items`, `items.iter()` and `0..items.len()` for a variable of the type `&[T]`. The
 /// methods of a slice come before those of any trait for such a variable, whatever is in scope.
 pub fn iterated<I: Visits, U>(iterator: I, _: Length<U>, _: Iterations<Elements<U>>) -> I {
+    iterator
+}
+
+/// Like [`iterated`], where the description knows the number of iterations already.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "only the type of the iterator matters"
+)]
+pub fn visited<I: Visits>(iterator: I) -> I {
     iterator
 }
 

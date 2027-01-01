@@ -152,6 +152,20 @@ impl Grade {
         })
     }
 
+    /// The same grade with other numbers, or nothing if one of them does not exist.
+    pub fn with_numbers(&self, change: &dyn Fn(&Number) -> Option<Number>) -> Option<Self> {
+        let entries = self.entries.iter().map(|Entry { label, bound }| {
+            Some(Entry {
+                label: label.clone(),
+                bound: bound.with_numbers(change)?,
+            })
+        });
+        Some(Self {
+            entries: entries.collect::<Option<_>>()?,
+            ..self.clone()
+        })
+    }
+
     /// Whether the grade has no labels.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -405,6 +419,20 @@ impl Parse for Bound {
 }
 
 impl Bound {
+    fn with_numbers(&self, change: &dyn Fn(&Number) -> Option<Number>) -> Option<Self> {
+        Some(match self {
+            Self::Exactly(number) => Self::Exactly(change(number)?),
+            Self::AtMost(number) => Self::AtMost(change(number)?),
+            Self::AtLeast(number) => Self::AtLeast(change(number)?),
+            Self::Between(least, greatest) => Self::Between(change(least)?, change(greatest)?),
+            Self::Unlimited(span) => Self::Unlimited(*span),
+            Self::OnOutcome(success, failure) => Self::OnOutcome(
+                Box::new(success.with_numbers(change)?),
+                Box::new(failure.with_numbers(change)?),
+            ),
+        })
+    }
+
     fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
         let number = |number: &Number| number.to_type(symbols);
         match self {

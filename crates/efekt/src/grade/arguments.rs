@@ -6,7 +6,7 @@
 
 use core::marker::PhantomData;
 
-use super::count::{Add, Repeat, Sum};
+use super::count::{Add, Multiply, Repeat, Sum};
 use super::flow::{Charge, DeclaredIn, LinkedTo, Reachable, Respects, Slot};
 use super::iteration::Repeated;
 use super::linear::PerElement;
@@ -36,6 +36,37 @@ impl<U> Clone for Length<U> {
 }
 
 impl<U> Copy for Length<U> {}
+
+/// The length of a slice without `SKIPPED` of its elements. `U` is the length of the whole slice.
+///
+/// Such a length only identifies a part of a slice. What it is in numbers depends on the length of the whole
+/// slice, so the description of each case states that on its own.
+pub struct Part<U, const SKIPPED: u64>(PhantomData<U>);
+
+/// A length that does not depend on anything.
+pub struct Constant<const LENGTH: u64>;
+
+/// The length of a slice without `SKIPPED` of its elements.
+#[must_use]
+pub const fn part<const SKIPPED: u64, U>(_: Length<U>) -> Length<Part<U, SKIPPED>> {
+    Length(PhantomData)
+}
+
+/// A length that is a literal.
+#[must_use]
+pub const fn constant<const LENGTH: u64>() -> Length<Constant<LENGTH>> {
+    Length(PhantomData)
+}
+
+/// Returns a value that says something about the length of a slice.
+///
+/// The first length belongs to the variable that the user has named, and has the same scope and origin. The second
+/// one is that of the slice for which the macro takes it. So this only compiles if both are the same.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "only the types of the lengths matter")]
+pub fn known<T, U>(value: T, _: Length<U>, _: Length<U>) -> T {
+    value
+}
 
 /// Takes the place of a [`Length`] if nothing is known about an argument.
 #[derive(Clone, Copy)]
@@ -142,6 +173,40 @@ impl<P, A: Parameters<P>, L, G, O: Checked> Apply<A, L, O> for Depends<P, G> {
 /// checker does not see.
 pub struct Applied<L, G>(PhantomData<(L, G)>);
 
+/// Takes the place of a [`Length`] in the description of a case, where the length is the number `N`.
+pub struct Exact<N>(PhantomData<N>);
+
+/// The slot of a call in the description of a case, where the arguments have the lengths `L`.
+#[must_use]
+pub const fn applied<L, G: Assume<L>, I>(_: Slot<G, I>) -> Slot<G::Output, I> {
+    Slot::NEW
+}
+
+/// The grade of a call, for other lengths of the arguments.
+pub trait Assume<L> {
+    type Output;
+}
+
+impl<K, L, G> Assume<L> for Applied<K, G> {
+    type Output = Applied<L, G>;
+}
+
+macro_rules! assumed {
+    ($([$($parameter:ident)*] $grade:ty),* $(,)?) => {
+        $(impl<$($parameter,)* L> Assume<L> for $grade { type Output = Self; })*
+    };
+}
+
+assumed! {
+    [] (),
+    [H T] (H, T),
+    [G H] Then<G, H>,
+    [G] Optional<G>,
+    [G H] AndThen<G, H>,
+    [G H] OrElse<G, H>,
+    [] Ungraded,
+}
+
 /// A list of labels whose bounds depend on lengths, which `L` states as far as they are known.
 ///
 /// A shorter list means that the others are not known.
@@ -235,6 +300,14 @@ where
 {
     type Least = Sum<K::Least, T::Least>;
     type Greatest = Sum<K::Greatest, T::Greatest>;
+}
+
+impl<P, K: Multiply<N>, T: Evaluate<L>, N, L> Evaluate<(Exact<N>, L)> for Each<P, K, T>
+where
+    K::Output: Add<T::Least> + Add<T::Greatest>,
+{
+    type Least = Sum<K::Output, T::Least>;
+    type Greatest = Sum<K::Output, T::Greatest>;
 }
 
 macro_rules! measured {

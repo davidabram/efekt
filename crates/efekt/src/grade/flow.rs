@@ -94,6 +94,15 @@ pub fn begin<G: Contract>(_: Slot<G>) -> State<G::Start> {
     State::NEW
 }
 
+/// The state in which a function with the grade `G` begins in one of several cases.
+///
+/// Together, the cases contain every length that the slices can have. `C` is the same contract, with the numbers
+/// that it has in this case.
+#[must_use]
+pub fn assume<C: Contract, G: Restated<C>>(_: Slot<G>) -> State<C::Start> {
+    State::NEW
+}
+
 /// The state after an operation that completes, whether it succeeds or fails.
 #[must_use]
 pub fn after<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>

@@ -30,7 +30,7 @@ pub struct Length {
 impl Length {
     /// Whether this is about a parameter with a certain name.
     pub fn is_of(&self, parameter: &Ident) -> bool {
-        self.parameter.unraw() == parameter.unraw()
+        is_same(&self.parameter, parameter)
     }
 }
 
@@ -164,6 +164,23 @@ impl Number {
         self.constant <= other.constant && self.lengths.iter().all(is_covered)
     }
 
+    /// The same number if each length is the sum of a number and another length. `assume` returns the number, and
+    /// whether the other length can be anything but 0.
+    ///
+    /// Returns nothing if a number is too large.
+    pub fn assume(&self, assume: &dyn Fn(&Ident) -> (u64, bool)) -> Option<Self> {
+        let mut number = self.clone();
+        for length in &mut number.lengths {
+            let (constant, is_open) = assume(&length.parameter);
+            let constant = length.factor.checked_mul(constant)?;
+            number.constant = number.constant.checked_add(constant)?;
+            if !is_open {
+                length.factor = 0;
+            }
+        }
+        Some(number)
+    }
+
     /// Returns the number as a type. `symbols` are the types for all lengths that can occur.
     pub fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
         let span = self.span.resolved_at(Span::call_site());
@@ -174,6 +191,11 @@ impl Number {
         let terms = terms(symbols, |parameter| self.factor(parameter), span);
         quote_spanned!(span=> ::efekt::grade::Linear<#constant, #terms>)
     }
+}
+
+/// Whether two names are the same, however they are written.
+pub fn is_same(name: &Ident, other: &Ident) -> bool {
+    name.unraw() == other.unraw()
 }
 
 /// Lists how often each length counts, as a type.

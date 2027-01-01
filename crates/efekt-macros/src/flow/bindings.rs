@@ -23,6 +23,7 @@ use syn::{
 };
 
 use super::attributes;
+use super::slices::{Measured, Size};
 use super::steps::Uses;
 use crate::{capture, names, symbols};
 
@@ -48,8 +49,8 @@ struct Name {
     text: Option<String>,
     context: Option<String>,
     stored: Option<Stored>,
-    /// Whether this is a slice, with a variable next to it that stands for its length.
-    is_measured: bool,
+    /// The length if this is a slice, with a variable next to it that stands for the length.
+    size: Option<Size>,
 }
 
 /// The names that can be used at the current place, and what is known about the stored results.
@@ -113,7 +114,7 @@ impl Bindings {
             text: name.map(|name| name.unraw().to_string()),
             context: name.and_then(context),
             stored: None,
-            is_measured: false,
+            size: None,
         });
     }
 
@@ -188,18 +189,19 @@ impl Bindings {
     }
 
     /// Records that the last variable with this name is a slice whose length is known.
-    pub fn measure(&mut self, name: &Ident) {
+    pub fn measure(&mut self, name: &Ident, size: Size) {
         let text = name.unraw().to_string();
         let mut names = self.names.iter_mut().rev();
         if let Some(name) = names.find(|other| other.text.as_ref() == Some(&text)) {
-            name.is_measured = true;
+            name.size = Some(size);
         }
     }
 
-    /// The variable for the length of the slice that an expression refers to, if the length is known.
+    /// The length of the slice that an expression refers to, if it is known.
     ///
-    /// The variable is the proof that the name means the slice: it has the same origin.
-    pub fn measured(&self, expression: &Expr) -> Option<Ident> {
+    /// The variable next to that of the slice is the proof that the name means the slice: it has the same
+    /// origin.
+    pub fn measured(&self, expression: &Expr) -> Option<Measured> {
         if !attributes(expression).is_empty() {
             return None;
         }
@@ -209,8 +211,12 @@ impl Bindings {
             Expr::Path(path) => {
                 let name = plain_name(path)?;
                 let innermost = self.innermost(name)?;
-                let is_same = innermost.is_measured && innermost.context == context(name);
-                is_same.then(|| symbols::length(name))
+                let size = innermost.size?;
+                let is_same = innermost.context == context(name);
+                is_same.then(|| Measured {
+                    size,
+                    companion: Some(symbols::length(name)),
+                })
             }
             _ => None,
         }
@@ -435,7 +441,7 @@ pub fn companion(name: &Ident, number: usize) -> Stmt {
 }
 
 /// Gives a slice another name, together with the variable for its length.
-pub fn alias(name: &Ident, length: &Ident) -> Stmt {
+pub fn alias(name: &Ident, length: &Expr) -> Stmt {
     let name = symbols::length(name);
     parse_quote! {
         #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]

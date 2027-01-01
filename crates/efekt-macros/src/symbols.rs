@@ -7,6 +7,8 @@
 //! - **In the body**, by a variable next to the parameter, which has the same scope and the same origin. If a
 //!   name refers to something else there, the compiler finds another variable or none.
 
+use std::collections::BTreeSet;
+
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
@@ -15,12 +17,13 @@ use syn::token::Paren;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     Error, Expr, ExprTuple, FnArg, GenericParam, Lifetime, LifetimeParam,
-    ParenthesizedGenericArguments, Pat, PatIdent, PatType, Path, Signature, Type, TypeFnPtr,
+    ParenthesizedGenericArguments, Pat, PatIdent, PatType, Signature, Type, TypeFnPtr,
     TypeImplTrait, TypeReference,
 };
 
 use crate::flow::{generated_call, named, private};
 use crate::grade::Grade;
+use crate::number::is_same;
 use crate::{capture, names, number};
 
 /// The greatest number of parameters for which `efekt::__private::called` exists.
@@ -134,9 +137,20 @@ impl Symbols {
         quote!(::efekt::grade::Depends<(#(#types,)*), #contract>)
     }
 
+    /// Whether the contract depends on each of the slices.
+    pub fn mentioned(&self, contract: &Grade) -> Vec<bool> {
+        let lengths = contract.lengths();
+        let is_mentioned = |name| lengths.iter().any(|length| length.is_of(name));
+        self.names().map(is_mentioned).collect()
+    }
+
     /// Declares a type for each length. The compiler prints their names, such as `process::items_len`.
-    pub fn types(&self) -> TokenStream {
+    ///
+    /// `others` are the names of more of them.
+    pub fn types(&self, others: &BTreeSet<Ident>) -> TokenStream {
         let types = self.names().map(symbol);
+        let types: BTreeSet<_> = types.chain(others.iter().cloned()).collect();
+        let types = types.iter();
         quote!(#(enum #types {})*)
     }
 
@@ -170,7 +184,7 @@ pub fn contract() -> Ident {
 }
 
 /// The type that stands for the length of a slice in the messages of the compiler.
-fn symbol(slice: &Ident) -> Ident {
+pub fn symbol(slice: &Ident) -> Ident {
     format_ident!("{}_len", slice.unraw(), span = Span::mixed_site())
 }
 
@@ -178,10 +192,6 @@ fn symbol(slice: &Ident) -> Ident {
 pub fn length(slice: &Ident) -> Ident {
     let span = Span::call_site().resolved_at(slice.span());
     format_ident!("__efekt_length_{}", slice.unraw(), span = span)
-}
-
-fn is_same(name: &Ident, other: &Ident) -> bool {
-    name.unraw() == other.unraw()
 }
 
 /// The only name in a pattern, and whether the variable can change.
@@ -318,11 +328,11 @@ impl VisitMut for NameLifetimes {
 
 /// Calls a function of `efekt` that tells the slot of a call what it means for the arguments.
 ///
-/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known.
+/// `lengths` have the lengths of the arguments as their types, as far as they are known.
 /// `callee` is the variable that contains the function.
 pub fn call(
     call: Expr,
-    lengths: &[Option<Ident>],
+    lengths: Vec<Option<Expr>>,
     callee: &Ident,
     slot: &Ident,
     span: Span,
@@ -337,11 +347,10 @@ pub fn call(
     let types = lengths.iter().map(|_| quote!(_));
     let generics = quote_spanned!(span=> _, (#(#types,)*), _, _, _, _);
     let lengths = lengths
-        .iter()
+        .into_iter()
         .rfold(pair(Punctuated::new()), |rest, length| {
-            let length = length.clone();
-            let length = length.map_or_else(|| private("Unmeasured", None, span), Path::from);
-            pair(Punctuated::from_iter([named(length), rest]))
+            let length = length.unwrap_or_else(|| named(private("Unmeasured", None, span)));
+            pair(Punctuated::from_iter([length, rest]))
         });
     let arguments = [call, named(callee.clone()), lengths, named(slot.clone())];
     generated_call("called", Some(generics), arguments, span)

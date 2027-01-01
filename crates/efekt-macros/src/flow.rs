@@ -14,11 +14,13 @@
 //! that the tracer overlooks is an error as well.
 
 mod bindings;
+mod cases;
 mod description;
 mod iterations;
 mod joins;
 mod outcomes;
 mod situation;
+mod slices;
 mod slots;
 mod steps;
 
@@ -41,6 +43,7 @@ use syn::{
 use self::bindings::{Bindings, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
+use self::slices::{Measured, Size, Slices};
 use self::slots::Slot;
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
@@ -53,6 +56,8 @@ pub struct Flow {
     pub slots: TokenStream,
     /// The statements that describe the control flow.
     pub checks: TokenStream,
+    /// The names of types that stand for lengths in these statements.
+    pub symbols: BTreeSet<Ident>,
 }
 
 impl Flow {
@@ -75,6 +80,8 @@ impl Flow {
         } else {
             Interest::Unknown
         };
+        let mentioned = symbols.map_or_default(|symbols| symbols.mentioned(contract));
+        let mut is_divided = false;
         let tracer = loop {
             let mut tracer = Tracer {
                 variables: Variables::of(signature, body, environment),
@@ -82,16 +89,26 @@ impl Flow {
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
                 interest,
                 only_upper_bounds: contract.only_upper_bounds(),
+                slices: Slices {
+                    mentioned: mentioned.clone(),
+                    is_divided,
+                    ..Slices::default()
+                },
                 ..Tracer::default()
             };
-            for name in symbols.into_iter().flat_map(Symbols::names) {
-                tracer.bindings.measure(name);
+            let names = symbols.into_iter().flat_map(Symbols::names);
+            for (slice, name) in names.enumerate() {
+                let size = Size::Slice { slice, skipped: 0 };
+                tracer.bindings.measure(name, size);
             }
             tracer.function(body);
             let is_decisive = tracer.is_decisive && interest == Interest::Unknown;
-            if tracer.bindings.missed.is_empty() && !is_decisive {
+            let has_cases = tracer.slices.needs_cases || !cases::cuts(&tracer.steps).is_empty();
+            let is_incomplete = has_cases && !is_divided;
+            if tracer.bindings.missed.is_empty() && !is_decisive && !is_incomplete {
                 break tracer;
             }
+            is_divided |= has_cases;
             body.clone_from(&original);
             relevant = tracer.bindings.relevant;
             relevant.append(&mut tracer.bindings.missed);
@@ -108,15 +125,15 @@ impl Flow {
                 Err(Error::new(Span::call_site(), message))
             }
             None => {
-                let Tracer {
-                    steps,
-                    bindings,
-                    slots,
-                    ..
-                } = tracer;
-                let (checks, mentions) = description::describe(&steps, &bindings.uses, contract);
+                let divided = symbols.filter(|_| is_divided);
+                let description = description::describe(&tracer, contract, divided);
+                let slots = &tracer.slots;
                 Ok(slots::declare(
-                    contract, symbols, &slots, &mentions, &checks,
+                    contract,
+                    symbols,
+                    slots,
+                    description,
+                    is_divided,
                 ))
             }
         }
@@ -162,26 +179,25 @@ impl Place {
         function: &str,
         state: &Ident,
         counts: Option<&TokenStream>,
-        slot: Option<&Ident>,
+        slot: Option<&TokenStream>,
     ) -> TokenStream {
-        let located = |variable: &Ident| {
+        let located = |variable: Vec<TokenTree>| {
             let mut field = Literal::u8_unsuffixed(0);
             field.set_span(self.last);
-            let variable = [TokenTree::from(variable.clone())];
             [
                 tokens::group(Delimiter::Parenthesis, variable, self.first),
                 tokens::punct('.', self.first),
                 field.into(),
             ]
         };
-        let mut arguments = Vec::from(located(state));
+        let mut arguments = Vec::from(located(vec![state.clone().into()]));
         if let Some(counts) = counts {
             arguments.push(tokens::punct(',', self.last));
             arguments.extend(counts.clone());
         }
         if let Some(slot) = slot {
             arguments.push(tokens::punct(',', self.last));
-            arguments.extend(located(slot));
+            arguments.extend(located(slot.clone().into_iter().collect()));
         }
         let mut call = Vec::new();
         tokens::path(&mut call, &["efekt"], self.first);
@@ -439,6 +455,7 @@ struct Tracer {
     is_unsafe: bool,
     /// The number of expressions that have been described.
     expressions: usize,
+    slices: Slices,
     /// The number of operations so far.
     awaits: usize,
     error: Option<Error>,
@@ -659,16 +676,16 @@ impl Tracer {
                 return;
             }
             let is_certain = is_certain && diverge.is_none();
-            let length = self.bindings.measured(expr).filter(|_| is_certain);
+            let length = self.measured(expr).filter(|_| is_certain);
             self.expression(expr);
             if let Some((_, alternative)) = diverge {
                 self.aside(|tracer| tracer.expression(alternative));
             }
             if let Some((length, name)) = length.zip(bindings::slice_of(pat)) {
-                let alias = bindings::alias(name, &length);
+                let alias = bindings::alias(name, &self.length(&length, name.span()));
                 self.insertions.push((self.position.1 + 1, alias));
                 self.bindings.store(name, None);
-                self.bindings.measure(name);
+                self.bindings.measure(name, length.size);
                 return;
             }
         }
@@ -902,13 +919,14 @@ impl Tracer {
 
     /// Describes the operand of an `.await`, and returns the slot of its grade.
     fn operation(&mut self, operation: &mut ExprAwait) -> (Ident, Place) {
+        let arguments = self.arguments(&operation.base);
         self.expression(&mut operation.base);
         let place = Place::of(operation);
         let slot = self.slot(true);
         let span = place.first.resolved_at(Span::call_site());
         let base = std::mem::replace(&mut *operation.base, Expr::PLACEHOLDER);
-        *operation.base = match self.arguments(&base) {
-            Some(lengths) => {
+        *operation.base = match arguments {
+            Some(arguments) => {
                 let callee = names::variable(&format!("callee{}", self.awaits), place.first);
                 let mut call = base;
                 while let Expr::Paren(parentheses) = call {
@@ -919,7 +937,15 @@ impl Tracer {
                     *call.func = remembered(function, &callee, span);
                     self.declare(&callee);
                 }
-                symbols::call(call, &lengths, &callee, &slot, span)
+                let sizes = arguments
+                    .iter()
+                    .map(|argument| Some(argument.as_ref()?.size));
+                self.slices.calls.insert(slot.to_string(), sizes.collect());
+                let lengths = arguments
+                    .iter()
+                    .map(|argument| Some(self.length(argument.as_ref()?, span)));
+                let lengths = lengths.collect();
+                symbols::call(call, lengths, &callee, &slot, span)
             }
             None => generated_call("recorded", None, [base, named(slot.clone())], span),
         };
@@ -945,7 +971,7 @@ impl Tracer {
     ///
     /// The function has to be an item. A variable could be a closure with the same parameters that passes
     /// them on in another order, and the types would not tell.
-    fn arguments(&self, operation: &Expr) -> Option<Vec<Option<Ident>>> {
+    fn arguments(&self, operation: &Expr) -> Option<Vec<Option<Measured>>> {
         let mut operation = operation;
         while let Expr::Paren(ExprParen { attrs, expr, .. }) = operation
             && attrs.is_empty()
@@ -967,10 +993,7 @@ impl Tracer {
         {
             return None;
         }
-        let lengths = call
-            .args
-            .iter()
-            .map(|argument| self.bindings.measured(argument));
+        let lengths = call.args.iter().map(|argument| self.measured(argument));
         let lengths: Vec<_> = lengths.collect();
         lengths.iter().any(Option::is_some).then_some(lengths)
     }
@@ -996,10 +1019,7 @@ impl Tracer {
             Expr::Cast(cast) => self.expression(&mut cast.expr),
             Expr::Field(field) => self.expression(&mut field.base),
             Expr::Group(group) => self.expression(&mut group.expr),
-            Expr::Index(index) => {
-                self.expression(&mut index.expr);
-                self.expression(&mut index.index);
-            }
+            Expr::Index(index) => self.index(index),
             Expr::MethodCall(call) => {
                 self.expression(&mut call.receiver);
                 self.expressions(&mut call.args);
@@ -1096,6 +1116,9 @@ impl Tracer {
             }
         }
         if let Some(condition) = self.inspection(expression) {
+            return condition;
+        }
+        if let Some(condition) = self.comparison(expression) {
             return condition;
         }
         match expression {
@@ -1273,7 +1296,9 @@ impl Tracer {
             body,
             ..
         } = iteration;
-        let length = iterations::slice_of(expr).and_then(|slice| self.bindings.measured(slice));
+        let length = iterations::slice_of(expr)
+            .and_then(|slice| slices::place(slice, &|name| self.bindings.measured(name)))
+            .filter(|slice| self.is_exact(slice));
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
             tracer.with_names(|tracer| {
@@ -1285,20 +1310,24 @@ impl Tracer {
         if body.is_empty() {
             return;
         }
-        let count = iterations::Count::of(expr, &self.variables, self.is_unsafe).map(|count| {
-            let slot = self.slot(false);
-            **expr = count.wrap(expr, &slot);
-            slot
-        });
-        let count = count.or_else(|| {
-            let (length, slot) = (length?, self.slot(false));
+        let (mut slot, mut size) = (None, None);
+        if let Some(count) = iterations::Count::of(expr, &self.variables, self.is_unsafe) {
+            let slot = slot.insert(self.slot(false));
+            **expr = count.wrap(expr, slot);
+        } else if let Some(length) = length {
+            size = Some(length.size);
             let span = Place::of(expr).first.resolved_at(Span::call_site());
-            **expr = parse_quote_spanned! {span=>
-                ::efekt::__private::iterated(#expr, #length, #slot)
+            let iterator = std::mem::replace(&mut **expr, Expr::PLACEHOLDER);
+            **expr = if self.slices.is_divided {
+                let iterator = self.known(iterator, &length, span);
+                generated_call("visited", None, [iterator], span)
+            } else {
+                let length = self.length(&length, span);
+                let slot = slot.insert(self.slot(false)).clone();
+                generated_call("iterated", None, [iterator, length, named(slot)], span)
             };
-            Some(slot)
-        });
-        self.repeat(scope, Head::For(count), body);
+        }
+        self.repeat(scope, Head::For { slot, size }, body);
     }
 
     /// Describes a `break` or a `continue`.

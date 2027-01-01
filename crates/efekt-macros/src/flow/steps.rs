@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use proc_macro2::{Ident, TokenStream};
-use quote::{ToTokens, quote};
+use proc_macro2::Ident;
 use syn::Attribute;
 
 use super::Place;
+use super::slices::Size;
 
 /// What happens one after the other.
 pub type Steps = Vec<Step>;
@@ -33,6 +33,12 @@ pub enum Kind {
     CanEnd(Ending, Place),
     /// The code that follows does not run.
     Diverge,
+    /// The code that follows only runs if a slice has at least this number of elements. Otherwise, the
+    /// function panics here.
+    Require {
+        slice: usize,
+        length: u64,
+    },
     /// Something leaves these scopes, or begins the next iteration of these loops.
     Jump(Jump),
     /// These steps end the function or leave a scope, or have no effect.
@@ -148,7 +154,7 @@ impl Loop {
     /// Whether each iteration performs the same operations, one after the other, and nothing else.
     pub fn only_performs(&self) -> bool {
         let is_simple = match &self.head {
-            Head::For(_) => true,
+            Head::For { .. } => true,
             Head::While(condition) => condition.is_unknown(),
             Head::Loop => false,
         };
@@ -162,22 +168,16 @@ impl Loop {
         };
         is_simple && self.body.iter().all(is_operation)
     }
-
-    /// The slot with the number of iterations.
-    pub fn count(&self) -> TokenStream {
-        if let Head::For(Some(count)) = &self.head {
-            count.to_token_stream()
-        } else {
-            quote!(::efekt::__private::UNKNOWN)
-        }
-    }
 }
 
 /// What decides whether another iteration follows.
 #[derive(Clone)]
 pub enum Head {
-    /// A `for`, with the slot of the number of iterations if it is known.
-    For(Option<Ident>),
+    /// A `for`. If the number of iterations is known, it is the type of a slot, or the length of a slice.
+    For {
+        slot: Option<Ident>,
+        size: Option<Size>,
+    },
     While(Condition),
     Loop,
 }
@@ -203,6 +203,11 @@ pub enum Condition {
         result: usize,
         position: usize,
     },
+    /// Whether a slice has at least this number of elements.
+    Reaches {
+        slice: usize,
+        length: u64,
+    },
     /// Whether a `Result` is a success. The steps leave one of two scopes, or something else.
     Outcome {
         success: usize,
@@ -226,7 +231,7 @@ impl Condition {
     /// Whether the outcome of an operation or of a stored result has an influence.
     pub fn is_about_outcome(&self) -> bool {
         match self {
-            Self::Evaluate(_) | Self::Known(_) => false,
+            Self::Evaluate(_) | Self::Known(_) | Self::Reaches { .. } => false,
             Self::Not(condition) | Self::After(_, condition) => condition.is_about_outcome(),
             Self::And(left, right) | Self::Or(left, right) => {
                 left.is_about_outcome() || right.is_about_outcome()
@@ -235,6 +240,25 @@ impl Condition {
             | Self::Stored { .. }
             | Self::Outcome { .. }
             | Self::Matches(..) => true,
+        }
+    }
+
+    /// Calls a function for each length that has an influence.
+    pub fn for_each_length(&self, found: &mut impl FnMut(usize, u64)) {
+        match self {
+            Self::Reaches { slice, length } => found(*slice, *length),
+            Self::Not(condition) | Self::After(_, condition) | Self::Matches(condition, _) => {
+                condition.for_each_length(found);
+            }
+            Self::And(left, right) | Self::Or(left, right) => {
+                left.for_each_length(found);
+                right.for_each_length(found);
+            }
+            Self::Evaluate(_)
+            | Self::Known(_)
+            | Self::Succeeds { .. }
+            | Self::Stored { .. }
+            | Self::Outcome { .. } => {}
         }
     }
 
@@ -254,7 +278,7 @@ impl Condition {
     pub fn unconditional(&self) -> Option<(Steps, Vec<(usize, usize)>)> {
         match self {
             Self::Evaluate(steps) => Some((steps.clone(), Vec::new())),
-            Self::Known(_) => Some(Default::default()),
+            Self::Known(_) | Self::Reaches { .. } => Some(Default::default()),
             Self::Stored { result, position } => Some((Steps::new(), vec![(*result, *position)])),
             Self::Not(condition) | Self::Matches(condition, _) => condition.unconditional(),
             Self::After(first, condition) => {
@@ -284,7 +308,9 @@ impl Condition {
     fn parts(&self) -> Vec<&Steps> {
         match self {
             Self::Evaluate(steps) | Self::Outcome { steps, .. } => vec![steps],
-            Self::Known(_) | Self::Succeeds { .. } | Self::Stored { .. } => Vec::new(),
+            Self::Known(_) | Self::Succeeds { .. } | Self::Stored { .. } | Self::Reaches { .. } => {
+                Vec::new()
+            }
             Self::Not(condition) | Self::Matches(condition, _) => condition.parts(),
             Self::After(steps, condition) => [steps].into_iter().chain(condition.parts()).collect(),
             Self::And(left, right) | Self::Or(left, right) => {
@@ -301,6 +327,7 @@ impl Kind {
             Self::Perform { .. }
             | Self::CanEnd(..)
             | Self::Diverge
+            | Self::Require { .. }
             | Self::Jump(_)
             | Self::Store { .. }
             | Self::Learn(..)
@@ -319,7 +346,7 @@ impl Kind {
             }
             Self::Loop(Loop { head, body, .. }) => match head {
                 Head::While(condition) => condition.parts().into_iter().chain([body]).collect(),
-                Head::For(_) | Head::Loop => vec![body],
+                Head::For { .. } | Head::Loop => vec![body],
             },
         }
     }
@@ -348,10 +375,10 @@ pub fn orders(steps: &Steps) -> usize {
 /// if the others have no effect, because they can be another way out of the function.
 pub fn depend_on_order(left: &Steps, right: &Steps) -> bool {
     let is_exit = |kind: &Kind| match kind {
-        Kind::CanEnd(..) | Kind::Diverge | Kind::Jump(_) => true,
+        Kind::CanEnd(..) | Kind::Diverge | Kind::Require { .. } | Kind::Jump(_) => true,
         Kind::Either(branches) => branches.is_empty(),
         Kind::Select(_, branches) => branches.is_empty(),
-        Kind::Loop(Loop { head, .. }) => !matches!(head, Head::For(_)),
+        Kind::Loop(Loop { head, .. }) => !matches!(head, Head::For { .. }),
         Kind::Perform { .. }
         | Kind::Aside(_)
         | Kind::AnyOrder(..)

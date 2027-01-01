@@ -193,13 +193,13 @@ impl Count {
     }
 }
 
-/// The slice that an iterator visits once: `items`, `items.iter()` or `0..items.len()`.
+/// The slice that an iterator visits once: `items`, `&items[1..]`, `items.iter()` or `0..items.len()`.
 ///
 /// The type of the variable decides whether that is true, and `efekt::__private::iterated` only accepts the
 /// right types. Other ranges are left out, because `items.len() + 1` can overflow.
 pub fn slice_of(iterator: &Expr) -> Option<&Expr> {
     match within_parentheses(iterator) {
-        path @ Expr::Path(_) => Some(path),
+        slice @ (Expr::Path(_) | Expr::Reference(_)) => Some(slice),
         Expr::MethodCall(call) => number::receiver_of(call, "iter"),
         Expr::Range(range) if range.attrs.is_empty() => {
             let is_first = matches!(
@@ -319,7 +319,7 @@ fn is_integer(ty: &Type) -> bool {
     names.iter().any(|name| ty.path.is_ident(name))
 }
 
-fn within_parentheses(expression: &Expr) -> &Expr {
+pub fn within_parentheses(expression: &Expr) -> &Expr {
     match expression {
         Expr::Paren(inner) if inner.attrs.is_empty() => within_parentheses(&inner.expr),
         Expr::Group(inner) if inner.attrs.is_empty() => within_parentheses(&inner.expr),
