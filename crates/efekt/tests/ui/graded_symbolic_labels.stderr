@@ -1,0 +1,18 @@
+error[E0271]: type mismatch resolving `<Suspended<{closure@graded_symbolic_labels.rs:33:1}, __Env, Depends<(&[u64],), (Occurs<ids_len, Exactly<Times<1>>>, (Occurs<str, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ()))>> as Planned>::Grade == Depends<(&[u64],), (Occurs<ids_len, Exactly<Times<1>>>, (Occurs<str, AtMost<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ()))>`
+  --> tests/ui/graded_symbolic_labels.rs:33:1
+   |
+33 | #[effect]
+   | ^^^^^^^^^ expected `ids_len`, found `with_a_slice::ids_len`
+   |
+   = note: `with_a_slice::ids_len` and `ids_len` have similar names, but are actually distinct types
+note: `with_a_slice::ids_len` is defined in module `crate` of the current crate
+  --> tests/ui/graded_symbolic_labels.rs:33:1
+   |
+33 | #[effect]
+   | ^^^^^^^^^
+note: `ids_len` is defined in module `crate` of the current crate
+  --> tests/ui/graded_symbolic_labels.rs:10:1
+   |
+10 | struct ids_len;
+   | ^^^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

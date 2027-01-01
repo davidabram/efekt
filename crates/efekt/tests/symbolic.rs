@@ -532,3 +532,41 @@ fn large_factors_and_futures_cost_nothing() {
     );
     assert_eq!(size_of_val(&graded), size_of_val(&ungraded));
 }
+
+/// The generated code names the function of a call again, but only where the user does.
+#[test]
+#[deny(deprecated, unfulfilled_lint_expectations)]
+fn attributes_of_a_statement_apply_to_the_functions_in_it() {
+    #[deprecated(since = "1.0.0")]
+    #[effect]
+    #[requires(Database)]
+    #[effects(Read = exactly(items.len()))]
+    async fn old(items: &[Item]) -> Result<(), ()> {
+        for item in items {
+            let _ = env.database().read(item).await;
+        }
+        Ok(())
+    }
+
+    #[effect]
+    #[requires(Database)]
+    #[effects(Read = unlimited)]
+    async fn caller(items: &[Item]) -> Result<u32, ()> {
+        #[allow(deprecated)]
+        old(items).await?;
+        #[expect(deprecated)]
+        let result = old(items).await;
+        let mut count = 0;
+        #[expect(deprecated)]
+        while count < 2 && old(items).await.is_ok() {
+            count += 1;
+        }
+        result.map(|()| count)
+    }
+
+    let app = App {
+        counter: Counter::default(),
+    };
+    assert_eq!(block_on(caller(&[VALID; 3]).run_with(&app)), Ok(2));
+    assert_eq!(app.counter.reads.get(), 12);
+}

@@ -222,6 +222,32 @@ fn macros_work_unless_they_change_the_control_flow() {
 }
 
 #[test]
+fn labels_need_no_size() {
+    type Touch = grade!(str = exactly(1));
+    type TouchTwice = grade!(str = between(1, 2));
+
+    fn touch<R>() -> Effect<impl Computation<R, Output = u32, Error = (), Grade = Touch>> {
+        Effect::succeed(1).assume_grade()
+    }
+
+    fn touch_twice<R>()
+    -> Effect<impl Computation<R, Output = (u32, u32), Error = (), Grade = TouchTwice>> {
+        touch().zip(touch()).check_grade()
+    }
+
+    #[effect]
+    #[effects(str = between(1, 5))]
+    async fn all() -> Result<(u32, u32), ()> {
+        for _ in 0..3 {
+            touch().await?;
+        }
+        touch_twice().await
+    }
+
+    assert_eq!(block_on(all().run_with(&())), Ok((1, 1)));
+}
+
+#[test]
 fn combinators_compose_grades() {
     type LoadTwice = grade!(Read = between(1, 2));
     type Copy = grade!(Read = exactly(1), Write = at_most(2));

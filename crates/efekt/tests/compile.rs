@@ -64,6 +64,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_budget_exceeded.rs");
     cases.compile_fail("tests/ui/graded_bypass.rs");
     cases.compile_fail("tests/ui/graded_count_mismatch.rs");
+    cases.compile_fail("tests/ui/graded_lifetimes.rs");
     cases.compile_fail("tests/ui/graded_loops.rs");
     cases.compile_fail("tests/ui/graded_generics.rs");
     cases.compile_fail("tests/ui/graded_misuse.rs");
@@ -76,6 +77,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_stored_paths.rs");
     cases.compile_fail("tests/ui/graded_symbolic_counts.rs");
     cases.compile_fail("tests/ui/graded_symbolic_forged.rs");
+    cases.compile_fail("tests/ui/graded_symbolic_labels.rs");
     cases.compile_fail("tests/ui/graded_symbolic_misuse.rs");
     cases.compile_fail("tests/ui/graded_symbolic_slices.rs");
     cases.compile_fail("tests/ui/graded_undeclared_effect.rs");

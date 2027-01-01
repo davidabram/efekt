@@ -1,0 +1,125 @@
+error[E0521]: borrowed data escapes outside of function
+  --> tests/ui/graded_lifetimes.rs:48:5
+   |
+44 | #[effect]
+   | ---------
+   | |
+   | `__efekt_parameter0` is only valid in the function body
+   | in this attribute macro expansion
+...
+47 | async fn a_service_lends_forever<'a>(_book: &'a u64) -> Result<u64, String> {
+   |                                  -- lifetime `'a` defined here
+48 |     env.library().lend_forever().await
+   |     ^^^
+   |     |
+   |     `__efekt_parameter0` escapes the function body here
+   |     argument requires that `'a` must outlive `'static`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetimes.rs:51:1
+   |
+51 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+52 | #[effects(Lent<'a> = exactly(1))]
+53 | async fn lends_another_book<'a, 'b>(_book: &'a u64, other: &'b u64) -> Result<u64, String> {
+   |                             --  -- lifetime `'b` defined here
+   |                             |
+   |                             lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetimes.rs:57:1
+   |
+57 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'a` must outlive `'static`
+58 | #[effects(Lent<'static> = exactly(1))]
+59 | async fn claims_to_lend_forever<'a>(book: &'a u64) -> Result<u64, String> {
+   |                                 -- lifetime `'a` defined here
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Lent<'static>, Exactly<Times<1>>>, ())>` captures data from argument `book`, you can add an explicit `'a` lifetime bound
+   |
+57 | #[effect] + 'a
+   |           ++++
+help: to declare that `impl Sized` captures data from argument `book`, you can add an explicit `'a` lifetime bound
+   |
+57 | #[effect] + 'a
+   |           ++++
+
+error[E0521]: borrowed data escapes outside of function
+  --> tests/ui/graded_lifetimes.rs:66:5
+   |
+63 | #[effect]
+   | --------- in this attribute macro expansion
+64 | #[effects(Lent<'a> = at_most(1))]
+65 | async fn both_labels_are_one<'a>(book: &'a u64) -> Result<u64, String> {
+   |                              --  ---- `book` is only valid in the function body
+   |                              |
+   |                              lifetime `'a` defined here
+66 |     lend_or_keep(book).await
+   |     ^^^^^^^^^^^^
+   |     |
+   |     `book` escapes the function body here
+   |     argument requires that `'a` must outlive `'static`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetimes.rs:69:1
+   |
+69 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+70 | #[effects(Lent<'a> = at_most(3))]
+71 | async fn in_a_loop<'a, 'b>(_book: &'a u64, other: &'b u64) -> Result<u64, String> {
+   |                    --  -- lifetime `'b` defined here
+   |                    |
+   |                    lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetimes.rs:78:1
+   |
+78 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+79 | #[effects(Lent<'a> = at_most(4))]
+80 | async fn in_a_loop_without_exits<'a, 'b>(_book: &'a u64, other: &'b u64) -> Result<u64, String> {
+   |                                  --  -- lifetime `'b` defined here
+   |                                  |
+   |                                  lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_lifetimes.rs:87:1
+   |
+87 | #[effect]
+   | ^^^^^^^^^ assignment requires that `'b` must outlive `'a`
+88 | #[effects(on_ok(Lent<'a> = exactly(1)), on_err(Lent<'a> = between(1, 2)))]
+89 | async fn after_a_failure<'a, 'b>(book: &'a u64, other: &'b u64) -> Result<u64, String> {
+   |                          --  -- lifetime `'b` defined here
+   |                          |
+   |                          lifetime `'a` defined here
+   |
+   = help: consider adding the following bound: `'b: 'a`
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: lifetime may not live long enough
+   --> tests/ui/graded_lifetimes.rs:102:5
+    |
+ 97 | fn checked_by_hand<'a, R>(
+    |                    -- lifetime `'a` defined here
+...
+102 |     lend(book).check_grade()
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'a` must outlive `'static`
+    |
+help: to declare that `impl Computation<R, Output = u64, Error = String> + Planned<Grade = (Occurs<Lent<'static>, Exactly<Times<1>>>, ())>` captures data from argument `book`, you can add an explicit `'a` lifetime bound
+    |
+100 |     impl Computation<R, Output = u64, Error = String, Grade = grade!(Lent<'static> = exactly(1))> + 'a,
+    |                                                                                                   ++++
