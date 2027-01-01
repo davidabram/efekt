@@ -1506,11 +1506,10 @@ mod tests {
              async{third().await}}",
         );
         let slots = compact(flow.slots);
-        assert!(
-            slots.starts_with("let(__efekt_contract,(__efekt_slot0,(__efekt_slot1,())))="),
-            "{slots}"
+        assert_eq!(
+            slots.replace("::efekt::__private::", ""),
+            "let(__efekt_slot0,(__efekt_slot1,()))=link::<(),(_,(_,()))>(__efekt_contract);",
         );
-        assert!(slots.ends_with("<(),(_,(_,()))>();"), "{slots}");
     }
 
     /// A loop describes one iteration for all of them, and once more where it can be left. One of the

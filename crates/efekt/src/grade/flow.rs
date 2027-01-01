@@ -155,19 +155,41 @@ pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn
 /// Requires that every label has occurred as often as the contract promises.
 pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
 
-/// Creates a slot for the contract `C`, and the variables `V` that refer to it.
+/// Creates the variables `V` that refer to the contract `C`.
+///
+/// The slot for the contract comes from [`graded`](crate::effect::graded), which also tells callers the grade.
+/// So `C` has the lifetimes that they see, although the macro writes the contract again for this call. In a
+/// body, `'_` would stand for any lifetime.
 ///
 /// The borrow checker sees this call, so the labels of each operation are those of the contract.
 #[must_use]
-pub fn link<C, V: LinkedTo<C>>() -> (Slot<C>, V) {
+pub fn link<C, V: LinkedTo<C>>(_: Slot<C>) -> V {
+    V::NEW
+}
+
+/// Turns the grade that callers see into the contract `C`, which has other names for the lengths of slices.
+///
+/// The borrow checker sees this call, too.
+#[must_use]
+pub fn restated<C, V: LinkedTo<C>, G: Restated<C>>(_: Slot<G>) -> (Slot<C>, V) {
     (Slot::NEW, V::NEW)
 }
 
-/// Like [`link`], for other variables.
-#[must_use]
-pub fn link_more<C, V: LinkedTo<C>>(_: Slot<C>) -> V {
-    V::NEW
-}
+/// A grade with the same labels as the contract `C`, in the same order.
+///
+/// The macro writes both of them for the same function, so only the meaning of a label could differ: a lifetime
+/// that is left out, or a name that stands for something else in the body.
+#[diagnostic::on_unimplemented(
+    message = "a label of this contract has the name of another type in the function",
+    label = "the label is hidden in this function",
+    note = "the contract depends on the length of a slice such as `ids`, and `ids_len` stands for that length; \
+            choose another name for the label"
+)]
+pub trait Restated<C> {}
+
+impl Restated<()> for () {}
+
+impl<L: ?Sized, A, B, G: Restated<C>, C> Restated<(Occurs<L, B>, C)> for (Occurs<L, A>, G) {}
 
 /// A list of variables. Every slot among them is for an operation that has the labels of the contract `C` at
 /// the positions in its type.

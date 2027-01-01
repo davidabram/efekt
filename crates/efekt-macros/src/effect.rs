@@ -13,7 +13,7 @@ use crate::exit::Exits;
 use crate::flow::Flow;
 use crate::grade::Grade;
 use crate::requirements::Requirements;
-use crate::symbols::Symbols;
+use crate::symbols::{self, Symbols};
 use crate::{names, perform};
 
 pub fn expand(options: TokenStream, item: TokenStream) -> TokenStream {
@@ -155,33 +155,19 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         quote!(#(#imports)* #variable #moves)
     };
     let body = expand_body(block, &result, &error, &owned, contract.is_some(), bindings);
-    let future = |slots: &TokenStream, checks: Option<&TokenStream>| {
-        let end = end_future(&quote!((#owned, #outcome)), checks);
-        quote! {
-            move |#owned: #environment| async move {
-                #slots
-                let #outcome: #result = #body;
-                #[allow(unreachable_code)]
-                #end
-            }
+    let flow = contract.as_ref().map(|contract| &contract.flow);
+    let slot = flow.map_or_else(|| quote!(_), |_| symbols::contract().into_token_stream());
+    let slots = flow.map(|flow| &flow.slots);
+    let end = end_future(&quote!((#owned, #outcome)), flow.map(|flow| &flow.checks));
+    let future = quote! {
+        move |#owned: #environment, #slot| async move {
+            #slots
+            let #outcome: #result = #body;
+            #[allow(unreachable_code)]
+            #end
         }
     };
-    let effect = if let Some(Contract {
-        grade,
-        symbols,
-        flow: Flow { slots, checks },
-    }) = &contract
-    {
-        let future = future(slots, Some(checks));
-        let grade = symbols.as_ref().map(|_| quote!(::<#grade, _, _, _, _, _>));
-        quote! {
-            #symbols
-            ::efekt::__private::graded #grade (#future)
-        }
-    } else {
-        let future = future(&TokenStream::new(), None);
-        quote!(::efekt::__private::suspended(#future))
-    };
+    let effect = create_effect(&future, contract.as_ref());
 
     Ok(quote! {
         #(#attrs)*
@@ -189,6 +175,19 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
             #effect
         }
     })
+}
+
+/// Creates an effect from the function that builds its `future`. With a contract, this function receives the slot
+/// whose type is the grade in the signature.
+fn create_effect(future: &TokenStream, contract: Option<&Contract>) -> TokenStream {
+    match contract.map(|contract| &contract.symbols) {
+        None => quote!(::efekt::__private::suspended(#future)),
+        Some(None) => quote!(::efekt::__private::graded(#future)),
+        Some(Some(symbols)) => quote! {
+            #symbols
+            ::efekt::__private::depending(#future)
+        },
+    }
 }
 
 /// Returns from a future. The `checks` come first, in a branch that never runs.
@@ -261,9 +260,6 @@ struct Contract {
     /// The grade as a type, which callers see.
     grade: TokenStream,
     /// The types that stand for the lengths of slices, if the contract depends on any.
-    ///
-    /// They can hide a label with the same name, which would then be another one in the body than in the signature.
-    /// Therefore the grade is repeated in their scope. Nothing else can change the meaning of a name there.
     symbols: Option<TokenStream>,
     flow: Flow,
 }
@@ -485,7 +481,7 @@ mod tests {
             where
                 T: Copy,
             {
-                ::efekt::__private::suspended(move |__efekt_environment: __Env| async move {
+                ::efekt::__private::suspended(move |__efekt_environment: __Env, _| async move {
                     let __efekt_result: Result<User<T>, LoadError> = {
                     let mut id = id;
                     let __efekt_parameter1 = __efekt_parameter1;
@@ -525,7 +521,7 @@ mod tests {
         assert!(named.contains("letctx=&__efekt_environment;"));
         assert!(typed.contains("fncount<T,R:Copy>()"));
         assert!(typed.contains("impl::efekt::Computation<R,"));
-        assert!(typed.contains("|__efekt_environment:R|"));
+        assert!(typed.contains("|__efekt_environment:R,_|"));
         assert!(typed.contains("letctx=&__efekt_environment;"));
     }
 

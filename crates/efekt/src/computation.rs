@@ -5,6 +5,7 @@ use core::task::{Context, Poll, ready};
 use pin_project_lite::pin_project;
 
 use crate::Effect;
+use crate::grade::flow::Slot;
 use crate::grade::{self, Depends, Ungraded};
 
 const COMPLETED: &str = "an effect was polled after it completed";
@@ -131,11 +132,13 @@ where
 
 /// Builds a future that returns the environment when it completes.
 ///
+/// `G` is the grade that the effect states. The function receives a slot for it, to check it.
+///
 /// [`Suspended`] finds the type of the future through this trait instead of a type parameter. Both
 /// the function and its future are named after everything that surrounds them. If a type mentioned
 /// both, its name would double with every effect that is passed to another one, and so would the
 /// time to generate debug information.
-pub trait Build<R> {
+pub trait Build<R, G> {
     type Output;
     type Error;
     type Future: Future<Output = (R, Result<Self::Output, Self::Error>)>;
@@ -143,9 +146,9 @@ pub trait Build<R> {
     fn build(self, env: R) -> Self::Future;
 }
 
-impl<R, A, E, F, X> Build<R> for F
+impl<R, G, A, E, F, X> Build<R, G> for F
 where
-    F: FnOnce(R) -> X,
+    F: FnOnce(R, Slot<G>) -> X,
     X: Future<Output = (R, Result<A, E>)>,
 {
     type Output = A;
@@ -153,14 +156,14 @@ where
     type Future = X;
 
     fn build(self, env: R) -> X {
-        self(env)
+        self(env, Slot::NEW)
     }
 }
 
 pin_project! {
     pub struct Suspended<F, R, G = Ungraded>
     where
-        F: Build<R>,
+        F: Build<R, G>,
     {
         #[pin]
         future: F::Future,
@@ -168,9 +171,26 @@ pin_project! {
     }
 }
 
-impl<R, F: Build<R>, G> Planned for Suspended<F, R, G> {
+impl<R, F: Build<R, G>, G> Planned for Suspended<F, R, G> {
     type Plan = F;
     type Grade = G;
+}
+
+pin_project! {
+    /// Like [`Suspended`], with a contract `C` about the parameters `P` of a function.
+    pub struct Depending<F, R, P, C>
+    where
+        F: Build<R, C>,
+    {
+        #[pin]
+        future: F::Future,
+        grade: PhantomData<fn() -> (P, C)>,
+    }
+}
+
+impl<R, F: Build<R, C>, P, C> Planned for Depending<F, R, P, C> {
+    type Plan = F;
+    type Grade = Depends<P, C>;
 }
 
 /// An effect that comes from the function whose parameters its contract is about.
@@ -187,11 +207,33 @@ impl<R, F: Build<R>, G> Planned for Suspended<F, R, G> {
 )]
 pub trait Checked {}
 
-impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
+impl<R, F: Build<R, C>, P, C> Checked for Depending<F, R, P, C> {}
 
 impl<C: Planned + Checked> Checked for Effect<C> {}
 
-impl<R, F: Build<R>, G> Computation<R> for Suspended<F, R, G> {
+impl<R, F: Build<R, G>, G> Computation<R> for Suspended<F, R, G> {
+    type Output = F::Output;
+    type Error = F::Error;
+
+    fn start(f: F, env: R) -> Self {
+        Self {
+            future: f.build(env),
+            grade: PhantomData,
+        }
+    }
+
+    fn poll(
+        self: Pin<&mut Self>,
+        env: &mut Option<R>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<F::Output, F::Error>> {
+        let (returned, result) = ready!(self.project().future.poll(cx));
+        *env = Some(returned);
+        Poll::Ready(result)
+    }
+}
+
+impl<R, F: Build<R, C>, P, C> Computation<R> for Depending<F, R, P, C> {
     type Output = F::Output;
     type Error = F::Error;
 

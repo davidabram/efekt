@@ -1,0 +1,60 @@
+error[E0106]: missing lifetime specifier
+  --> tests/ui/graded_ambiguous_lifetimes.rs:12:16
+   |
+12 | #[effects(Lent<'_> = at_most(1))]
+   |                ^^ expected named lifetime parameter
+13 | async fn one_of_two<'a, 'b>(first: &'a u64, second: &'b u64) -> Result<u64, String> {
+   |                                    -------          -------
+   |
+   = help: this function's return type contains a borrowed value with an elided lifetime, but the lifetime cannot be derived from the arguments
+note: these named lifetimes are available to use
+  --> tests/ui/graded_ambiguous_lifetimes.rs:13:21
+   |
+13 | async fn one_of_two<'a, 'b>(first: &'a u64, second: &'b u64) -> Result<u64, String> {
+   |                     ^^  ^^
+help: consider using one of the available lifetimes here
+   |
+12 - #[effects(Lent<'_> = at_most(1))]
+12 + #[effects(Lent<'lifetime> = at_most(1))]
+   |
+
+error[E0106]: missing lifetime specifier
+  --> tests/ui/graded_ambiguous_lifetimes.rs:18:18
+   |
+18 | #[effects(Access<&str> = at_most(1))]
+   |                  ^ expected named lifetime parameter
+   |
+   = help: this function's return type contains a borrowed value, but there is no value for it to be borrowed from
+help: consider using the `'static` lifetime, but this is uncommon unless you're returning a borrowed value from a `const` or a `static`
+   |
+18 | #[effects(Access<&'static str> = at_most(1))]
+   |                   +++++++
+help: instead, you are more likely to want to change the argument to be borrowed...
+   |
+19 | async fn one_of_none(id: &u64) -> Result<u64, String> {
+   |                          +
+help: ...or alternatively, you might want to return an owned value
+   |
+18 - #[effects(Access<&str> = at_most(1))]
+18 + #[effects(Access<String> = at_most(1))]
+   |
+
+error[E0106]: missing lifetime specifier
+  --> tests/ui/graded_ambiguous_lifetimes.rs:24:16
+   |
+24 | #[effects(Lent<'_> = at_most(ids.len()))]
+   |                ^^ expected named lifetime parameter
+25 | async fn one_of_two_with_a_length(ids: &[u64], other: &u64) -> Result<u64, String> {
+   |                                        ------         ----
+   |
+   = help: this function's return type contains a borrowed value with an elided lifetime, but the lifetime cannot be derived from the arguments
+note: these named lifetimes are available to use
+  --> tests/ui/graded_ambiguous_lifetimes.rs:25:40
+   |
+25 | async fn one_of_two_with_a_length(ids: &[u64], other: &u64) -> Result<u64, String> {
+   |                                        ^              ^
+help: consider using one of the available lifetimes here
+   |
+24 - #[effects(Lent<'_> = at_most(ids.len()))]
+24 + #[effects(Lent<'lifetime> = at_most(ids.len()))]
+   |

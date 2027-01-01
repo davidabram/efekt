@@ -1,0 +1,195 @@
+error[E0597]: `other` does not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:62:10
+   |
+58 | #[effect]
+   | ---------
+   | |
+   | lifetime `'1` appears in the type of `__efekt_contract`
+   | argument requires that `other` is borrowed for `'1`
+...
+61 |     let other = 1;
+   |         ----- binding `other` declared here
+62 |     lend(&other).await
+   |          ^^^^^^ borrowed value does not live long enough
+63 | }
+   | - `other` dropped here while still borrowed
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:65:1
+   |
+65 | #[effect]
+   | ^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+...
+68 | async fn lends_forever(_book: &u64) -> Result<u64, String> {
+   |                               - let's call the lifetime of this reference `'1`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Lent<'_>, Exactly<Times<1>>>, ())>` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+65 | #[effect] + '_
+   |           ++++
+help: to declare that `impl Sized` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+65 | #[effect] + '_
+   |           ++++
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:72:1
+   |
+72 | #[effect]
+   | ^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+...
+75 | async fn hidden(_book: &u64) -> Result<u64, String> {
+   |                        - let's call the lifetime of this reference `'1`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Lent<'_>, Exactly<Times<1>>>, ())>` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+72 | #[effect] + '_
+   |           ++++
+help: to declare that `impl Sized` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+72 | #[effect] + '_
+   |           ++++
+
+error: lifetime may not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:79:1
+   |
+79 | #[effect]
+   | ^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+...
+82 | async fn hidden_by_an_alias(_book: &u64) -> Result<u64, String> {
+   |                                    - let's call the lifetime of this reference `'1`
+   |
+   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Lent<'_>, Exactly<Times<1>>>, ())>` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+79 | #[effect] + '_
+   |           ++++
+help: to declare that `impl Sized` captures data from argument `__efekt_parameter0`, you can add an explicit `'_` lifetime bound
+   |
+79 | #[effect] + '_
+   |           ++++
+
+error[E0597]: `other` does not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:90:20
+   |
+86 | #[effect]
+   | ---------
+   | |
+   | lifetime `'1` appears in the type of `__efekt_contract`
+   | argument requires that `other` is borrowed for `'1`
+...
+89 |     let other = 1;
+   |         ----- binding `other` declared here
+90 |     lend_in_access(&other).await
+   |                    ^^^^^^ borrowed value does not live long enough
+91 | }
+   | - `other` dropped here while still borrowed
+
+error[E0597]: `other` does not live long enough
+  --> tests/ui/graded_elided_lifetimes.rs:97:15
+   |
+93 | #[effect]
+   | ---------
+   | |
+   | lifetime `'1` appears in the type of `__efekt_contract`
+   | argument requires that `other` is borrowed for `'1`
+...
+96 |     let other = 1;
+   |         ----- binding `other` declared here
+97 |     read_text(&other).await
+   |               ^^^^^^ borrowed value does not live long enough
+98 | }
+   | - `other` dropped here while still borrowed
+
+error: lifetime may not live long enough
+   --> tests/ui/graded_elided_lifetimes.rs:101:1
+    |
+101 | #[effect]
+    | ^^^^^^^^^ returning this value requires that `'1` must outlive `'static`
+102 | #[effects(Access<Box<dyn Page>> = exactly(1))]
+103 | async fn in_a_trait_object(book: &u64) -> Result<u64, String> {
+    |                                  - let's call the lifetime of this reference `'1`
+    |
+    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+help: to declare that `impl Computation<__Env, Output = u64, Error = String> + Planned<Plan = impl Sized, Grade = (Occurs<Access<Box<(dyn Page + 'static)>>, Exactly<Times<1>>>, ())>` captures data from argument `book`, you can add an explicit `'_` lifetime bound
+    |
+101 | #[effect] + '_
+    |           ++++
+help: to declare that `impl Sized` captures data from argument `book`, you can add an explicit `'_` lifetime bound
+    |
+101 | #[effect] + '_
+    |           ++++
+help: to declare that the trait object captures data from argument `book`, you can add an explicit `'_` lifetime bound
+    |
+102 | #[effects(Access<Box<dyn Page + '_>> = exactly(1))]
+    |                               ++++
+
+error[E0597]: `other` does not live long enough
+   --> tests/ui/graded_elided_lifetimes.rs:112:22
+    |
+107 | #[effect]
+    | ---------
+    | |
+    | lifetime `'1` appears in the type of `__efekt_contract`
+    | argument requires that `other` is borrowed for `'1`
+...
+110 |     let other = 1;
+    |         ----- binding `other` declared here
+111 |     for _ in 0..3 {
+112 |         let _ = lend(&other).await;
+    |                      ^^^^^^ borrowed value does not live long enough
+...
+115 | }
+    | - `other` dropped here while still borrowed
+
+error[E0597]: `other` does not live long enough
+   --> tests/ui/graded_elided_lifetimes.rs:123:22
+    |
+117 | #[effect]
+    | ---------
+    | |
+    | lifetime `'1` appears in the type of `__efekt_contract`
+    | argument requires that `other` is borrowed for `'1`
+...
+122 |         let other = 1;
+    |             ----- binding `other` declared here
+123 |         let _ = lend(&other).await;
+    |                      ^^^^^^ borrowed value does not live long enough
+124 |     }
+    |     - `other` dropped here while still borrowed
+
+error[E0597]: `other` does not live long enough
+   --> tests/ui/graded_elided_lifetimes.rs:133:22
+    |
+128 | #[effect]
+    | ---------
+    | |
+    | lifetime `'1` appears in the type of `__efekt_contract`
+    | argument requires that `other` is borrowed for `'1`
+...
+131 |     let other = 1;
+    |         ----- binding `other` declared here
+132 |     for _ in books {
+133 |         let _ = lend(&other).await;
+    |                      ^^^^^^ borrowed value does not live long enough
+...
+136 | }
+    | - `other` dropped here while still borrowed
+
+error[E0597]: `other` does not live long enough
+   --> tests/ui/graded_elided_lifetimes.rs:148:11
+    |
+144 | #[effect]
+    | ---------
+    | |
+    | lifetime `'1` appears in the type of `__efekt_contract`
+    | argument requires that `other` is borrowed for `'1`
+...
+147 |     let other = 1;
+    |         ----- binding `other` declared here
+148 |     lends(&other).await
+    |           ^^^^^^ borrowed value does not live long enough
+149 | }
+    | - `other` dropped here while still borrowed

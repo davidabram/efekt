@@ -97,10 +97,6 @@ pub fn declare(
         }
     }
     let slot = symbols::contract();
-    let contract = symbols.map_or_else(
-        || contract.to_token_stream(),
-        |symbols| symbols.contract(contract),
-    );
     let (first, others) = shared.split_at(shared.len().min(LENGTH));
     let (variables, types) = list(first);
     let others = others.chunks(LENGTH).map(|variables| (&[][..], variables));
@@ -111,12 +107,18 @@ pub fn declare(
         let (variables, types) = list(variables);
         quote! {
             #(#conditions)*
-            let #variables = ::efekt::__private::link_more::<_, #types>(#slot);
+            let #variables = ::efekt::__private::link::<_, #types>(#slot);
         }
     });
+    let first = if let Some(symbols) = symbols {
+        let contract = symbols.contract(contract);
+        quote!(let (#slot, #variables) = ::efekt::__private::restated::<#contract, #types, _>(#slot);)
+    } else {
+        quote!(let #variables = ::efekt::__private::link::<#contract, #types>(#slot);)
+    };
     Flow {
         slots: quote! {
-            let (#slot, #variables) = ::efekt::__private::link::<#contract, #types>();
+            #first
             #(#others)*
         },
         checks: quote!(#checks #skipped),

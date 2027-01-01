@@ -229,11 +229,11 @@ pub use efekt_macros::Environment;
 pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::computation::Checked;
-    pub use crate::effect::{graded, suspended};
+    pub use crate::effect::{depending, graded, suspended};
     pub use crate::grade::arguments::{Length, Unmeasured, called};
     pub use crate::grade::flow::{
-        Contained, Slot, after, arrive, begin, can_end, either, impossible, leave, link, link_more,
-        plus, skipped, spend, unreachable, within_budget,
+        Contained, Slot, after, arrive, begin, can_end, either, impossible, leave, link, plus,
+        restated, skipped, spend, unreachable, within_budget,
     };
     pub use crate::grade::iteration::{
         Again, Counted, Never, UNKNOWN, after_each, counted, digit, fresh, iterated, repeat,

@@ -1,8 +1,9 @@
 use crate::Computation;
 use crate::computation::{
-    AndThen, Immediate, Map, MapErr, OrElse, Planned, Provide, Regraded, Run, Suspended, Zip,
+    AndThen, Depending, Immediate, Map, MapErr, OrElse, Planned, Provide, Regraded, Run, Suspended,
+    Zip,
 };
-use crate::grade::flow::Satisfies;
+use crate::grade::flow::{Satisfies, Slot};
 use crate::grade::{self, Ungraded};
 
 #[cfg(test)]
@@ -153,7 +154,7 @@ impl Effect<()> {
     pub fn from_async<R, A, E>(
         f: impl AsyncFnOnce() -> Result<A, E>,
     ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
-        suspended(move |env: R| async move {
+        suspended(move |env: R, _| async move {
             let result = f().await;
             (env, result)
         })
@@ -202,7 +203,7 @@ impl Effect<()> {
     pub fn from_env<R, A, E>(
         f: impl AsyncFnOnce(&R) -> Result<A, E>,
     ) -> Effect<impl Computation<R, Output = A, Error = E, Plan = impl Sized>> {
-        suspended(move |env: R| async move {
+        suspended(move |env: R, _| async move {
             let result = f(&env).await;
             (env, result)
         })
@@ -521,16 +522,27 @@ impl<C: Planned> Effect<C> {
 /// but create the future.
 pub fn suspended<R, A, E, F, X>(f: F) -> Effect<Suspended<F, R>>
 where
-    F: FnOnce(R) -> X,
+    F: FnOnce(R, Slot<Ungraded>) -> X,
     X: Future<Output = (R, Result<A, E>)>,
 {
-    graded(f)
+    Effect(f)
 }
 
-/// Creates an effect with the grade `G`, which the caller has to check.
-pub fn graded<G, R, A, E, F, X>(f: F) -> Effect<Suspended<F, R, G>>
+/// Creates an effect with the grade `C`, which the function `f` has to check.
+///
+/// The function receives a slot for `C`. So whatever it compares with its operations is what callers see.
+pub fn graded<C, R, A, E, F, X>(f: F) -> Effect<Suspended<F, R, C>>
 where
-    F: FnOnce(R) -> X,
+    F: FnOnce(R, Slot<C>) -> X,
+    X: Future<Output = (R, Result<A, E>)>,
+{
+    Effect(f)
+}
+
+/// Like [`graded`], for a contract `C` that depends on the parameters `P` of a function.
+pub fn depending<P, C, R, A, E, F, X>(f: F) -> Effect<Depending<F, R, P, C>>
+where
+    F: FnOnce(R, Slot<C>) -> X,
     X: Future<Output = (R, Result<A, E>)>,
 {
     Effect(f)

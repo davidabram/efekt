@@ -12,8 +12,8 @@ error[E0277]: cannot tell which slices this effect is about
 help: the following other types implement trait `efekt::__private::Checked`
   --> $WORKSPACE/crates/efekt/src/computation.rs
    |
-   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   | impl<R, F: Build<R, C>, P, C> Checked for Depending<F, R, P, C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Depending<F, R, P, C>`
    |
    | impl<C: Planned + Checked> Checked for Effect<C> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
@@ -39,8 +39,8 @@ error[E0277]: cannot tell which slices this effect is about
 help: the following other types implement trait `efekt::__private::Checked`
   --> $WORKSPACE/crates/efekt/src/computation.rs
    |
-   | impl<R, F: Build<R>, P, G> Checked for Suspended<F, R, Depends<P, G>> {}
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Suspended<F, R, Depends<P, G>>`
+   | impl<R, F: Build<R, C>, P, C> Checked for Depending<F, R, P, C> {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `efekt::computation::Depending<F, R, P, C>`
    |
    | impl<C: Planned + Checked> Checked for Effect<C> {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Effect<C>`
