@@ -4,23 +4,24 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 11 |     domain::clean_up().await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, ())), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = (), Error = ServiceError> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = help: the trait `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, ())), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `<impl Computation<&__Env, Output = (), Error = ServiceError> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, ()))>` to implement `grade::flow::After<<impl Computation<&__Env, Output = (), Error = ServiceError> + Planned<Plan = impl Sized> as Planned>::Grade, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`

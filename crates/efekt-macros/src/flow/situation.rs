@@ -209,7 +209,7 @@ impl Situation {
                 return sides(*is_success);
             }
             let (success, failure) = (add(sides(true)), add(sides(false)));
-            vec![quote!(::efekt::__private::either(&#success, &#failure))]
+            vec![quote!(::efekt::__private::either(#success, #failure))]
         });
         groups.collect()
     }
@@ -247,5 +247,5 @@ impl Situation {
 /// The sum of several states.
 pub fn add(states: impl IntoIterator<Item = TokenStream>) -> Option<TokenStream> {
     let states = states.into_iter();
-    states.reduce(|sum, state| quote!(::efekt::__private::plus(&#sum, &#state)))
+    states.reduce(|sum, state| quote!(::efekt::__private::plus(#sum, #state)))
 }

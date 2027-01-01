@@ -4,7 +4,7 @@ error[E0277]: undeclared effect: `Write` is not part of the contract of this fun
 34 |     touch(id).await
    |     ^^^^^^^^^^^^^^^ performs `Write`
    |
-   = help: the trait `grade::flow::Record<Write, Times<1>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<Write, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Write` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> src/grade/flow.rs
@@ -22,8 +22,8 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(grade::flow::Tally<Read, Unlimited, Times<1>, Times<1>>, ())` to implement `grade::flow::Record<Write, Times<1>, Times<1>, grade::flow::There<_>>`
-   = note: required for `(Occurs<Write, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Read, Unlimited, Times<1>, Times<1>>, ()), grade::flow::Once, (grade::flow::There<_>, ())>`
+   = note: required for `(grade::flow::Tally<Read, Unlimited, Times<1>, Times<1>>, ())` to implement `grade::flow::Record<Write, Times<1>, Times<1>, grade::flow::There<grade::flow::Undeclared>>`
+   = note: required for `(Occurs<Write, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Read, Unlimited, Times<1>, Times<1>>, ()), grade::flow::Once, (grade::flow::There<grade::flow::Undeclared>, ())>`
 
 error[E0277]: undeclared effect: `Read` is not part of the contract of this function
   --> tests/ui/graded_undeclared_effect.rs:41:5
@@ -31,7 +31,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
 41 |     env.database().find_user(id).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
-   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> src/grade/flow.rs
@@ -49,15 +49,14 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<(Occurs<Read, Exactly<Times<1>>>, ()), grade::flow::Once, (_, ())>`
-note: required by a bound in `efekt::__private::after`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (grade::flow::Undeclared, _)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: undeclared effect: `Read` is not part of the contract of this function
   --> tests/ui/graded_undeclared_effect.rs:50:9
@@ -65,7 +64,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
 50 |         env.database().find_user(id).await?
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
    |
-   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> src/grade/flow.rs
@@ -83,15 +82,7 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
-   = note: required for `grade::flow::State<()>` to implement `grade::outcome::Split<(Occurs<Read, Exactly<Times<1>>>, ()), (_, ())>`
-note: required by a bound in `efekt::__private::attempt`
-  --> src/grade/outcome.rs
-   |
-   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
-   | where
-   |     State<S>: Split<G, I>,
-   |               ^^^^^^^^^^^ required by this bound in `attempt`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (grade::flow::Undeclared, _)>`
 
 error[E0277]: undeclared effect: `audit::Read` is not part of the contract of this function
   --> tests/ui/graded_undeclared_effect.rs:61:5
@@ -99,7 +90,7 @@ error[E0277]: undeclared effect: `audit::Read` is not part of the contract of th
 61 |     env.database().find_entry(id).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `audit::Read`
    |
-   = help: the trait `grade::flow::Record<audit::Read, Times<1>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<audit::Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `audit::Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> src/grade/flow.rs
@@ -117,16 +108,15 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<0>>, ())` to implement `grade::flow::Record<audit::Read, Times<1>, Times<1>, grade::flow::There<_>>`
-   = note: required for `(Occurs<audit::Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<0>>, ()), grade::flow::Once, (grade::flow::There<_>, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<0>>, ())>` to implement `grade::flow::After<(Occurs<audit::Read, Exactly<Times<1>>>, ()), grade::flow::Once, (grade::flow::There<_>, ())>`
-note: required by a bound in `efekt::__private::after`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<0>>, ())` to implement `grade::flow::Record<audit::Read, Times<1>, Times<1>, grade::flow::There<grade::flow::Undeclared>>`
+   = note: required for `(Occurs<audit::Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<0>, Times<0>>, ()), grade::flow::Once, (grade::flow::There<grade::flow::Undeclared>, ())>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
   --> tests/ui/graded_undeclared_effect.rs:61:5
@@ -148,5 +138,5 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`

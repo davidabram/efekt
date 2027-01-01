@@ -22,7 +22,7 @@ help: the following other types implement trait `efekt::__private::Checked`
 note: required by a bound in `efekt::__private::called`
   --> $WORKSPACE/crates/efekt/src/grade/arguments.rs
    |
-   | pub fn called<F, A, O, L>(
+   | pub fn called<F, A, O, R, L, I>(
 ...
    |     O::Grade: Apply<A, L, O>,
    |               ^^^^^^^^^^^^^^ required by this bound in `called`

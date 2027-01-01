@@ -22,7 +22,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `outcomes::workflows::Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<3>` and `Times<4>`
@@ -46,7 +46,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on error: `outcomes::workflows::Read` is declared as `Between<Times<2>, Times<4>>`, but occurs between `Times<1>` and `Times<2>`
@@ -70,7 +70,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `outcomes::workflows::Read` is declared as `Between<Times<2>, Times<6>>`, but occurs between `Times<1>` and `Times<6>`
@@ -94,7 +94,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Commit` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -120,7 +120,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on success: `Rollback` is declared as `Exactly<Times<0>>`, but may occur `Times<1>`
@@ -147,7 +147,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Commit` is declared as `Exactly<Times<0>>`, but may occur `Times<1>`
@@ -174,7 +174,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Rollback` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -200,5 +200,5 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`

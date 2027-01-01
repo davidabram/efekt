@@ -5,7 +5,11 @@
 //! own, which begins without any effect, and then the loop itself, which begins with the effects of
 //! all iterations that can come before. For a loop within other loops, the first description is
 //! enough for all of them, so that the size of the description grows with the square of the depth at
-//! most.
+//! most. If a loop does nothing but perform operations, its description consists of these operations,
+//! each of which counts for every iteration.
+//!
+//! Nothing ever reaches the description, so the borrow checker does not see it. Therefore each operation that
+//! it mentions has a slot that the borrow checker does see, and another one wherever it is mentioned again.
 //!
 //! What a function does can depend on the outcome of a result that it has stored before. Which outcomes
 //! are known, and which are not yet, is a [`Situation`]. It changes only while the description is
@@ -18,25 +22,27 @@ use syn::Attribute;
 use super::Place;
 use super::joins::{Edge, enter, settle};
 use super::situation::{Link, Situation, View, add, side};
+use super::slots::Mentions;
 use super::steps::{
     Branch, Condition, Ending, Extent, Head, Jump, Kind, Loop, Reach, Step, Steps, Uses, any,
 };
 use crate::grade::Grade;
-use crate::names;
+use crate::{names, symbols};
 
-/// Describes the steps of a function that has a contract, and begins in the state `start`.
-pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade, start: &TokenStream) -> TokenStream {
-    let state = state();
+/// Describes the steps of a function that has a contract.
+pub fn describe(steps: &Steps, uses: &Uses, contract: &Grade) -> (TokenStream, Mentions) {
+    let (state, slot) = (state(), symbols::contract());
     let mut describer = Describer {
         is_checked: true,
         is_by_outcome: contract.is_by_outcome(),
         ..Describer::new(uses)
     };
     let checks = describer.steps(steps);
-    quote! {
-        let #state = #start;
+    let checks = quote! {
+        let #state = ::efekt::__private::begin(#slot);
         #checks
-    }
+    };
+    (checks, describer.mentions)
 }
 
 /// The variable that holds the current state.
@@ -54,7 +60,7 @@ fn start() -> Ident {
 /// The macro does not always know whether a place is reached. It depends on `#[cfg]` attributes and on
 /// the number of iterations of a loop. So the types of all states have to tell.
 pub fn fresh(state: &TokenStream) -> TokenStream {
-    quote!(::efekt::__private::fresh(&#state))
+    quote!(::efekt::__private::fresh(#state))
 }
 
 pub fn variable(name: &str) -> Ident {
@@ -74,6 +80,22 @@ struct Exits {
 struct Exit {
     slot: Ident,
     conditions: Vec<Attribute>,
+}
+
+/// An operation whose outcome does not matter.
+struct Operation {
+    /// The state after it.
+    next: TokenStream,
+    /// A comparison of this state with the contract, unless the call already does that.
+    check: Option<TokenStream>,
+}
+
+impl Operation {
+    fn statements(&self, conditions: &[Attribute]) -> TokenStream {
+        let (state, Self { next, check }) = (state(), self);
+        let check = check.as_ref().map(|check| quote!(#(#conditions)* #check;));
+        quote!(#(#conditions)* let #state = #next; #check)
+    }
 }
 
 /// What is known if a condition is true, and if it is false.
@@ -111,6 +133,7 @@ pub struct Describer<'a> {
     position: usize,
     /// The variables that hold the sum of the effects in some pairs.
     sums: Vec<(Vec<usize>, Ident)>,
+    mentions: Mentions,
 }
 
 impl<'a> Describer<'a> {
@@ -133,6 +156,7 @@ impl<'a> Describer<'a> {
             scope: 0,
             position: 0,
             sums: Vec::new(),
+            mentions: Mentions::default(),
         }
     }
 
@@ -300,7 +324,9 @@ impl<'a> Describer<'a> {
         let Step { conditions, kind } = step;
         let state = state();
         match kind {
-            Kind::Perform { slot, place } => self.perform(slot, *place, conditions),
+            Kind::Perform { slot, place } => {
+                self.perform(slot, *place, None).statements(conditions)
+            }
             Kind::CanEnd(ending, place) => {
                 let functions: &[_] = match ending {
                     _ if !self.is_checked => &[],
@@ -318,7 +344,7 @@ impl<'a> Describer<'a> {
             Kind::Jump(jump) => {
                 let exits = self.leave(jump).into_iter().map(|(slot, target)| {
                     let settlement = settle(&self.situation, &target);
-                    let leave = quote!(::efekt::__private::leave(&#state, &#slot));
+                    let leave = quote!(::efekt::__private::leave(#state, #slot));
                     if settlement.is_empty() {
                         quote!(#(#conditions)* #leave;)
                     } else {
@@ -347,7 +373,7 @@ impl<'a> Describer<'a> {
                     return self.store(*result, slot, *place);
                 }
                 self.situation.results.remove(result);
-                self.perform(slot, *place, conditions)
+                self.perform(slot, *place, None).statements(conditions)
             }
             Kind::Learn(result, outcome) => {
                 self.situation.results.remove(result);
@@ -412,6 +438,16 @@ impl<'a> Describer<'a> {
             Kind::AnyOrder(left, right) => self.any_order(left, right),
             Kind::If(condition, then, otherwise) => self.decide(condition, then, otherwise),
             Kind::Block { scope, steps } => self.block(*scope, steps),
+            Kind::Loop(iteration) if iteration.only_performs() => {
+                let mut operations = Vec::new();
+                self.perform_each(iteration, None, &mut operations);
+                if let [Operation { next, check: None }] = &*operations {
+                    return next.clone();
+                }
+                let state = state();
+                let operations = operations.iter().map(|operation| operation.statements(&[]));
+                quote!({ #(#operations)* #state })
+            }
             Kind::Loop(iteration) if !self.is_checked || self.is_in_loop => self.repeat(iteration),
             Kind::Loop(iteration) => {
                 let (start, fresh) = (start(), fresh(&state().into_token_stream()));
@@ -430,15 +466,46 @@ impl<'a> Describer<'a> {
         }
     }
 
-    fn perform(&mut self, slot: &Ident, place: Place, conditions: &[Attribute]) -> TokenStream {
-        let state = state();
-        let next = place.call("after", &[&state, slot]);
+    /// Describes an operation.
+    ///
+    /// `counts` are the numbers of iterations if the operation is repeated.
+    fn perform(&mut self, slot: &Ident, place: Place, counts: Option<&TokenStream>) -> Operation {
+        let slot = self.mentions.add(slot);
+        let is_simple = self.is_checked && self.situation.pairs.is_empty();
+        let function = match (is_simple, counts) {
+            (true, None) => "spend",
+            (true, Some(_)) => "spend_each",
+            (false, None) => "after",
+            (false, Some(_)) => "after_each",
+        };
+        let next = place.call(function, &state(), counts, Some(&slot));
         self.change(false);
-        let check = self.is_checked.then(|| {
-            let check = self.check(place, "within_budget", None, Some(slot));
-            quote!(#(#conditions)* #check;)
-        });
-        quote!(#(#conditions)* let #state = #next; #check)
+        let needs_check = self.is_checked && !is_simple;
+        let check = needs_check.then(|| self.check(place, "within_budget", None, Some(&slot)));
+        Operation { next, check }
+    }
+
+    /// Describes the operations of a loop that does nothing else, each with its number of iterations.
+    ///
+    /// The last one of them for a label counts as often as all iterations together, so there is no need to
+    /// look at the other iterations.
+    fn perform_each(
+        &mut self,
+        iteration: &Loop,
+        outer: Option<&TokenStream>,
+        operations: &mut Vec<Operation>,
+    ) {
+        let count = iteration.count();
+        let counts = outer.map_or_else(|| count.clone(), |outer| quote!((#outer, #count)));
+        for Step { kind, .. } in &iteration.body {
+            match kind {
+                Kind::Perform { slot, place } => {
+                    operations.push(self.perform(slot, *place, Some(&counts)));
+                }
+                Kind::Loop(inner) => self.perform_each(inner, Some(&counts), operations),
+                _ => unreachable!("such a loop only performs operations"),
+            }
+        }
     }
 
     /// Describes an operation whose outcome matters only later.
@@ -467,21 +534,23 @@ impl<'a> Describer<'a> {
     /// The states after both outcomes of an operation, and statements that compare them with the
     /// contract unless the call already does that.
     fn outcomes(
-        &self,
+        &mut self,
         slot: &Ident,
         place: Place,
         sides: [&Ident; 2],
     ) -> (TokenStream, Option<TokenStream>) {
-        let state = state();
+        let (state, slot) = (state(), self.mentions.add(slot));
         if self.is_checked && self.situation.pairs.is_empty() {
-            return (place.call("attempt", &[&state, slot]), None);
+            let outcomes = place.call("attempt", &state, None, Some(&slot));
+            return (outcomes, None);
         }
         let checks = self.is_checked.then(|| {
-            let check = |state| self.check(place, "within_budget", Some(state), Some(slot));
+            let check = |state| self.check(place, "within_budget", Some(state), Some(&slot));
             let checks = sides.map(check);
             quote!(#(#checks;)*)
         });
-        (place.call("outcomes", &[&state, slot]), checks)
+        let outcomes = place.call("outcomes", &state, None, Some(&slot));
+        (outcomes, checks)
     }
 
     /// Compares what has happened so far with the contract. If there is another state, it is compared
@@ -507,11 +576,9 @@ impl<'a> Describer<'a> {
         let total = add(start.into_iter().chain(known).chain(open));
         let total = total.unwrap_or_else(|| state.to_token_stream());
         if let Ok(variable) = syn::parse2::<Ident>(total.clone()) {
-            let variables: Vec<_> = [&variable].into_iter().chain(slot).collect();
-            return place.call(function, &variables);
+            return place.call(function, &variable, None, slot);
         }
-        let variables: Vec<_> = [&state].into_iter().chain(slot).collect();
-        let check = place.call(function, &variables);
+        let check = place.call(function, &state, None, slot);
         quote!({ let #state = #total; #check })
     }
 
@@ -603,14 +670,14 @@ impl<'a> Describer<'a> {
 
     /// Describes a condition and what follows if it is true or false.
     fn decide(&mut self, condition: &Condition, then: &Steps, otherwise: &Steps) -> TokenStream {
-        let (state, no) = (state(), variable("no"));
+        let no = variable("no");
         if let Condition::Succeeds { slot, place } = condition
             && !self.is_checked
             && then.is_empty()
             && only_ends(otherwise)
         {
             self.change(false);
-            let outcomes = place.call("outcomes", &[&state, slot]);
+            let (outcomes, _) = self.outcomes(slot, *place, [&no, &no]);
             return quote!((#outcomes).0);
         }
         let first = self.pairs;
@@ -641,7 +708,7 @@ impl<'a> Describer<'a> {
             });
             is_reachable |= !self.situation.is_unreachable;
             let end = settle(&self.situation, &situation);
-            quote!(&{ #steps #end #state })
+            quote!({ #steps #end #state })
         });
         self.situation = self.changed(situation);
         self.situation.is_unreachable = !is_reachable;
@@ -957,7 +1024,10 @@ impl<'a> Describer<'a> {
     ///
     /// Their variables have other numbers than those around the loop. So a mistake in the description
     /// of an iteration cannot make it use the effects of something outside.
-    fn describe_iterations(&self, kind: &Kind, text: &mut TokenStream) {
+    fn describe_iterations(&mut self, kind: &Kind, text: &mut TokenStream) {
+        if matches!(kind, Kind::Loop(iteration) if iteration.only_performs()) {
+            return;
+        }
         for Step { kind, .. } in kind.parts().into_iter().flatten() {
             self.describe_iterations(kind, text);
         }
@@ -965,9 +1035,11 @@ impl<'a> Describer<'a> {
             let mut describer = Self {
                 pairs: self.pairs,
                 count: self.count,
+                mentions: std::mem::take(&mut self.mentions),
                 ..Self::new(self.uses)
             };
             text.extend(describer.iteration(iteration));
+            self.mentions = describer.mentions;
         }
     }
 
@@ -1033,21 +1105,12 @@ impl<'a> Describer<'a> {
         let (branch, outer) = (self.branch, self.scope);
         (self.branch, self.scope) = (self.pairs, self.pairs);
         self.change(false);
-        let (state, before, after) = (state(), variable("before"), variable("after"));
+        let (state, after) = (state(), variable("after"));
+        let count = iteration.count();
         let iteration = name_of_iteration(*scope);
-        let count = if let Head::For(Some(count)) = head {
-            quote!(#count)
-        } else {
-            quote!(::efekt::__private::UNKNOWN)
-        };
         let unreachable = quote!(::efekt::__private::unreachable());
         let (head, end, is_endless) = match head {
-            Head::For(_) => {
-                let completed = quote! {
-                    ::efekt::__private::completed(&#before, &#iteration, &#count)
-                };
-                (TokenStream::new(), completed, false)
-            }
+            Head::For(_) => (TokenStream::new(), after.to_token_stream(), false),
             Head::While(condition) => {
                 let first = self.pairs;
                 let Decision { text, yes, no } = self.condition(condition);
@@ -1077,8 +1140,7 @@ impl<'a> Describer<'a> {
         let (slots, arrivals) = arrive(breaks);
         quote!({
             #slots
-            let #before = #state;
-            let #state = ::efekt::__private::within(&#before, &#iteration, &#count);
+            let (#state, #after) = ::efekt::__private::repeat(#state, #iteration, #count);
             #head
             { #body }
             let #state = #end;
@@ -1146,8 +1208,8 @@ fn arrive(exits: Option<Vec<Exit>>) -> (TokenStream, TokenStream) {
         let arrival = quote! {
             #(#conditions)*
             let #state = ::efekt::__private::either(
-                &#state,
-                &::efekt::__private::arrive(&#slot),
+                #state,
+                ::efekt::__private::arrive(#slot),
             );
         };
         (declaration, arrival)

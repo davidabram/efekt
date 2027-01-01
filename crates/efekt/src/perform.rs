@@ -1,7 +1,7 @@
 use crate::computation::Run;
 use crate::grade::Ungraded;
 use crate::grade::flow::Slot;
-use crate::{Computation, Effect, Operation, Planned};
+use crate::{Computation, Effect, Operation};
 
 /// What an effectful function can await.
 ///
@@ -19,6 +19,12 @@ pub trait Perform<R> {
     /// The future that performs the operation.
     type Future: Future<Output = Self::Output>;
 
+    /// What a graded function knows about the operation.
+    ///
+    /// Every future has the grade [`Ungraded`]. That includes the future of an effect that runs by hand,
+    /// because a future does not tell where it comes from.
+    type Grade;
+
     /// Starts the operation in an environment.
     fn perform(self, env: R) -> Self::Future;
 }
@@ -26,6 +32,7 @@ pub trait Perform<R> {
 impl<R, F: IntoFuture> Perform<R> for F {
     type Output = F::Output;
     type Future = F::IntoFuture;
+    type Grade = Ungraded;
 
     fn perform(self, _: R) -> F::IntoFuture {
         self.into_future()
@@ -35,6 +42,7 @@ impl<R, F: IntoFuture> Perform<R> for F {
 impl<R, C: Computation<R>> Perform<R> for Effect<C> {
     type Output = Result<C::Output, C::Error>;
     type Future = Run<C, R>;
+    type Grade = C::Grade;
 
     fn perform(self, env: R) -> Run<C, R> {
         Run::new(self.start(env))
@@ -44,39 +52,16 @@ impl<R, C: Computation<R>> Perform<R> for Effect<C> {
 impl<R, F: IntoFuture, G> Perform<R> for Operation<F, G> {
     type Output = F::Output;
     type Future = F::IntoFuture;
+    type Grade = G;
 
     fn perform(self, _: R) -> F::IntoFuture {
         self.into_future()
     }
 }
 
-/// What a graded function can await, and what is known about it.
-///
-/// Every future has the grade [`Ungraded`]. That includes the future of an effect that runs by hand,
-/// because a future does not tell where it comes from.
-#[diagnostic::on_unimplemented(
-    message = "`{Self}` is neither an effect nor a future",
-    label = "cannot be awaited"
-)]
-pub trait Graded {
-    type Grade;
-}
-
-impl<F: IntoFuture> Graded for F {
-    type Grade = Ungraded;
-}
-
-impl<C: Planned> Graded for Effect<C> {
-    type Grade = C::Grade;
-}
-
-impl<F: IntoFuture, G> Graded for Operation<F, G> {
-    type Grade = G;
-}
-
-/// Tells the slot of an operation its grade, and returns the operation.
+/// Starts an operation like [`Perform::perform`], and tells its slot the grade.
 #[inline(always)]
-#[expect(clippy::inline_always, reason = "it only exists for its type")]
-pub fn recorded<O: Graded>(operation: O, _: Slot<O::Grade>) -> O {
-    operation
+#[expect(clippy::inline_always, reason = "the slot only exists for its type")]
+pub fn recorded<O: Perform<R>, R, I>(operation: O, env: R, _: Slot<O::Grade, I>) -> O::Future {
+    operation.perform(env)
 }

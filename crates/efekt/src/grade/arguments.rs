@@ -7,7 +7,8 @@
 use core::marker::PhantomData;
 
 use super::count::{Add, Repeat, Sum};
-use super::flow::{Charge, Respects, Slot};
+use super::flow::{Charge, DeclaredIn, LinkedTo, Reachable, Respects, Slot};
+use super::iteration::Repeated;
 use super::linear::PerElement;
 use super::outcome::{Dependent, Divide};
 use super::{
@@ -15,7 +16,7 @@ use super::{
     OrElse, Then, Times, Ungraded, Unlimited, WithoutLimit,
 };
 use crate::computation::Checked;
-use crate::perform::Graded;
+use crate::perform::Perform;
 
 /// The length of a slice, which a variable next to that of the slice stands for.
 ///
@@ -23,9 +24,9 @@ use crate::perform::Graded;
 /// decides which slice a name refers to. `U` is the length as a list of [`Each`].
 pub struct Length<U>(PhantomData<fn() -> U>);
 
-impl<U> Length<U> {
-    /// Only the macro may use this, next to the parameter that has the length.
-    pub const NEW: Self = Self(PhantomData);
+/// Only the macro creates lengths, next to the parameter that has the length.
+impl<C, U, V: LinkedTo<C>> LinkedTo<C> for (Length<U>, V) {
+    const NEW: Self = (Length(PhantomData), V::NEW);
 }
 
 impl<U> Clone for Length<U> {
@@ -40,18 +41,10 @@ impl<U> Copy for Length<U> {}
 #[derive(Clone, Copy)]
 pub struct Unmeasured;
 
-/// Returns the function of a call, and tells a slot its type.
+/// Starts the operation that a call returns, and tells its slot the grade.
 ///
-/// So [`called`] is about the function that is called, with the same generic arguments.
-#[inline(always)]
-#[expect(clippy::inline_always, reason = "it only exists for its type")]
-pub fn callee<F>(function: F, _: Slot<F>) -> F {
-    function
-}
-
-/// Tells the slot of a call its grade, and returns the operation.
-///
-/// `lengths` contains a [`Length`] or [`Unmeasured`] for each argument.
+/// `function` is the function that is called, and `lengths` contains a [`Length`] or [`Unmeasured`] for each
+/// argument.
 ///
 /// A contract that depends on the arguments states the types of all parameters, and the function must have
 /// exactly these. So it cannot be a function that only returns an effect which it has received, like
@@ -61,20 +54,21 @@ pub fn callee<F>(function: F, _: Slot<F>) -> F {
 /// this if the function is the name of an item. An item has to state what it returns, and only the macro
 /// states [`Checked`].
 #[inline(always)]
-#[expect(clippy::inline_always, reason = "it only exists for its type")]
-pub fn called<F, A, O, L>(
-    function: Slot<F>,
+#[expect(clippy::inline_always, reason = "the slot only exists for its type")]
+pub fn called<F, A, O, R, L, I>(
     operation: O,
+    env: R,
+    function: F,
     lengths: L,
-    slot: Slot<<O::Grade as Apply<A, L, O>>::Output>,
-) -> O
+    _: Slot<<O::Grade as Apply<A, L, O>>::Output, I>,
+) -> O::Future
 where
     F: Function<A, Output = O>,
-    O: Graded,
+    O: Perform<R>,
     O::Grade: Apply<A, L, O>,
 {
-    let _ = (function, lengths, slot);
-    operation
+    let _ = (function, lengths);
+    operation.perform(env)
 }
 
 /// A function with parameters of the types `A`.
@@ -138,9 +132,15 @@ constant! {
     [] Ungraded,
 }
 
-impl<P, A: Parameters<P>, L, G: Measure<L>, O: Checked> Apply<A, L, O> for Depends<P, G> {
-    type Output = G::Output;
+impl<P, A: Parameters<P>, L, G, O: Checked> Apply<A, L, O> for Depends<P, G> {
+    type Output = Applied<L, G>;
 }
+
+/// The contract `G` for arguments with the lengths `L`.
+///
+/// The compiler finds out what that means only where it compares the grade with a contract, which the borrow
+/// checker does not see.
+pub struct Applied<L, G>(PhantomData<(L, G)>);
 
 /// A list of labels whose bounds depend on lengths, which `L` states as far as they are known.
 ///
@@ -237,25 +237,52 @@ where
     type Greatest = Sum<K::Greatest, T::Greatest>;
 }
 
-impl<S, M, I, A, G: Measure<()>> Charge<S, M, I> for Depends<A, G>
-where
-    G::Output: Charge<S, M, I>,
-{
-    type Output = <G::Output as Charge<S, M, I>>::Output;
+macro_rules! measured {
+    ($([$first:ident] $grade:ty, $lengths:ty);* $(;)?) => {
+        $(
+            impl<C, $first, G: DeclaredIn<C, I>, I> DeclaredIn<C, (I,)> for $grade {}
+
+            impl<S, M, I, $first, G: Measure<$lengths>> Charge<S, M, (I,)> for $grade
+            where
+                S: Reachable,
+                G::Output: Charge<S, M, I>,
+            {
+                type Output = <G::Output as Charge<S, M, I>>::Output;
+            }
+
+            impl<S, C, I, $first, G: Measure<$lengths>> Repeated<S, C, (I,)> for $grade
+            where
+                S: Reachable,
+                G::Output: Repeated<S, C, I>,
+            {
+                type Output = <G::Output as Repeated<S, C, I>>::Output;
+            }
+
+            impl<S, I, $first, G: Measure<$lengths>> Divide<S, (I,)> for $grade
+            where
+                S: Reachable,
+                G::Output: Divide<S, I>,
+            {
+                type Output = <G::Output as Divide<S, I>>::Output;
+            }
+
+            impl<S, I, $first, G: Measure<$lengths>> Respects<S, (I,)> for $grade
+            where
+                G::Output: Respects<S, I>,
+            {
+            }
+
+            impl<$first, G: Measure<$lengths>> Dependent for $grade
+            where
+                G::Output: Dependent,
+            {
+                type Outcomes = <G::Output as Dependent>::Outcomes;
+            }
+        )*
+    };
 }
 
-impl<S, I, A, G: Measure<()>> Divide<S, I> for Depends<A, G>
-where
-    G::Output: Divide<S, I>,
-{
-    type Output = <G::Output as Divide<S, I>>::Output;
-}
-
-impl<S, I, A, G: Measure<()>> Respects<S, I> for Depends<A, G> where G::Output: Respects<S, I> {}
-
-impl<A, G: Measure<()>> Dependent for Depends<A, G>
-where
-    G::Output: Dependent,
-{
-    type Outcomes = <G::Output as Dependent>::Outcomes;
+measured! {
+    [A] Depends<A, G>, ();
+    [L] Applied<L, G>, L;
 }

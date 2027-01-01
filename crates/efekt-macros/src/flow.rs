@@ -19,25 +19,27 @@ mod iterations;
 mod joins;
 mod outcomes;
 mod situation;
+mod slots;
 mod steps;
 
 use std::collections::BTreeSet;
 
-use proc_macro2::{Span, TokenStream, TokenTree};
+use proc_macro2::{Literal, Span, TokenStream, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAwait,
-    ExprBinary, ExprCall, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch,
-    ExprParen, ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard,
-    Safety, Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
+    ExprBinary, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch, ExprParen,
+    ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Path, Safety,
+    Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
 use self::bindings::{Bindings, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
+use self::slots::Slot;
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
 use crate::symbols::{self, Symbols};
@@ -45,7 +47,7 @@ use crate::{capture, invocation, names};
 
 /// What the generated code needs in addition to the body.
 pub struct Flow {
-    /// The declarations of the slots.
+    /// The declarations of the slots, which the borrow checker has to see.
     pub slots: TokenStream,
     /// The statements that describe the control flow.
     pub checks: TokenStream,
@@ -78,8 +80,6 @@ impl Flow {
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
                 interest,
                 only_upper_bounds: contract.only_upper_bounds(),
-                slots: symbols
-                    .map_or_else(TokenStream::new, |symbols| symbols.declarations(contract)),
                 ..Tracer::default()
             };
             for name in symbols.into_iter().flat_map(Symbols::names) {
@@ -98,11 +98,6 @@ impl Flow {
                 relevant.append(&mut tracer.bindings.considered);
             }
         };
-        let start = if symbols.is_some() {
-            Symbols::start()
-        } else {
-            quote!(::efekt::__private::start::<#contract>())
-        };
         match tracer.error {
             Some(error) => Err(error),
             None if tracer.expressions != expected => {
@@ -110,15 +105,18 @@ impl Flow {
                     "this function contains an expression whose effects cannot be tracked";
                 Err(Error::new(Span::call_site(), message))
             }
-            None => Ok(Self {
-                slots: tracer.slots,
-                checks: description::describe(
-                    &tracer.steps,
-                    &tracer.bindings.uses,
-                    contract,
-                    &start,
-                ),
-            }),
+            None => {
+                let Tracer {
+                    steps,
+                    bindings,
+                    slots,
+                    ..
+                } = tracer;
+                let (checks, mentions) = description::describe(&steps, &bindings.uses, contract);
+                Ok(slots::declare(
+                    contract, symbols, &slots, &mentions, &checks,
+                ))
+            }
         }
     }
 }
@@ -152,31 +150,68 @@ impl Place {
         Self { first, last }
     }
 
-    /// Calls one of the functions in `efekt::__private` with borrowed variables.
+    /// Calls one of the functions in `efekt::__private` with a state, numbers of iterations and a slot.
     ///
     /// If the call does not compile, the message refers to this place, as if the user had written
-    /// the call there. For that, the arguments need spans without hygiene, so they get names of their
-    /// own that nothing else can refer to.
-    fn call(self, function: &str, variables: &[&Ident]) -> TokenStream {
+    /// the call there. For that, the arguments need spans without hygiene, which the variables do not have.
+    /// An expression for the field of a variable has the span of its first and last token.
+    fn call(
+        self,
+        function: &str,
+        state: &Ident,
+        counts: Option<&TokenStream>,
+        slot: Option<&Ident>,
+    ) -> TokenStream {
         let function = Ident::new(function, self.last);
         let root = quote_spanned!(self.first=> ::efekt);
-        let function = quote_spanned!(self.last=> #root::__private::#function);
-        let names = (0..variables.len()).map(|index| {
-            let mut name = names::variable(&format!("argument{index}"), Span::call_site());
-            name.set_span(self.last);
-            name
+        let mut field = Literal::u8_unsuffixed(0);
+        field.set_span(self.last);
+        let located = |variable: &Ident| quote_spanned!(self.first=> (#variable).#field);
+        let state = located(state);
+        let counts = counts.map(|counts| quote!(, #counts));
+        let slot = slot.map(|slot| {
+            let slot = located(slot);
+            quote!(, #slot)
         });
-        let names: Vec<_> = names.collect();
-        let arguments = names.iter().map(|name| {
-            let borrow = quote_spanned!(self.first=> &);
-            quote!(#borrow #name)
-        });
-        quote_spanned! {self.last=>
-            match (#(#variables,)*) {
-                (#(#names,)*) => #function(#(#arguments),*),
-            }
-        }
+        quote_spanned!(self.last=> #root::__private::#function(#state #counts #slot))
     }
+}
+
+/// Calls a function of `efekt::__private`.
+pub fn generated_call(
+    function: &str,
+    generics: Option<TokenStream>,
+    arguments: impl IntoIterator<Item = Expr>,
+    span: Span,
+) -> Expr {
+    let function = private(function, generics, span);
+    let arguments = arguments.into_iter();
+    parse_quote_spanned!(span=> #function(#(#arguments),*))
+}
+
+/// The path of something in `efekt::__private`, with these generic arguments.
+pub fn private(name: &str, generics: Option<TokenStream>, span: Span) -> Path {
+    let name = Ident::new(name, span);
+    let generics = generics.map(|generics| quote_spanned!(span=> ::<#generics>));
+    parse_quote_spanned!(span=> ::efekt::__private::#name #generics)
+}
+
+/// An expression that refers to a variable or an item.
+pub fn named(path: impl Into<Path>) -> Expr {
+    let path = path.into();
+    parse_quote!(#path)
+}
+
+/// A function whose type is also that of a variable.
+///
+/// Naming the function twice would not do, because the arguments can decide about its generic arguments.
+fn remembered(function: &Expr, variable: &Ident, span: Span) -> Expr {
+    parse_quote_spanned!(span=> { #variable = #function; #variable })
+}
+
+/// A statement of generated code.
+fn generated_statement(tokens: &TokenStream) -> Stmt {
+    parse_quote!(#tokens)
 }
 
 /// The place where a body ends: its last expression, or its closing brace.
@@ -308,10 +343,7 @@ enum Interest {
 
 #[derive(Default)]
 struct Tracer {
-    /// The declarations of the slots.
-    slots: TokenStream,
-    /// The number of slots.
-    count: usize,
+    slots: Vec<Slot>,
     /// What happens in the current part of the function.
     steps: Steps,
     /// The `#[cfg]` attributes that apply to the current expression.
@@ -448,14 +480,12 @@ impl Tracer {
         self.conditions.truncate(length);
     }
 
-    /// Declares a slot. What it holds becomes known where the body uses it.
-    fn slot(&mut self) -> Ident {
-        let name = names::variable(&format!("slot{}", self.count), Span::call_site());
-        self.count += 1;
-        let conditions = &self.conditions;
-        self.slots.extend(quote! {
-            #(#conditions)*
-            let #name = ::efekt::__private::Slot::NEW;
+    fn slot(&mut self, is_operation: bool) -> Ident {
+        let name = names::variable(&format!("slot{}", self.slots.len()), Span::call_site());
+        self.slots.push(Slot {
+            name: name.clone(),
+            conditions: self.conditions.clone(),
+            is_operation,
         });
         name
     }
@@ -634,12 +664,13 @@ impl Tracer {
     fn require(&mut self, evidence: &TokenStream) {
         if !evidence.is_empty() {
             let conditions = &self.conditions;
-            let statement = parse_quote! {
+            let statement = quote! {
                 #(#conditions)*
                 #[allow(clippy::all, clippy::pedantic, clippy::restriction, unreachable_code, unused)]
                 if false { #evidence }
             };
-            self.insertions.push((self.position.1, statement));
+            self.insertions
+                .push((self.position.1, generated_statement(&statement)));
         }
     }
 
@@ -808,41 +839,48 @@ impl Tracer {
     fn operation(&mut self, operation: &mut ExprAwait) -> (Ident, Place) {
         self.expression(&mut operation.base);
         let place = Place::of(operation);
-        let slot = self.slot();
-        let base = &operation.base;
-        let span = Place::of(base).first.resolved_at(Span::call_site());
-        *operation.base = match self.arguments(base) {
-            Some((call, lengths)) => {
-                let callee = names::variable(&format!("callee{}", self.awaits), Span::call_site());
-                let call = symbols::call(call, &lengths, &callee, &slot, span);
-                self.link(&callee);
-                parse_quote!(#call)
+        let slot = self.slot(true);
+        let span = place.first.resolved_at(Span::call_site());
+        let base = std::mem::replace(&mut *operation.base, Expr::PLACEHOLDER);
+        *operation.base = match self.arguments(&base) {
+            Some(lengths) => {
+                let callee = names::variable(&format!("callee{}", self.awaits), place.first);
+                let mut call = base;
+                while let Expr::Paren(parentheses) = call {
+                    call = *parentheses.expr;
+                }
+                if let Expr::Call(call) = &mut call {
+                    let function = std::mem::replace(&mut *call.func, Expr::PLACEHOLDER);
+                    *call.func = remembered(&function, &callee, span);
+                    self.declare(&callee);
+                }
+                symbols::call(call, &lengths, &callee, &slot, span)
             }
-            None => parse_quote_spanned!(span=> ::efekt::__private::recorded(#base, #slot)),
+            None => generated_call("recorded", None, [base, named(slot.clone())], span),
         };
         self.awaits += 1;
         (slot, place)
     }
 
-    /// Declares a slot for the function of a call in front of the current statement.
+    /// Declares a variable for the function of a call in front of the current statement.
     ///
-    /// It cannot be one of the other slots, because the function can depend on the type of the environment,
-    /// which is borrowed within the future.
-    fn link(&mut self, callee: &Ident) {
+    /// It gets its value within the statement, whose attributes also apply to the name of the function.
+    fn declare(&mut self, callee: &Ident) {
         let conditions = &self.conditions;
-        let statement = parse_quote! {
+        let statement = quote! {
             #(#conditions)*
-            #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
-            let #callee = ::efekt::__private::Slot::NEW;
+            #[allow(unused_mut, clippy::needless_late_init)]
+            let mut #callee;
         };
-        self.insertions.push((self.position.1, statement));
+        self.insertions
+            .push((self.position.1, generated_statement(&statement)));
     }
 
-    /// The call that is an operation and the lengths of its arguments, if any of them is known.
+    /// The lengths of the arguments if an operation is a call, and any of them is known.
     ///
     /// The function has to be an item. A variable could be a closure with the same parameters that passes
     /// them on in another order, and the types would not tell.
-    fn arguments<'a>(&self, operation: &'a Expr) -> Option<(&'a ExprCall, Vec<Option<Ident>>)> {
+    fn arguments(&self, operation: &Expr) -> Option<Vec<Option<Ident>>> {
         let mut operation = operation;
         while let Expr::Paren(ExprParen { attrs, expr, .. }) = operation
             && attrs.is_empty()
@@ -869,10 +907,7 @@ impl Tracer {
             .iter()
             .map(|argument| self.bindings.measured(argument));
         let lengths: Vec<_> = lengths.collect();
-        lengths
-            .iter()
-            .any(Option::is_some)
-            .then_some((call, lengths))
+        lengths.iter().any(Option::is_some).then_some(lengths)
     }
 
     /// Describes an expression that evaluates each of its parts once.
@@ -1186,12 +1221,12 @@ impl Tracer {
             return;
         }
         let count = iterations::Count::of(expr, &self.variables, self.is_unsafe).map(|count| {
-            let slot = self.slot();
+            let slot = self.slot(false);
             **expr = count.wrap(expr, &slot);
             slot
         });
         let count = count.or_else(|| {
-            let (length, slot) = (length?, self.slot());
+            let (length, slot) = (length?, self.slot(false));
             let span = Place::of(expr).first.resolved_at(Span::call_site());
             **expr = parse_quote_spanned! {span=>
                 ::efekt::__private::iterated(#expr, #length, #slot)
@@ -1405,15 +1440,79 @@ mod tests {
             "{recorded(first(recorded(second(),__efekt_slot0).await),__efekt_slot1).await?;\
              async{third().await}}",
         );
-        assert_eq!(compact(flow.slots).matches("Slot::NEW").count(), 2);
+        let slots = compact(flow.slots);
+        assert!(
+            slots.starts_with("let(__efekt_contract,(__efekt_slot0,(__efekt_slot1,())))="),
+            "{slots}"
+        );
+        assert!(slots.ends_with("<(),(_,(_,()))>();"), "{slots}");
+    }
+
+    /// A loop describes one iteration for all of them, and once more where it can be left. One of the
+    /// descriptions can be unreachable, and must not decide about the other one.
+    #[test]
+    fn every_mention_of_an_operation_has_its_own_position() {
+        let (_, flow) = trace(parse_quote!({
+            first().await;
+            for id in ids {
+                load(id).await?;
+            }
+        }))
+        .unwrap();
+        let slots = compact(flow.slots);
+        let names = "(__efekt_slot0,((__efekt_slot1,__efekt_slot1_1),";
+        assert!(slots.contains(names), "{slots}");
+        let checks = compact(flow.checks);
+        for name in ["slot0)", "slot1)", "slot1_1)"] {
+            assert_eq!(checks.matches(name).count(), 1, "{name} in {checks}");
+        }
+    }
+
+    #[test]
+    fn a_loop_that_only_performs_operations_is_not_described_as_an_iteration() {
+        let expected = ["begin", "spend_each", "UNKNOWN", "can_end"];
+        for body in [
+            parse_quote!({
+                for id in ids {
+                    load(id).await;
+                }
+            }),
+            parse_quote!({
+                for id in ids {
+                    let _ = load(id).await;
+                    log(id);
+                }
+            }),
+        ] {
+            assert_eq!(calls(body), expected);
+        }
+        for body in [
+            parse_quote!({
+                for id in ids {
+                    load(id).await?;
+                }
+            }),
+            parse_quote!({
+                for id in ids {
+                    if skip {
+                        continue;
+                    }
+                    load(id).await;
+                }
+            }),
+            parse_quote!({ while load().await {} }),
+        ] {
+            let calls = calls(body);
+            assert!(calls.contains(&"repeat".to_owned()), "{calls:?}");
+        }
     }
 
     #[test]
     fn a_state_is_checked_after_each_operation_and_at_each_exit() {
-        let expected = ["start", "after", "within_budget", "can_end"];
+        let expected = ["begin", "spend", "can_end"];
         assert_eq!(calls(parse_quote!({ load().await })), expected);
         let expected = [
-            "start",
+            "begin",
             "attempt",
             "can_end",
             "unreachable",
@@ -1472,7 +1571,7 @@ mod tests {
 
     #[test]
     fn a_stored_result_is_described_where_it_is_inspected() {
-        let stored = ["start", "attempt"];
+        let stored = ["begin", "attempt"];
         let returned = [
             "can_succeed",
             "unreachable",
@@ -1675,15 +1774,15 @@ mod tests {
                 load(id).await?;
             }
         });
-        let iteration = ["start", "fresh", "outcomes"];
-        let repetition = ["within", "UNKNOWN", "attempt", "can_end", "unreachable"];
-        let end = ["completed", "UNKNOWN", "can_end"];
+        let iteration = ["begin", "fresh", "outcomes"];
+        let repetition = ["repeat", "UNKNOWN", "attempt", "can_end", "unreachable"];
+        let end = ["can_end"];
         assert_eq!(calls(body), [&iteration[..], &repetition, &end].concat());
     }
 
     #[test]
     fn each_outcome_is_checked_where_it_is_returned() {
-        let start = ["start"];
+        let start = ["begin"];
         let operation = ["attempt"];
         let returned = [
             "can_succeed",
@@ -1819,7 +1918,7 @@ mod tests {
             let result = load().await;
             result
         }));
-        assert_eq!(simple, ["start", "after", "within_budget", "can_end"]);
+        assert_eq!(simple, ["begin", "spend", "can_end"]);
         for body in [
             parse_quote!({
                 let result = load().await;
@@ -1913,7 +2012,7 @@ mod tests {
         ];
         let operations = |assignment: TokenStream| {
             let body = parse_quote!({ 'a: loop { 'block: { #assignment } } });
-            let is_operation = |call: &&String| **call == "within_budget";
+            let is_operation = |call: &&String| ["spend", "within_budget"].contains(&&***call);
             calls(body).iter().filter(is_operation).count()
         };
         for operator in operators {
@@ -2066,7 +2165,7 @@ mod tests {
         let (_, flow) = trace_outcomes(body).expect("a supported body");
         let checks = compact(&flow.checks);
         let (outside, others) = checks.split_once("__efekt_start=").expect("a loop");
-        let (iteration, _) = others.split_once("::within(").expect("a whole loop");
+        let (iteration, _) = others.split_once("::repeat(").expect("a whole loop");
         let mentions = |text: &str, number: usize| {
             ["success", "failure"].map(|side| text.contains(&format!("__efekt_{side}{number}")))
         };

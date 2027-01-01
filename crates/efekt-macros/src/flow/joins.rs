@@ -344,13 +344,13 @@ fn states(edges: &[Edge], target: &Situation) -> TokenStream {
     if let [first, second] = &*values
         && edges.iter().all(|edge| edge.conditions.is_empty())
     {
-        return quote!(::efekt::__private::either(&#first, &#second));
+        return quote!(::efekt::__private::either(#first, #second));
     }
     let values = edges.iter().zip(&values).map(|(edge, value)| {
         let conditions = &edge.conditions;
         quote! {
             #(#conditions)*
-            let #joined = ::efekt::__private::either(&#joined, &#value);
+            let #joined = ::efekt::__private::either(#joined, #value);
         }
     });
     let values: TokenStream = values.collect();
@@ -447,7 +447,7 @@ fn either(states: impl IntoIterator<Item = Option<TokenStream>>) -> TokenStream 
     let union = states
         .into_iter()
         .flatten()
-        .reduce(|union, state| quote!(::efekt::__private::either(&#union, &#state)));
+        .reduce(|union, state| quote!(::efekt::__private::either(#union, #state)));
     union.unwrap_or_else(|| quote!(::efekt::__private::unreachable()))
 }
 

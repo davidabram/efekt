@@ -18,7 +18,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<1>`
@@ -41,7 +41,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `AtLeast<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -64,7 +64,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `AtLeast<Times<1>>`, but occurs between `Times<0>` and `WithoutLimit`
@@ -87,7 +87,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -110,5 +110,5 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`

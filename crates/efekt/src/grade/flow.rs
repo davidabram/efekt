@@ -1,37 +1,46 @@
 //! Follows the control flow of a graded function and compares it with the contract.
 //!
-//! `#[effect]` generates calls of these functions in a branch that never runs. The compiler checks
-//! their types and discards them. Every value here has a size of zero.
+//! `#[effect]` generates calls of these functions in a branch that never runs. The compiler checks their types
+//! and discards them. Every value here has a size of zero.
+//!
+//! The branch begins with [`impossible`], so the borrow checker ignores the rest of it. That saves the time to
+//! prove everything again. But only the borrow checker tells lifetimes apart, and a label can have some. So
+//! there is one proof in code that it sees: [`DeclaredIn`] says that the labels of an operation are those of the
+//! contract at certain positions, and everything else here relies on these positions.
 
 use core::marker::PhantomData;
 
 use super::count::{Add, Compare, Equal, Less, Max, Min, Ordering, Select, Sum};
 use super::outcome::{Accepts, Dependent, Divide};
-use super::{Bound, Linear, Occurs, Optional, Then, Times, WithoutLimit};
+use super::{AndThen, Bound, Depends, Linear, Occurs, Optional, OrElse, Then, Times, WithoutLimit};
 use crate::{Effect, Planned};
 
 /// The grade of an operation, which the compiler infers where the operation is awaited.
 ///
-/// A slot is also the state in which a `break` leaves a block.
-pub struct Slot<G>(PhantomData<fn() -> G>);
+/// `I` lists where its labels are in the contract. A slot is also the contract itself, or the state in which a
+/// `break` leaves a block. Then there is no `I`.
+pub struct Slot<G, I = ()>(pub PhantomData<fn() -> (G, I)>);
 
-impl<G> Slot<G> {
+impl<G, I> Slot<G, I> {
     /// A slot whose grade is inferred.
     pub const NEW: Self = Self(PhantomData);
 }
 
-impl<G> Clone for Slot<G> {
+impl<G, I> Clone for Slot<G, I> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<G> Copy for Slot<G> {}
+impl<G, I> Copy for Slot<G, I> {}
 
 /// What can have happened when execution reaches a certain point.
 ///
 /// `S` is a list of [`Tally`], or [`Unreachable`].
-pub struct State<S>(PhantomData<S>);
+///
+/// The fields of a state and a slot are public, because the location of an expression such as `(state).0` can
+/// differ from that of the variable. The compiler reports it if a contract is violated.
+pub struct State<S>(pub PhantomData<S>);
 
 impl<S> State<S> {
     pub(super) const NEW: Self = Self(PhantomData);
@@ -51,30 +60,62 @@ pub struct Tally<L: ?Sized, B, Min, Max>(PhantomData<(B, Min, Max)>, PhantomData
 /// The state of code that follows a `return` or a `break`.
 pub enum Unreachable {}
 
-/// The state in which a function with the contract `G` begins.
+/// Every other state. So the compiler knows which positions to infer: [`Nowhere`] for a state that is never
+/// reached, and those of the labels for any other.
+pub trait Reachable {}
+
+impl Reachable for () {}
+
+impl<H, T> Reachable for (H, T) {}
+
+/// A type without any value.
+pub enum Impossible {}
+
+/// Begins code that only the type checker has to see.
+///
+/// No path through the function leads past this call, so the borrow checker ignores what follows. The type
+/// checker does not know that. After a `return` it would, and would then check the types of every function
+/// again whenever another one has been edited.
+///
+/// # Panics
+///
+/// Always, but nothing ever calls it.
 #[must_use]
-pub fn start<G: Contract>() -> State<G::Start> {
-    State::NEW
+pub fn impossible() -> Impossible {
+    unreachable!("the description of a function never runs")
 }
 
-/// Like [`start`], for a contract that a slot names.
+/// The state in which a function with the contract `G` begins.
 #[must_use]
-pub fn begin<G: Contract>(_: &Slot<G>) -> State<G::Start> {
+pub fn begin<G: Contract>(_: Slot<G>) -> State<G::Start> {
     State::NEW
 }
 
 /// The state after an operation that completes, whether it succeeds or fails.
 #[must_use]
-pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+pub fn after<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
 where
-    State<S>: After<G, Once, I>,
+    G: Charge<S, Once, I>,
 {
-    state.next()
+    State::NEW
+}
+
+/// Like [`after`], and requires that the labels of the operation have not occurred more often than the
+/// contract allows.
+///
+/// This is faster to check than separate calls.
+#[must_use]
+pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
+where
+    G: Charge<S, Once, I>,
+    G::Output: Allows<G, I>,
+{
+    State::NEW
 }
 
 /// The state after one of two branches.
 #[must_use]
-pub fn either<S, T>(_: &State<S>, _: &State<T>) -> State<S::Output>
+pub fn either<S, T>(_: State<S>, _: State<T>) -> State<S::Output>
 where
     S: Either<T>,
 {
@@ -83,7 +124,7 @@ where
 
 /// The state after two parts that count separately, whichever of them comes first.
 #[must_use]
-pub fn plus<S, T>(_: &State<S>, _: &State<T>) -> State<S::Output>
+pub fn plus<S, T>(_: State<S>, _: State<T>) -> State<S::Output>
 where
     S: Plus<T>,
 {
@@ -97,19 +138,119 @@ pub fn unreachable() -> State<Unreachable> {
 }
 
 /// Remembers the state in which a `break` leaves a block.
-pub fn leave<S>(_: &State<S>, _: &Slot<S>) {}
+pub fn leave<S>(_: State<S>, _: Slot<S>) {}
 
 /// The state in which a `break` has left a block.
 #[must_use]
-pub fn arrive<S>(_: &Slot<S>) -> State<S> {
+pub fn arrive<S>(_: Slot<S>) -> State<S> {
     State::NEW
 }
 
 /// Requires that the labels of an operation have not occurred more often than the contract allows.
-pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
 
 /// Requires that every label has occurred as often as the contract promises.
-pub fn can_end<S: CanEnd>(_: &State<S>) {}
+pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
+
+/// Creates a slot for the contract `C`, and the variables `V` that refer to it.
+///
+/// The borrow checker sees this call, so the labels of each operation are those of the contract.
+#[must_use]
+pub fn link<C, V: LinkedTo<C>>() -> (Slot<C>, V) {
+    (Slot::NEW, V::NEW)
+}
+
+/// Like [`link`], for other variables.
+#[must_use]
+pub fn link_more<C, V: LinkedTo<C>>(_: Slot<C>) -> V {
+    V::NEW
+}
+
+/// A list of variables. Every slot among them is for an operation that has the labels of the contract `C` at
+/// the positions in its type.
+///
+/// An element can also be a list of several slots for the same operation.
+pub trait LinkedTo<C> {
+    const NEW: Self;
+}
+
+impl<C> LinkedTo<C> for () {
+    const NEW: Self = ();
+}
+
+impl<C, G: DeclaredIn<C, I>, I, V: LinkedTo<C>> LinkedTo<C> for (Slot<G, I>, V) {
+    const NEW: Self = (Slot::NEW, V::NEW);
+}
+
+impl<C, G: DeclaredIn<C, I>, I, M: Mention<C, G>, V: LinkedTo<C>> LinkedTo<C>
+    for ((Slot<G, I>, M), V)
+{
+    const NEW: Self = ((Slot::NEW, M::NEW), V::NEW);
+}
+
+/// More slots for an operation with the grade `G`.
+pub trait Mention<C, G> {
+    const NEW: Self;
+}
+
+impl<C, G: DeclaredIn<C, I>, I> Mention<C, G> for Slot<G, I> {
+    const NEW: Self = Self::NEW;
+}
+
+impl<C, G: DeclaredIn<C, I>, I, M: Mention<C, G>> Mention<C, G> for (Slot<G, I>, M) {
+    const NEW: Self = (Slot::NEW, M::NEW);
+}
+
+/// States that an operation is never performed.
+pub fn skipped<G>(_: Slot<G, Nowhere>) {}
+
+/// A grade whose labels are those of the contract `C` at the positions `I`.
+///
+/// The compiler infers `I` from the state before the operation, which counts the labels of the contract. This
+/// proves for a label with lifetimes that they are the same.
+pub trait DeclaredIn<C, I> {}
+
+/// An operation that is never performed can have any label.
+pub enum Nowhere {}
+
+impl<C, G> DeclaredIn<C, Nowhere> for G {}
+
+impl<C> DeclaredIn<C, ()> for () {}
+
+impl<C: Lists<L, I>, L: ?Sized, B, G: DeclaredIn<C, J>, I, J> DeclaredIn<C, (I, J)>
+    for (Occurs<L, B>, G)
+{
+}
+
+impl<C, G: DeclaredIn<C, I>, I> DeclaredIn<C, (I,)> for Optional<G> {}
+
+macro_rules! sequences {
+    ($($grade:ident)*) => {
+        $(
+            impl<C, G: DeclaredIn<C, I>, H: DeclaredIn<C, J>, I, J> DeclaredIn<C, (I, J)>
+                for $grade<G, H>
+            {
+            }
+        )*
+    };
+}
+
+sequences!(Then AndThen OrElse);
+
+/// A contract that has the label `L` at the position `I`, or does not have it at all.
+///
+/// Another label is no error yet, because the operation could be one that is never performed. No state counts
+/// a label at the position [`Undeclared`], so the check of any other operation fails and names the label.
+pub trait Lists<L: ?Sized, I> {}
+
+/// The label is not in the list.
+pub enum Undeclared {}
+
+impl<L: ?Sized> Lists<L, Undeclared> for () {}
+
+impl<L: ?Sized, B, T> Lists<L, Here> for (Occurs<L, B>, T) {}
+
+impl<L: ?Sized, H, T: Lists<L, I>, I> Lists<L, There<I>> for (H, T) {}
 
 /// A list of labels and their bounds.
 #[diagnostic::on_unimplemented(
@@ -129,40 +270,9 @@ impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
     type Start = (Tally<L, B, Times<0>, Times<0>>, G::Start);
 }
 
-/// A state that an operation with the grade `G` can follow.
+/// A grade that can be added to the state `S`, if its parts are executed like `M`.
 ///
 /// The compiler infers `I`, which lists where the labels of the operation are in the contract.
-pub trait After<G, M, I>: Sized {
-    type Output;
-
-    fn next(self) -> Self::Output;
-}
-
-impl<G, M> After<G, M, ()> for State<Unreachable> {
-    type Output = Self;
-
-    fn next(self) -> Self {
-        self
-    }
-}
-
-impl<G: Charge<(), M, I>, M, I> After<G, M, I> for State<()> {
-    type Output = State<G::Output>;
-
-    fn next(self) -> Self::Output {
-        State::NEW
-    }
-}
-
-impl<G: Charge<(H, T), M, I>, M, I, H, T> After<G, M, I> for State<(H, T)> {
-    type Output = State<G::Output>;
-
-    fn next(self) -> Self::Output {
-        State::NEW
-    }
-}
-
-/// A grade that can be added to the state `S`.
 #[diagnostic::on_unimplemented(
     message = "cannot establish the effect count: ungraded operation inside a graded function",
     label = "nothing is known about the effects of this operation",
@@ -175,8 +285,16 @@ pub trait Charge<S, M, I> {
     type Output;
 }
 
-impl<S, M> Charge<S, M, ()> for () {
-    type Output = S;
+impl<G, M> Charge<Unreachable, M, Nowhere> for G {
+    type Output = Unreachable;
+}
+
+impl<M> Charge<(), M, ()> for () {
+    type Output = ();
+}
+
+impl<H, T, M> Charge<(H, T), M, ()> for () {
+    type Output = (H, T);
 }
 
 impl<S, M, I, J, L, B, G> Charge<S, M, (I, J)> for (Occurs<L, B>, G)
@@ -191,6 +309,7 @@ where
 
 impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for Then<G, H>
 where
+    S: Reachable,
     M: Skip,
     G: Charge<S, M::Part, I>,
     H: Charge<G::Output, M::Part, J>,
@@ -198,8 +317,9 @@ where
     type Output = H::Output;
 }
 
-impl<S, M, I, G> Charge<S, M, I> for Optional<G>
+impl<S, M, I, G> Charge<S, M, (I,)> for Optional<G>
 where
+    S: Reachable,
     M: Skip,
     G: Charge<S, M::Output, I>,
 {
@@ -382,7 +502,7 @@ where
 /// operation that is not allowed, which leads to further messages.
 pub trait Allows<G, I> {}
 
-impl<G> Allows<G, ()> for Unreachable {}
+impl<G, I> Allows<G, I> for Unreachable {}
 
 impl<G: Respects<(), I>, I> Allows<G, I> for () {}
 
@@ -404,7 +524,7 @@ where
 
 impl<S, I, J, G: Respects<S, I>, H: Respects<S, J>> Respects<S, (I, J)> for Then<G, H> {}
 
-impl<S, I, G: Respects<S, I>> Respects<S, I> for Optional<G> {}
+impl<S, I, G: Respects<S, I>> Respects<S, (I,)> for Optional<G> {}
 
 /// A state that counts the label `L` at the position `I`.
 pub trait Find<L: ?Sized, I> {
@@ -527,13 +647,53 @@ impl<L: ?Sized, B, Min, Max> Fulfills<L, B, Min, Max> for Equal {}
 /// There is no need to implement this trait.
 pub trait Satisfies<G, I> {}
 
-impl<C, G, I> Satisfies<G, I> for Effect<C>
+impl<C, G, I, D> Satisfies<G, I> for Effect<C>
 where
     C: Planned,
     G: Contract,
-    C::Grade: Divide<G::Start, I>,
-    G::Outcomes: Accepts<<C::Grade as Divide<G::Start, I>>::Output>,
+    C::Grade: Known<Grade = D>,
+    D: Divide<G::Start, I>,
+    G::Outcomes: Accepts<D::Output>,
 {
+}
+
+/// A grade that says anything about the effects of an operation.
+///
+/// Any grade can be added to [`Unreachable`]. While the contract is not known, the compiler would take that for
+/// the only way to add an unknown grade, and report that the function is never executed.
+#[diagnostic::on_unimplemented(
+    message = "cannot establish the effect count: ungraded operation inside a graded function",
+    label = "nothing is known about the effects of this operation",
+    note = "an effect has a grade if its function has `#[effects(...)]`, or if its signature states \
+            a `Grade`",
+    note = "a service method has a grade if the declaration of the service has `#[emits(...)]`",
+    note = "`efekt::untracked(future)` states that a future performs no tracked effects"
+)]
+pub trait Known {
+    type Grade;
+}
+
+impl<L: ?Sized, B, G> Known for (Occurs<L, B>, G) {
+    type Grade = Self;
+}
+
+macro_rules! known {
+    ($([$($parameter:ident)*] $grade:ty),* $(,)?) => {
+        $(
+            impl<$($parameter),*> Known for $grade {
+                type Grade = Self;
+            }
+        )*
+    };
+}
+
+known! {
+    [] (),
+    [G] Optional<G>,
+    [G H] Then<G, H>,
+    [G H] AndThen<G, H>,
+    [G H] OrElse<G, H>,
+    [A G] Depends<A, G>,
 }
 
 /// The result of a macro whose expansion `#[effect]` cannot see.

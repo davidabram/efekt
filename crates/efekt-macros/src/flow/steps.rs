@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use proc_macro2::Ident;
+use proc_macro2::{Ident, TokenStream};
+use quote::{ToTokens, quote};
 use syn::Attribute;
 
 use super::Place;
@@ -141,6 +142,35 @@ pub struct Loop {
     pub body: Steps,
     /// All `#[cfg]` attributes that apply here.
     pub conditions: Vec<Attribute>,
+}
+
+impl Loop {
+    /// Whether each iteration performs the same operations, one after the other, and nothing else.
+    pub fn only_performs(&self) -> bool {
+        let is_simple = match &self.head {
+            Head::For(_) => true,
+            Head::While(condition) => condition.is_unknown(),
+            Head::Loop => false,
+        };
+        let is_operation = |Step { conditions, kind }: &Step| {
+            conditions.is_empty()
+                && match kind {
+                    Kind::Perform { .. } => true,
+                    Kind::Loop(iteration) => iteration.only_performs(),
+                    _ => false,
+                }
+        };
+        is_simple && self.body.iter().all(is_operation)
+    }
+
+    /// The slot with the number of iterations.
+    pub fn count(&self) -> TokenStream {
+        if let Head::For(Some(count)) = &self.head {
+            count.to_token_stream()
+        } else {
+            quote!(::efekt::__private::UNKNOWN)
+        }
+    }
 }
 
 /// What decides whether another iteration follows.

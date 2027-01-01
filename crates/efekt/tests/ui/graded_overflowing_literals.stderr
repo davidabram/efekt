@@ -19,7 +19,7 @@ help: the following other types implement trait `grade::iteration::Fits<T>`
 note: required by a bound in `efekt::__private::counted`
   --> src/grade/iteration.rs
    |
-   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
    |                         ^^^^^^^^^^^^ required by this bound in `counted`
    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -44,7 +44,7 @@ help: the following other types implement trait `grade::iteration::Fits<T>`
 note: required by a bound in `efekt::__private::counted`
   --> src/grade/iteration.rs
    |
-   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
    |                         ^^^^^^^^^^^^ required by this bound in `counted`
    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -69,6 +69,6 @@ help: the following other types implement trait `grade::iteration::Fits<T>`
 note: required by a bound in `efekt::__private::counted`
   --> src/grade/iteration.rs
    |
-   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+   | pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
    |                         ^^^^^^^^^^^^ required by this bound in `counted`
    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)

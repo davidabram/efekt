@@ -132,7 +132,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: `u64` is not a future

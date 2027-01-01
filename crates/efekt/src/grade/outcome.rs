@@ -1,84 +1,52 @@
 //! What differs between an effect that succeeds and one that fails.
 
+use core::marker::PhantomData;
+
 use super::count::{Compare, Equal, Less, Ordering};
 use super::flow::{
-    Allows, CanEnd, Charge, Either, Failed, Once, Respects, Skippable, Slot, State, Succeeded,
-    Tally, Unreachable, WithinBudget,
+    Allows, CanEnd, Charge, Either, Failed, Nowhere, Once, Reachable, Respects, Skippable, State,
+    Succeeded, Tally, Unreachable, WithinBudget,
 };
 use super::{AndThen, Bound, Different, Occurs, Optional, OrElse, Same, Then};
 
 /// The states after an operation, if it succeeds and if it fails.
 #[must_use]
-pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+pub fn outcomes<S, G, I>(
+    _: PhantomData<S>,
+    _: PhantomData<fn() -> (G, I)>,
+) -> <G::Output as Pair>::States
 where
-    State<S>: Split<G, I>,
+    G: Divide<S, I>,
+    G::Output: Pair,
 {
-    state.split()
+    G::Output::NEW
 }
 
 /// Like [`outcomes`], and requires that the labels of the operation have not occurred more often than the
 /// contract allows, whatever the outcome is.
 ///
-/// This is faster to check than separate calls, because the compiler has to find the labels only once.
+/// This is faster to check than separate calls.
 #[must_use]
-pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+pub fn attempt<S, G, I>(
+    _: PhantomData<S>,
+    _: PhantomData<fn() -> (G, I)>,
+) -> <G::Output as Pair>::States
 where
-    State<S>: Split<G, I>,
-    <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
+    G: Divide<S, I>,
+    G::Output: Pair + BothAllow<G, I>,
 {
-    state.split()
+    G::Output::NEW
 }
 
 /// Requires that the counts are those that the contract promises for a success.
-pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
 
 /// Requires that the counts are those that the contract promises for an error.
-pub fn can_fail<S: CanFail>(_: &State<S>) {}
-
-/// A state that an operation with the grade `G` can follow, with a state for each of its outcomes.
-///
-/// The compiler infers `I`, which lists where the labels of the operation are in the contract.
-pub trait Split<G, I> {
-    /// A pair of states. A single type is faster to infer than one for each outcome.
-    type Output;
-
-    fn split(&self) -> Self::Output;
-}
-
-impl<G> Split<G, ()> for State<Unreachable> {
-    type Output = (Self, Self);
-
-    fn split(&self) -> Self::Output {
-        (Self::NEW, Self::NEW)
-    }
-}
-
-impl<G, I> Split<G, I> for State<()>
-where
-    G: Divide<(), I>,
-    G::Output: Pair,
-{
-    type Output = <G::Output as Pair>::States;
-
-    fn split(&self) -> Self::Output {
-        G::Output::NEW
-    }
-}
-
-impl<G, I, H, T> Split<G, I> for State<(H, T)>
-where
-    G: Divide<(H, T), I>,
-    G::Output: Pair,
-{
-    type Output = <G::Output as Pair>::States;
-
-    fn split(&self) -> Self::Output {
-        G::Output::NEW
-    }
-}
+pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
 
 /// What the states of a success and an error are about.
 pub trait Pair {
+    /// A single type is faster to infer than one for each outcome.
     type States;
 
     const NEW: Self::States;
@@ -91,6 +59,8 @@ impl<Success, Failure> Pair for (Success, Failure) {
 }
 
 /// A grade that can be added to the state `S`, with a state for each outcome.
+///
+/// The compiler infers `I`, which lists where the labels of the operation are in the contract.
 ///
 /// The implementations pass types on as associated types. Parameters that the compiler infers would
 /// lead to further messages if an operation has no grade or an effect is not declared.
@@ -107,17 +77,25 @@ pub trait Divide<S, I> {
     type Output;
 }
 
-impl<S> Divide<S, ()> for () {
-    type Output = (S, S);
+impl<G> Divide<Unreachable, Nowhere> for G {
+    type Output = (Unreachable, Unreachable);
 }
 
-impl<S, I, L, B, G> Divide<S, I> for (Occurs<L, B>, G)
+impl Divide<(), ()> for () {
+    type Output = ((), ());
+}
+
+impl<H, T> Divide<(H, T), ()> for () {
+    type Output = ((H, T), (H, T));
+}
+
+impl<S, I, J, L, B, G> Divide<S, (I, J)> for (Occurs<L, B>, G)
 where
     L: ?Sized,
     Self: Dependent,
-    <Self as Dependent>::Outcomes: Attempt<Self, S, I>,
+    <Self as Dependent>::Outcomes: Attempt<Self, S, (I, J)>,
 {
-    type Output = <<Self as Dependent>::Outcomes as Attempt<Self, S, I>>::Output;
+    type Output = <<Self as Dependent>::Outcomes as Attempt<Self, S, (I, J)>>::Output;
 }
 
 /// How the grade `G` is added to the state `S` for each outcome.
@@ -146,29 +124,32 @@ where
 /// A pair of states whose contract allows what the operation with the grade `G` has added to them.
 pub trait BothAllow<G, I> {}
 
-impl<G, I, Success, Failure> BothAllow<G, I> for (State<Success>, State<Failure>)
+impl<G, I, Success, Failure> BothAllow<G, I> for (Success, Failure)
 where
     Success: Allows<G, I>,
     Failure: Allows<G, I>,
 {
 }
 
-impl<S, I, G, H> Divide<S, I> for Then<G, H>
+impl<S, I, J, G, H> Divide<S, (I, J)> for Then<G, H>
 where
-    Same: Attempt<Self, S, I>,
+    S: Reachable,
+    Same: Attempt<Self, S, (I, J)>,
 {
-    type Output = <Same as Attempt<Self, S, I>>::Output;
+    type Output = <Same as Attempt<Self, S, (I, J)>>::Output;
 }
 
-impl<S, I, G> Divide<S, I> for Optional<G>
+impl<S, I, G> Divide<S, (I,)> for Optional<G>
 where
-    Same: Attempt<Self, S, I>,
+    S: Reachable,
+    Same: Attempt<Self, S, (I,)>,
 {
-    type Output = <Same as Attempt<Self, S, I>>::Output;
+    type Output = <Same as Attempt<Self, S, (I,)>>::Output;
 }
 
 impl<S, I, J, G, H> Divide<S, (I, J)> for AndThen<G, H>
 where
+    S: Reachable,
     G: Divide<S, I>,
     G::Output: Continue<Succeeded, H, J>,
 {
@@ -177,6 +158,7 @@ where
 
 impl<S, I, J, G, H> Divide<S, (I, J)> for OrElse<G, H>
 where
+    S: Reachable,
     G: Divide<S, I>,
     G::Output: Continue<Failed, H, J>,
 {
@@ -244,18 +226,20 @@ impl<S, Success, Failure> Combine<S, (Success, Failure)> for Failed {
     type Output = Failure;
 }
 
-impl<S, M, I, G, H> Charge<S, M, I> for AndThen<G, H>
+impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for AndThen<G, H>
 where
-    Self: Divide<S, I>,
-    M: Combine<S, <Self as Divide<S, I>>::Output>,
+    S: Reachable,
+    Self: Divide<S, (I, J)>,
+    M: Combine<S, <Self as Divide<S, (I, J)>>::Output>,
 {
     type Output = M::Output;
 }
 
-impl<S, M, I, G, H> Charge<S, M, I> for OrElse<G, H>
+impl<S, M, I, J, G, H> Charge<S, M, (I, J)> for OrElse<G, H>
 where
-    Self: Divide<S, I>,
-    M: Combine<S, <Self as Divide<S, I>>::Output>,
+    S: Reachable,
+    Self: Divide<S, (I, J)>,
+    M: Combine<S, <Self as Divide<S, (I, J)>>::Output>,
 {
     type Output = M::Output;
 }

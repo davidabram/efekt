@@ -1,7 +1,7 @@
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, parse_quote_spanned};
+use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, parse_quote, parse_quote_spanned};
 
 use crate::invocation;
 
@@ -11,11 +11,20 @@ use crate::invocation;
 /// within the body remain as they are, because they would otherwise borrow the environment without
 /// saying so. A macro does not tell how it uses its arguments, so only the arguments of well-known
 /// macros are considered.
-pub fn share_environment(body: &mut Block, environment: &TokenStream) {
-    ShareEnvironment(environment).visit_block_mut(body);
+///
+/// In a graded function, every operation is already the argument of a call that only lacks the environment.
+pub fn share_environment(body: &mut Block, environment: &TokenStream, is_graded: bool) {
+    let mut share = ShareEnvironment {
+        environment,
+        is_graded,
+    };
+    share.visit_block_mut(body);
 }
 
-struct ShareEnvironment<'a>(&'a TokenStream);
+struct ShareEnvironment<'a> {
+    environment: &'a TokenStream,
+    is_graded: bool,
+}
 
 impl VisitMut for ShareEnvironment<'_> {
     fn visit_expr_mut(&mut self, expression: &mut Expr) {
@@ -26,7 +35,13 @@ impl VisitMut for ShareEnvironment<'_> {
 
     fn visit_expr_await_mut(&mut self, expression: &mut ExprAwait) {
         visit_mut::visit_expr_await_mut(self, expression);
-        let environment = self.0;
+        let environment = self.environment;
+        if self.is_graded
+            && let Expr::Call(call) = &mut *expression.base
+        {
+            call.args.insert(1, parse_quote!(#environment));
+            return;
+        }
         let mut operation = &*expression.base;
         while let Expr::Paren(ExprParen { attrs, expr, .. }) = operation
             && attrs.is_empty()
@@ -66,7 +81,7 @@ mod tests {
 
     fn shared(body: &TokenStream) -> String {
         let mut body = syn::parse2(quote!({ #body })).unwrap();
-        share_environment(&mut body, &quote!(environment));
+        share_environment(&mut body, &quote!(environment), false);
         compact(body)
     }
 

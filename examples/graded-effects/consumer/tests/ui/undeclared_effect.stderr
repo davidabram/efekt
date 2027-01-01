@@ -4,7 +4,7 @@ error[E0277]: undeclared effect: `Network` is not part of the contract of this f
 11 |     application::activate_user(id).await?;
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Network`
    |
-   = help: the trait `grade::flow::Record<Network, Times<0>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<Network, Times<0>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Network` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs
@@ -22,13 +22,5 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ())` to implement `grade::flow::Record<Network, Times<0>, Times<1>, grade::flow::There<_>>`
-   = note: required for `(Occurs<Network, AtMost<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<1>, Times<2>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<1>>, (grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ()))), grade::flow::Once, (grade::flow::There<grade::flow::There<grade::flow::There<_>>>, ())>`
-   = note: required for `grade::flow::State<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<0>>, (grade::flow::Tally<Email, Unlimited, Times<0>, Times<0>>, ())))>` to implement `grade::outcome::Split<(Occurs<effect_labels::Read, Between<Times<1>, Times<2>>>, (Occurs<effect_labels::Write, AtMost<Times<1>>>, (Occurs<Email, AtMost<Times<1>>>, (Occurs<Network, AtMost<Times<1>>>, ())))), (grade::flow::Here, (grade::flow::There<grade::flow::Here>, (grade::flow::There<grade::flow::There<grade::flow::Here>>, (grade::flow::There<grade::flow::There<grade::flow::There<_>>>, ()))))>`
-note: required by a bound in `efekt::__private::attempt`
-  --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
-   |
-   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
-   | where
-   |     State<S>: Split<G, I>,
-   |               ^^^^^^^^^^^ required by this bound in `attempt`
+   = note: required for `(grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ())` to implement `grade::flow::Record<Network, Times<0>, Times<1>, grade::flow::There<grade::flow::Undeclared>>`
+   = note: required for `(Occurs<Network, AtMost<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<effect_labels::Read, Unlimited, Times<1>, Times<2>>, (grade::flow::Tally<effect_labels::Write, Unlimited, Times<0>, Times<1>>, (grade::flow::Tally<Email, Unlimited, Times<0>, Times<1>>, ()))), grade::flow::Once, (grade::flow::There<grade::flow::There<grade::flow::There<grade::flow::Undeclared>>>, ())>`

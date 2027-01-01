@@ -230,13 +230,14 @@ pub mod __private {
     pub use crate::accessor::{DiffersFrom, Named, Without};
     pub use crate::computation::Checked;
     pub use crate::effect::{graded, suspended};
-    pub use crate::grade::arguments::{Length, Unmeasured, called, callee};
+    pub use crate::grade::arguments::{Length, Unmeasured, called};
     pub use crate::grade::flow::{
-        Contained, Slot, after, arrive, begin, can_end, either, leave, plus, start, unreachable,
-        within_budget,
+        Contained, Slot, after, arrive, begin, can_end, either, impossible, leave, link, link_more,
+        plus, skipped, spend, unreachable, within_budget,
     };
     pub use crate::grade::iteration::{
-        Again, Counted, Never, UNKNOWN, completed, counted, digit, fresh, iterated, within,
+        Again, Counted, Never, UNKNOWN, after_each, counted, digit, fresh, iterated, repeat,
+        spend_each,
     };
     pub use crate::grade::outcome::{attempt, can_fail, can_succeed, outcomes};
     pub use crate::outcome::Outcome;

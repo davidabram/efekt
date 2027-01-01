@@ -10,12 +10,16 @@
 use proc_macro2::{Ident, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::punctuated::Punctuated;
+use syn::token::Paren;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    Error, ExprCall, FnArg, GenericParam, Lifetime, LifetimeParam, ParenthesizedGenericArguments,
-    Pat, PatIdent, PatType, Signature, Type, TypeFnPtr, TypeImplTrait, TypeReference,
+    Error, Expr, ExprTuple, FnArg, GenericParam, Lifetime, LifetimeParam,
+    ParenthesizedGenericArguments, Pat, PatIdent, PatType, Path, Signature, Type, TypeFnPtr,
+    TypeImplTrait, TypeReference,
 };
 
+use crate::flow::{generated_call, named, private};
 use crate::grade::Grade;
 use crate::{capture, names, number};
 
@@ -136,35 +140,32 @@ impl Symbols {
         quote!(#(enum #types {})*)
     }
 
-    /// Declares a variable for each length, and a slot for the contract in terms of them.
-    pub fn declarations(&self, contract: &Grade) -> TokenStream {
-        let variables = self.names().map(length);
+    /// The contract in terms of the types for the lengths.
+    pub fn contract(&self, contract: &Grade) -> TokenStream {
+        contract.to_type(&self.symbols())
+    }
+
+    /// The variables for the lengths, and their types.
+    pub fn lengths(&self) -> Vec<(Ident, TokenStream)> {
+        let symbols = self.symbols();
+        let lengths = self.names().map(|name| {
+            let factor = |other: &Ident| u64::from(is_same(other, name));
+            let terms = number::terms(&symbols, factor, Span::call_site());
+            (length(name), quote!(::efekt::__private::Length<#terms>))
+        });
+        lengths.collect()
+    }
+
+    fn symbols(&self) -> Vec<(Ident, TokenStream)> {
         let symbols = self
             .names()
             .map(|name| (name.clone(), symbol(name).into_token_stream()));
-        let symbols: Vec<_> = symbols.collect();
-        let lengths = self.names().map(|name| {
-            let factor = |other: &Ident| u64::from(is_same(other, name));
-            let length = number::terms(&symbols, factor, Span::call_site());
-            quote!(::efekt::__private::Length::<#length>::NEW)
-        });
-        let slot = slot();
-        let contract = contract.to_type(&symbols);
-        quote! {
-            let (#(#variables,)* #slot) =
-                (#(#lengths,)* ::efekt::__private::Slot::<#contract>::NEW);
-        }
-    }
-
-    /// The state in which the function begins.
-    pub fn start() -> TokenStream {
-        let slot = slot();
-        quote!(::efekt::__private::begin(&#slot))
+        symbols.collect()
     }
 }
 
 /// The variable that stands for the contract.
-fn slot() -> Ident {
+pub fn contract() -> Ident {
     names::variable("contract", Span::call_site())
 }
 
@@ -317,31 +318,33 @@ impl VisitMut for NameLifetimes {
 
 /// Calls a function of `efekt` that tells the slot of a call what it means for the arguments.
 ///
-/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known. The
-/// slot `callee` is for the function, and `slot` for its grade.
+/// `lengths` are the variables that stand for the lengths of the arguments, as far as they are known.
+/// `callee` is the variable that contains the function.
 pub fn call(
-    call: &ExprCall,
+    call: Expr,
     lengths: &[Option<Ident>],
     callee: &Ident,
     slot: &Ident,
     span: Span,
-) -> TokenStream {
+) -> Expr {
+    let pair = |elems| {
+        Expr::Tuple(ExprTuple {
+            attrs: Vec::new(),
+            paren_token: Paren(span),
+            elems,
+        })
+    };
     let types = lengths.iter().map(|_| quote!(_));
-    let lengths = lengths.iter().rfold(quote!(()), |rest, length| {
-        let length = length.as_ref().map_or_else(
-            || quote_spanned!(span=> ::efekt::__private::Unmeasured),
-            ToTokens::to_token_stream,
-        );
-        quote!((#length, #rest))
-    });
-    let ExprCall { func, args, .. } = call;
-    let function = quote_spanned!(span=> ::efekt::__private::callee(#func, #callee));
-    let mut operation = function;
-    call.paren_token
-        .surround(&mut operation, |tokens| args.to_tokens(tokens));
-    quote_spanned! {span=>
-        ::efekt::__private::called::<_, (#(#types,)*), _, _>(#callee, #operation, #lengths, #slot)
-    }
+    let generics = quote_spanned!(span=> _, (#(#types,)*), _, _, _, _);
+    let lengths = lengths
+        .iter()
+        .rfold(pair(Punctuated::new()), |rest, length| {
+            let length = length.clone();
+            let length = length.map_or_else(|| private("Unmeasured", None, span), Path::from);
+            pair(Punctuated::from_iter([named(length), rest]))
+        });
+    let arguments = [call, named(callee.clone()), lengths, named(slot.clone())];
+    generated_call("called", Some(generics), arguments, span)
 }
 
 #[cfg(test)]

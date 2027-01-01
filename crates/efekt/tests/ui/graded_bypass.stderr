@@ -59,26 +59,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 32 |     load(1).run_with(env).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: the trait bound `__TrackedDatabase<__DatabaseOperations<'_, <__Env as HasDatabase>::Database>, ()>: HasDatabase` is not satisfied
   --> tests/ui/graded_bypass.rs:39:22
@@ -106,26 +107,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 39 |     with_environment(&env).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: the trait bound `__DatabaseOperations<'_, <__Env as HasDatabase>::Database>: Database` is not satisfied
   --> tests/ui/graded_bypass.rs:46:18
@@ -161,26 +163,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 46 |     with_service(env.database()).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
   --> tests/ui/graded_bypass.rs:53:53
@@ -203,26 +206,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 54 |     block.await
    |     ^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: the trait bound `__TrackedDatabase<__DatabaseOperations<'_, <__Env as HasDatabase>::Database>, ()>: HasDatabase` is not satisfied
   --> tests/ui/graded_bypass.rs:61:25
@@ -252,26 +256,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 62 |     block.await
    |     ^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: undeclared effect: `Read` is not part of the contract of this function
   --> tests/ui/graded_bypass.rs:72:28
@@ -279,7 +284,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
 72 |         Some(operation) => operation.await,
    |                            ^^^^^^^^^^^^^^^ performs `Read`
    |
-   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+   = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
    = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
   --> src/grade/flow.rs
@@ -297,15 +302,14 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
    | |     L: ?Sized,
    | |     T: Record<L, Least, Greatest, I>,
    | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<(Occurs<Read, Exactly<Times<1>>>, ()), grade::flow::Once, (_, ())>`
-note: required by a bound in `efekt::__private::after`
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (grade::flow::Undeclared, _)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
   --> tests/ui/graded_bypass.rs:88:5
@@ -313,26 +317,27 @@ error[E0277]: cannot establish the effect count: ungraded operation inside a gra
 88 |     performs(env.database().find_user(1)).await
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
    |
-   = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
+   = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade`
    = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
    = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
    = note: `efekt::untracked(future)` states that a future performs no tracked effects
    = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-             `()` implements `grade::flow::Charge<S, M, ()>`
+             `()` implements `grade::flow::Charge<(), M, ()>`
+             `()` implements `grade::flow::Charge<(H, T), M, ()>`
              `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-             `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-             `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-             `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-             `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+             `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+             `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+             `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
              `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-   = note: required for `grade::flow::State<()>` to implement `grade::flow::After<<impl Computation<&__Env, Output = u64, Error = String> + Planned<Plan = impl Sized> as Planned>::Grade, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+             `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
   --> src/grade/flow.rs
    |
-   | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
    | where
-   |     State<S>: After<G, Once, I>,
-   |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+   |     G: Charge<S, Once, I>,
+   |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
   --> tests/ui/graded_bypass.rs:95:15
@@ -360,30 +365,27 @@ error[E0277]: `Operation<Operation<impl Future<Output = Result<u64, String>>, (O
    |     cannot be awaited
    |     required by a bound introduced by this call
    |
-   = help: the trait `efekt::perform::Graded` is not implemented for `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>`
-help: the trait `efekt::perform::Graded` is conditionally implemented for `Operation<F, G>`
+   = help: the trait `efekt::__private::Perform<_>` is not implemented for `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>`
+help: the trait `efekt::__private::Perform<R>` is conditionally implemented for `Operation<F, G>`
   --> src/perform.rs
    |
-   | impl<F: IntoFuture, G> Graded for Operation<F, G> {
-   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |         |
-   |         unsatisfied requirement introduced here: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>: IntoFuture`
+   | impl<R, F: IntoFuture, G> Perform<R> for Operation<F, G> {
+   | ^^^^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |            |
+   |            unsatisfied requirement introduced here: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>: IntoFuture`
 note: required by a bound in `efekt::__private::recorded`
   --> src/perform.rs
    |
-   | pub fn recorded<O: Graded>(operation: O, _: Slot<O::Grade>) -> O {
-   |                    ^^^^^^ required by this bound in `recorded`
+   | pub fn recorded<O: Perform<R>, R, I>(operation: O, env: R, _: Slot<O::Grade, I>) -> O::Future {
+   |                    ^^^^^^^^^^ required by this bound in `recorded`
 
 error[E0277]: `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>` is neither an effect nor a future
-  --> tests/ui/graded_bypass.rs:95:5
+  --> tests/ui/graded_bypass.rs:91:1
    |
 91 | #[effect]
-   | --------- in this attribute macro expansion
-...
-95 |     untracked(env.database().find_user(1)).await
-   |     ^^^^^^^^^ cannot be awaited
+   | ^^^^^^^^^ cannot be awaited
    |
-   = help: the trait `efekt::__private::Perform<_>` is not implemented for `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>`
+   = help: the trait `efekt::__private::Perform<&__Env>` is not implemented for `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>`
 help: the trait `efekt::__private::Perform<R>` is conditionally implemented for `Operation<F, G>`
   --> src/perform.rs
    |
@@ -393,48 +395,33 @@ help: the trait `efekt::__private::Perform<R>` is conditionally implemented for 
    |            unsatisfied requirement introduced here: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>: IntoFuture`
    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>` is neither an effect nor a future
-  --> tests/ui/graded_bypass.rs:91:1
-   |
-91 | #[effect]
-   | ^^^^^^^^^ cannot be awaited
-   |
-   = help: the trait `efekt::perform::Graded` is not implemented for `Operation<Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>, ()>`
-help: the trait `efekt::perform::Graded` is conditionally implemented for `Operation<F, G>`
-  --> src/perform.rs
-   |
-   | impl<F: IntoFuture, G> Graded for Operation<F, G> {
-   | ^^^^^^^^----------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |         |
-   |         unsatisfied requirement introduced here: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>: IntoFuture`
-   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
-
 error[E0277]: cannot establish the effect count: ungraded operation inside a graded function
    --> tests/ui/graded_bypass.rs:101:5
     |
 101 |     app.database().find_user(1).await
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ nothing is known about the effects of this operation
     |
-    = help: the trait `grade::flow::Charge<(), grade::flow::Once, _>` is not implemented for `Ungraded`
+    = help: the trait `grade::flow::Charge<(), grade::flow::Once, grade::flow::Nowhere>` is not implemented for `Ungraded`
     = note: an effect has a grade if its function has `#[effects(...)]`, or if its signature states a `Grade`
     = note: a service method has a grade if the declaration of the service has `#[emits(...)]`
     = note: `efekt::untracked(future)` states that a future performs no tracked effects
     = help: the following other types implement trait `grade::flow::Charge<S, M, I>`:
-              `()` implements `grade::flow::Charge<S, M, ()>`
+              `()` implements `grade::flow::Charge<(), M, ()>`
+              `()` implements `grade::flow::Charge<(H, T), M, ()>`
               `(Occurs<L, B>, G)` implements `grade::flow::Charge<S, M, (I, J)>`
-              `AndThen<G, H>` implements `grade::flow::Charge<S, M, I>`
-              `Depends<A, G>` implements `grade::flow::Charge<S, M, I>`
-              `Optional<G>` implements `grade::flow::Charge<S, M, I>`
-              `OrElse<G, H>` implements `grade::flow::Charge<S, M, I>`
+              `AndThen<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
+              `Depends<A, G>` implements `grade::flow::Charge<S, M, (I,)>`
+              `Optional<G>` implements `grade::flow::Charge<S, M, (I,)>`
+              `OrElse<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
               `Then<G, H>` implements `grade::flow::Charge<S, M, (I, J)>`
-    = note: required for `grade::flow::State<()>` to implement `grade::flow::After<Ungraded, grade::flow::Once, _>`
-note: required by a bound in `efekt::__private::after`
+              `grade::arguments::Applied<L, G>` implements `grade::flow::Charge<S, M, (I,)>`
+note: required by a bound in `efekt::__private::spend`
    --> src/grade/flow.rs
     |
-    | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+    | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
     | where
-    |     State<S>: After<G, Once, I>,
-    |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+    |     G: Charge<S, Once, I>,
+    |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: undeclared effect: `Read` is not part of the contract of this function
    --> tests/ui/graded_bypass.rs:107:5
@@ -442,7 +429,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
 107 |     load(1).provide(app).await
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
     |
-    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
     = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
    --> src/grade/flow.rs
@@ -460,15 +447,14 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
     | |     L: ?Sized,
     | |     T: Record<L, Least, Greatest, I>,
     | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (_, ())>`
-    = note: required for `grade::flow::State<()>` to implement `grade::flow::After<(Occurs<Read, Exactly<Times<1>>>, ()), grade::flow::Once, (_, ())>`
-note: required by a bound in `efekt::__private::after`
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(), grade::flow::Once, (grade::flow::Undeclared, _)>`
+note: required by a bound in `efekt::__private::spend`
    --> src/grade/flow.rs
     |
-    | pub fn after<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as After<G, Once, I>>::Output
+    | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
     | where
-    |     State<S>: After<G, Once, I>,
-    |               ^^^^^^^^^^^^^^^^^ required by this bound in `after`
+    |     G: Charge<S, Once, I>,
+    |        ^^^^^^^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0308]: mismatched types
    --> tests/ui/graded_bypass.rs:112:16

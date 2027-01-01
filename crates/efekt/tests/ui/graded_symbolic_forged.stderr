@@ -22,7 +22,7 @@ help: the following other types implement trait `efekt::__private::Checked`
 note: required by a bound in `efekt::__private::called`
   --> src/grade/arguments.rs
    |
-   | pub fn called<F, A, O, L>(
+   | pub fn called<F, A, O, R, L, I>(
 ...
    |     O::Grade: Apply<A, L, O>,
    |               ^^^^^^^^^^^^^^ required by this bound in `called`
@@ -72,7 +72,7 @@ help: the following other types implement trait `efekt::__private::Checked`
 note: required by a bound in `efekt::__private::called`
   --> src/grade/arguments.rs
    |
-   | pub fn called<F, A, O, L>(
+   | pub fn called<F, A, O, R, L, I>(
 ...
    |     O::Grade: Apply<A, L, O>,
    |               ^^^^^^^^^^^^^^ required by this bound in `called`
@@ -122,7 +122,7 @@ help: the following other types implement trait `efekt::__private::Checked`
 note: required by a bound in `efekt::__private::called`
   --> src/grade/arguments.rs
    |
-   | pub fn called<F, A, O, L>(
+   | pub fn called<F, A, O, R, L, I>(
 ...
    |     O::Grade: Apply<A, L, O>,
    |               ^^^^^^^^^^^^^^ required by this bound in `called`
@@ -172,7 +172,7 @@ help: the following other types implement trait `efekt::__private::Checked`
 note: required by a bound in `efekt::__private::called`
    --> src/grade/arguments.rs
     |
-    | pub fn called<F, A, O, L>(
+    | pub fn called<F, A, O, R, L, I>(
 ...
     |     O::Grade: Apply<A, L, O>,
     |               ^^^^^^^^^^^^^^ required by this bound in `called`
@@ -214,7 +214,7 @@ help: the following other types implement trait `grade::flow::Contract`
 ...
     | impl<L: ?Sized, B: Bound, G: Contract> Contract for (Occurs<L, B>, G) {
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `(Occurs<L, B>, G)`
-    = note: required for `Effect<impl Computation<R, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = ()>>` to implement `grade::flow::Satisfies<Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>, ()>`
+    = note: required for `Effect<impl Computation<R, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = ()>>` to implement `grade::flow::Satisfies<Depends<(&[u64],), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>, _>`
 note: required by a bound in `Effect::<C>::check_grade`
    --> src/effect.rs
     |
@@ -234,20 +234,20 @@ error[E0277]: cannot tell which slices this effect is about
 123 |     call_exchanged(users, orders, read_first).await
     |     ^^^^^^^^^^^^^^ returns the effect of another function
     |
-    = help: the trait `grade::arguments::Parameters<(&'static [u64], &'static [u64])>` is not implemented for `(&'static [u64], &'static [u64], for<'__efekt_0, '__efekt_1> fn(&'__efekt_0 [u64], &'__efekt_1 [u64]) -> Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64], &'__efekt_1 [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked> {read_first::<_>})`
+    = help: the trait `grade::arguments::Parameters<(&'static [u64], &'static [u64])>` is not implemented for `(_, _, _)`
     = note: the contract of this effect depends on the arguments of the function with the parameters `(&'static [u64], &'static [u64])`; await a call of that function directly, as in `load_all(items).await`
 help: the trait `grade::arguments::Apply<A, L, O>` is conditionally implemented for `Depends<P, G>`
    --> src/grade/arguments.rs
     |
-    | impl<P, A: Parameters<P>, L, G: Measure<L>, O: Checked> Apply<A, L, O> for Depends<P, G> {
-    | ^^^^^^^^^^^-------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    | impl<P, A: Parameters<P>, L, G, O: Checked> Apply<A, L, O> for Depends<P, G> {
+    | ^^^^^^^^^^^-------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |            |
-    |            unsatisfied requirement introduced here: `(&'static [u64], &'static [u64], for<'__efekt_0, '__efekt_1> fn(&'__efekt_0 [u64], &'__efekt_1 [u64]) -> Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64], &'__efekt_1 [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked> {read_first::<_>}): grade::arguments::Parameters<(&'static [u64], &'static [u64])>`
-    = note: required for `Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&'static [u64], &'static [u64], for<'__efekt_0, '__efekt_1> fn(&'__efekt_0 [u64], &'__efekt_1 [u64]) -> Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64], &'__efekt_1 [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked> {read_first::<_>}), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked>>`
+    |            unsatisfied requirement introduced here: `(_, _, _): grade::arguments::Parameters<(&'static [u64], &'static [u64])>`
+    = note: required for `Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(_, _, _), _, Effect<impl Computation<_, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked>>`
 note: required by a bound in `efekt::__private::called`
    --> src/grade/arguments.rs
     |
-    | pub fn called<F, A, O, L>(
+    | pub fn called<F, A, O, R, L, I>(
 ...
     |     O::Grade: Apply<A, L, O>,
     |               ^^^^^^^^^^^^^^ required by this bound in `called`
@@ -264,8 +264,8 @@ error[E0277]: cannot tell which slices this effect is about
 help: the trait `grade::arguments::Apply<A, L, O>` is conditionally implemented for `Depends<P, G>`
    --> src/grade/arguments.rs
     |
-    | impl<P, A: Parameters<P>, L, G: Measure<L>, O: Checked> Apply<A, L, O> for Depends<P, G> {
-    | ^^^^^^^^^^^-------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    | impl<P, A: Parameters<P>, L, G, O: Checked> Apply<A, L, O> for Depends<P, G> {
+    | ^^^^^^^^^^^-------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     |            |
     |            unsatisfied requirement introduced here: `(&'static [u64], &'static [u64], for<'__efekt_0, '__efekt_1> fn(&'__efekt_0 [u64], &'__efekt_1 [u64]) -> Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64], &'__efekt_1 [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked> {read_first::<&__Env>}): grade::arguments::Parameters<(&'static [u64], &'static [u64])>`
     = note: required for `Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>` to implement `grade::arguments::Apply<(&'static [u64], &'static [u64], for<'__efekt_0, '__efekt_1> fn(&'__efekt_0 [u64], &'__efekt_1 [u64]) -> Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'__efekt_0 [u64], &'__efekt_1 [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked> {read_first::<&__Env>}), (efekt::__private::Length<Each<higher_order::users_len, Times<1>, Each<higher_order::orders_len, Times<0>>>>, (efekt::__private::Length<Each<higher_order::users_len, Times<0>, Each<higher_order::orders_len, Times<1>>>>, (efekt::__private::Unmeasured, ()))), Effect<impl Computation<&__Env, Output = (), Error = String> + Planned<Plan = impl Sized, Grade = Depends<(&'static [u64], &'static [u64]), (Occurs<Read, Exactly<Linear<Times<0>, Each<Argument<0>, Times<1>>>>>, ())>> + efekt::__private::Checked>>`

@@ -19,7 +19,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -43,7 +43,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -67,7 +67,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -91,7 +91,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -115,7 +115,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<6>>`, but occurs between `Times<4>` and `Times<6>`
@@ -139,7 +139,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<4>>`, but may occur `Times<6>`
@@ -164,7 +164,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: cannot follow the outcome of `&mut Result<u32, ()>`
@@ -246,7 +246,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -270,7 +270,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<8>>`, but occurs between `Times<5>` and `Times<8>`
@@ -294,7 +294,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -323,5 +323,5 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`

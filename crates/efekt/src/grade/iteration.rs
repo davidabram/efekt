@@ -3,6 +3,9 @@
 //! The effects of a single iteration are known when the loop begins, because `#[effect]` describes
 //! the body twice: first on its own, and then after all iterations that can precede it. So the
 //! compiler multiplies once, no matter how many iterations there are.
+//!
+//! If nothing can leave the loop or skip a part of its body, the order of the iterations does not matter.
+//! Then each operation in it counts as often as the loop runs, and there is no need to describe anything else.
 
 use core::marker::PhantomData;
 use core::ops::{Range, RangeInclusive};
@@ -11,9 +14,9 @@ use super::arguments::Length;
 use super::count::{
     Add, Compare, Equal, Increment, Less, Multiply, Ordering, Product, Repeat, Sum, Trim,
 };
-use super::flow::{Slot, State, Tally, Unreachable};
+use super::flow::{Allows, Charge, LinkedTo, Nowhere, Once, Record, State, Tally, Unreachable};
 use super::linear::PerElement;
-use super::{Times, WithoutLimit};
+use super::{AndThen, Bound, Occurs, Optional, OrElse, Then, Times, WithoutLimit};
 
 /// The body never runs.
 pub enum Never {}
@@ -28,13 +31,31 @@ pub struct Elements<U>(PhantomData<U>);
 /// The body runs any number of times.
 pub enum Unknown {}
 
+/// How often a loop runs its body, which the compiler infers from the iterator.
+pub struct Iterations<C>(PhantomData<fn() -> C>);
+
+impl<C> Iterations<C> {
+    const NEW: Self = Self(PhantomData);
+}
+
+impl<C> Clone for Iterations<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C> Copy for Iterations<C> {}
+
+impl<C, N, V: LinkedTo<C>> LinkedTo<C> for (Iterations<N>, V) {
+    const NEW: Self = (Iterations::NEW, V::NEW);
+}
+
 /// The number of iterations of a loop that states none.
-pub const UNKNOWN: Slot<Unknown> = Slot::NEW;
+pub const UNKNOWN: Iterations<Unknown> = Iterations::NEW;
 
 /// The state in which nothing has occurred yet, or `Unreachable` if this one is.
 #[must_use]
-pub fn fresh<S: Fresh>(state: &State<S>) -> State<S::Output> {
-    let _ = state;
+pub fn fresh<S: Fresh>(_: State<S>) -> State<S::Output> {
     State::NEW
 }
 
@@ -55,31 +76,88 @@ impl<L: ?Sized, B, Min, Max, T: Fresh> Fresh for (Tally<L, B, Min, Max>, T) {
     type Output = (Tally<L, B, Times<0>, Times<0>>, T::Output);
 }
 
-/// The state at the beginning of any iteration.
+/// The states at the beginning of any iteration, and after a `for` that nothing else has left.
 ///
-/// `before` is the state before the loop, and `iteration` what a single iteration does if another one
-/// can follow.
+/// The arguments are the state before the loop, what a single iteration does if another one can follow, and
+/// the number of iterations.
 #[must_use]
-pub fn within<S, D, C>(before: &State<S>, iteration: &State<D>, count: &Slot<C>) -> State<S::Within>
+pub fn repeat<S, D, C>(
+    _: State<S>,
+    _: State<D>,
+    _: Iterations<C>,
+) -> (State<S::Within>, State<S::Completed>)
 where
     S: Loop<D, C>,
 {
-    let _ = (before, iteration, count);
+    (State::NEW, State::NEW)
+}
+
+/// The state after an operation that a loop repeats.
+///
+/// `C` is the number of iterations, or a pair of those for a loop and another one in it.
+#[must_use]
+pub fn after_each<S, G, I, C>(
+    _: PhantomData<S>,
+    _: C,
+    _: PhantomData<fn() -> (G, I)>,
+) -> State<G::Output>
+where
+    G: Repeated<S, C, I>,
+{
     State::NEW
 }
 
-/// The state after a `for` that nothing else has left.
+/// Like [`after_each`], and requires that the labels of the operation have not occurred more often than the
+/// contract allows.
 #[must_use]
-pub fn completed<S, D, C>(
-    before: &State<S>,
-    iteration: &State<D>,
-    count: &Slot<C>,
-) -> State<S::Completed>
+pub fn spend_each<S, G, I, C>(
+    _: PhantomData<S>,
+    _: C,
+    _: PhantomData<fn() -> (G, I)>,
+) -> State<G::Output>
 where
-    S: Loop<D, C>,
+    G: Repeated<S, C, I>,
+    G::Output: Allows<G, I>,
 {
-    let _ = (before, iteration, count);
     State::NEW
+}
+
+/// A grade that can be added to the state `S` once for each of `C` iterations.
+///
+/// The compiler infers `I`, as for [`Charge`].
+#[diagnostic::on_unimplemented(
+    message = "cannot establish the effect count: ungraded operation inside a graded function",
+    label = "nothing is known about the effects of this operation",
+    note = "an effect has a grade if its function has `#[effects(...)]`, or if its signature states \
+            a `Grade`",
+    note = "a service method has a grade if the declaration of the service has `#[emits(...)]`",
+    note = "`efekt::untracked(future)` states that a future performs no tracked effects"
+)]
+pub trait Repeated<S, C, I> {
+    type Output;
+}
+
+impl<G, C> Repeated<Unreachable, C, Nowhere> for G {
+    type Output = Unreachable;
+}
+
+impl<C> Repeated<(), C, ()> for () {
+    type Output = ();
+}
+
+impl<H, T, C> Repeated<(H, T), C, ()> for () {
+    type Output = (H, T);
+}
+
+impl<S, C, I, J, L, B, G> Repeated<S, C, (I, J)> for (Occurs<L, B>, G)
+where
+    L: ?Sized,
+    B: Bound,
+    C: Total<B::Min, B::Max>,
+    S: Record<L, C::Least, C::Greatest, I>,
+    G: Repeated<S::Output, C, J>,
+{
+    type Output = G::Output;
 }
 
 /// A state in which a loop can begin whose iterations do `D`.
@@ -177,11 +255,14 @@ impl<L, B, Min, Max, S, Least, Greatest, T, C> Accumulate<(Tally<L, B, Least, Gr
 where
     L: ?Sized,
     S: Accumulate<T, C>,
-    C: Total<Least, Greatest>,
+    C: Total<Least, Greatest> + Previous<Greatest>,
     Min: Add<C::Least>,
-    Max: Add<C::Previous> + Add<C::Greatest>,
+    Max: Add<<C as Previous<Greatest>>::Output> + Add<C::Greatest>,
 {
-    type Within = (Tally<L, B, Min, Sum<Max, C::Previous>>, S::Within);
+    type Within = (
+        Tally<L, B, Min, Sum<Max, <C as Previous<Greatest>>::Output>>,
+        S::Within,
+    );
     type Completed = (
         Tally<L, B, Sum<Min, C::Least>, Sum<Max, C::Greatest>>,
         S::Completed,
@@ -192,35 +273,117 @@ where
 pub trait Total<Min, Max> {
     /// The least number in all iterations.
     type Least;
-    /// The greatest number in all iterations before the last one.
-    type Previous;
     /// The greatest number in all iterations.
     type Greatest;
 }
 
-impl<M, N, Min: Multiply<N>, Max: Multiply<M> + Multiply<N>> Total<Min, Max> for Again<M, N> {
+/// The greatest number in all iterations before the last one, each of which does at most `Max`.
+pub trait Previous<Max> {
+    type Output;
+}
+
+impl<Min, Max> Total<Min, Max> for Never {
+    type Least = Times<0>;
+    type Greatest = Times<0>;
+}
+
+impl<M, N, Min: Multiply<N>, Max: Multiply<N>> Total<Min, Max> for Again<M, N> {
     type Least = Product<Min, N>;
-    type Previous = Product<Max, M>;
     type Greatest = Product<Max, N>;
+}
+
+impl<M, N, Max: Multiply<M>> Previous<Max> for Again<M, N> {
+    type Output = Product<Max, M>;
 }
 
 impl<U, Min: PerElement<U>, Max: PerElement<U>> Total<Min, Max> for Elements<U> {
     type Least = Min::Least;
-    type Previous = Max::Previous;
     type Greatest = Max::Greatest;
+}
+
+impl<U, Max: PerElement<U>> Previous<Max> for Elements<U> {
+    type Output = Max::Previous;
 }
 
 impl<Min, Max: Repeat> Total<Min, Max> for Unknown {
     type Least = Times<0>;
-    type Previous = Max::Output;
     type Greatest = Max::Output;
+}
+
+impl<Max: Repeat> Previous<Max> for Unknown {
+    type Output = Max::Output;
+}
+
+impl<C: Total<Min, Max>, Min, Max> Total<Min, Max> for Iterations<C> {
+    type Least = C::Least;
+    type Greatest = C::Greatest;
+}
+
+/// A loop around another one.
+impl<Outer, Inner, Min, Max> Total<Min, Max> for (Outer, Inner)
+where
+    Inner: Total<Min, Max>,
+    Outer: Total<Inner::Least, Inner::Greatest>,
+{
+    type Least = Outer::Least;
+    type Greatest = Outer::Greatest;
+}
+
+/// A list of labels to which `C` iterations can be added that each do `D`, if nothing leaves the loop.
+pub trait Complete<D, C> {
+    type Completed;
+}
+
+impl<C> Complete<(), C> for () {
+    type Completed = Self;
+}
+
+impl<L, B, Min, Max, S, Least, Greatest, T, C> Complete<(Tally<L, B, Least, Greatest>, T), C>
+    for (Tally<L, B, Min, Max>, S)
+where
+    L: ?Sized,
+    S: Complete<T, C>,
+    C: Total<Least, Greatest>,
+    Min: Add<C::Least>,
+    Max: Add<C::Greatest>,
+{
+    type Completed = (
+        Tally<L, B, Sum<Min, C::Least>, Sum<Max, C::Greatest>>,
+        S::Completed,
+    );
+}
+
+macro_rules! sequences {
+    ($($grade:ident)*) => {
+        $(
+            impl<S, C, I, J, G, H> Repeated<S, C, (I, J)> for $grade<G, H>
+            where
+                S: Fresh,
+                Self: Charge<S::Output, Once, (I, J)>,
+                S: Complete<<Self as Charge<S::Output, Once, (I, J)>>::Output, C>,
+            {
+                type Output = S::Completed;
+            }
+        )*
+    };
+}
+
+sequences!(Then AndThen OrElse);
+
+impl<S, C, I, G> Repeated<S, C, (I,)> for Optional<G>
+where
+    S: Fresh,
+    Self: Charge<S::Output, Once, (I,)>,
+    S: Complete<<Self as Charge<S::Output, Once, (I,)>>::Output, C>,
+{
+    type Output = S::Completed;
 }
 
 /// Returns the iterator of a loop, and remembers that it has `C` elements.
 ///
 /// `L` is the greatest literal in the range, which has to fit into its type. Otherwise, a crate that
 /// allows `overflowing_literals` could turn `0..300` into the 44 iterations of a `u8`.
-pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
+pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Iterations<C>) -> I {
     iterator
 }
 
@@ -228,7 +391,7 @@ pub fn counted<C, L, I: Countable<L>>(iterator: I, _: Slot<C>) -> I {
 ///
 /// The macro only passes `items`, `items.iter()` and `0..items.len()` for a variable of the type `&[T]`. The
 /// methods of a slice come before those of any trait for such a variable, whatever is in scope.
-pub fn iterated<I: Visits, U>(iterator: I, _: Length<U>, _: Slot<Elements<U>>) -> I {
+pub fn iterated<I: Visits, U>(iterator: I, _: Length<U>, _: Iterations<Elements<U>>) -> I {
     iterator
 }
 

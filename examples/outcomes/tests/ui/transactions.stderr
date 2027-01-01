@@ -21,7 +21,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Rollback` is declared as `OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -43,11 +43,13 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    = note: required for `Times<2>` to implement `grade::flow::Within<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>>`
    = note: required for `(Occurs<Rollback, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<2>, Times<2>>, ())))), (grade::flow::There<grade::flow::There<grade::flow::There<grade::flow::Here>>>, ())>`
    = note: required for `(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<2>, Times<2>>, ()))))` to implement `grade::flow::Allows<(Occurs<Rollback, Exactly<Times<1>>>, ()), (grade::flow::There<grade::flow::There<grade::flow::There<grade::flow::Here>>>, ())>`
-note: required by a bound in `efekt::__private::within_budget`
+note: required by a bound in `efekt::__private::spend`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs
    |
-   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: effect budget exceeded on error: `Rollback` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
   --> tests/ui/transactions.rs:42:75
@@ -73,7 +75,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Commit` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>`, but may occur `Times<2>`
@@ -95,11 +97,13 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    = note: required for `Times<2>` to implement `grade::flow::Within<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>>`
    = note: required for `(Occurs<Commit, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<2>, Times<2>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ())))), (grade::flow::There<grade::flow::There<grade::flow::Here>>, ())>`
    = note: required for `(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<2>, Times<2>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ()))))` to implement `grade::flow::Allows<(Occurs<Commit, Exactly<Times<1>>>, ()), (grade::flow::There<grade::flow::There<grade::flow::Here>>, ())>`
-note: required by a bound in `efekt::__private::within_budget`
+note: required by a bound in `efekt::__private::spend`
   --> $WORKSPACE/crates/efekt/src/grade/flow.rs
    |
-   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn spend<S, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) -> State<G::Output>
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend`
 
 error[E0277]: effect budget exceeded on success: `Commit` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
   --> tests/ui/transactions.rs:48:67
@@ -125,7 +129,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Commit` is declared as `Exactly<Times<0>>`, but may occur `Times<1>`
@@ -152,7 +156,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Rollback` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -178,7 +182,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Commit` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -204,7 +208,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on success: `Rollback` is declared as `Exactly<Times<0>>`, but may occur `Times<1>`
@@ -231,7 +235,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `outcomes::transactions::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -253,14 +257,14 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    = note: required for `Times<2>` to implement `grade::flow::Within<outcomes::transactions::Write, Exactly<Times<1>>>`
    = note: required for `(Occurs<outcomes::transactions::Write, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ())))), (grade::flow::There<grade::flow::Here>, ())>`
    = note: required for `(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ()))))` to implement `grade::flow::Allows<(Occurs<outcomes::transactions::Write, Exactly<Times<1>>>, ()), (grade::flow::There<grade::flow::Here>, ())>`
-   = note: required for `(grade::flow::State<(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ()))))>, grade::flow::State<(grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ()))))>)` to implement `grade::outcome::BothAllow<(Occurs<outcomes::transactions::Write, Exactly<Times<1>>>, ()), (grade::flow::There<grade::flow::Here>, ())>`
+   = note: required for `((grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ())))), (grade::flow::Tally<Begin, Exactly<Times<1>>, Times<1>, Times<1>>, (grade::flow::Tally<outcomes::transactions::Write, Exactly<Times<1>>, Times<2>, Times<2>>, (grade::flow::Tally<Commit, OnOutcome<Exactly<Times<1>>, Exactly<Times<0>>>, Times<0>, Times<0>>, (grade::flow::Tally<Rollback, OnOutcome<Exactly<Times<0>>, Exactly<Times<1>>>, Times<0>, Times<0>>, ())))))` to implement `grade::outcome::BothAllow<(Occurs<outcomes::transactions::Write, Exactly<Times<1>>>, ()), (grade::flow::There<grade::flow::Here>, ())>`
 note: required by a bound in `efekt::__private::attempt`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+   | pub fn attempt<S, G, I>(
 ...
-   |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
-   |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+   |     G::Output: Pair + BothAllow<G, I>,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: effect budget exceeded on success: `outcomes::transactions::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
   --> tests/ui/transactions.rs:70:44
@@ -286,7 +290,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `outcomes::transactions::Write` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -313,7 +317,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `outcomes::transactions::Write` is declared as `Exactly<Times<1>>`, but occurs between `Times<0>` and `Times<0>`
@@ -339,5 +343,5 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> $WORKSPACE/crates/efekt/src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`

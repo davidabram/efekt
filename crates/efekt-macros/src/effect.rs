@@ -129,22 +129,8 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         bounds.push(parse_quote!(#environment: #(#accessor_traits)+*));
     }
 
-    let grade = contract
-        .as_ref()
-        .map(|Contract { grade, .. }| quote!(, Grade = #grade));
-    let origin = contract.as_ref().and_then(Contract::origin);
     sig.asyncness = None;
-    sig.output = parse_quote! {
-        -> ::efekt::Effect<
-            impl ::efekt::Computation<
-                #environment,
-                Output = #output,
-                Error = #error,
-                Plan = impl ::core::marker::Sized
-                #grade
-            > #origin
-        >
-    };
+    sig.output = effect_type(&environment, &output, &error, contract.as_ref());
     let parameters = sig.inputs.iter_mut().enumerate();
     let moves = parameters.filter_map(|(index, parameter)| match parameter {
         FnArg::Typed(parameter) => Some(capture::parameter(index, parameter)),
@@ -168,18 +154,34 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         });
         quote!(#(#imports)* #variable #moves)
     };
-    let body = expand_body(block, &result, &error, &owned, bindings);
-    let future = quote! {
-        async move {
-            let #outcome: #result = #body;
-            #[allow(unreachable_code)]
-            return (#owned, #outcome);
+    let body = expand_body(block, &result, &error, &owned, contract.is_some(), bindings);
+    let future = |slots: &TokenStream, checks: Option<&TokenStream>| {
+        let end = end_future(&quote!((#owned, #outcome)), checks);
+        quote! {
+            move |#owned: #environment| async move {
+                #slots
+                let #outcome: #result = #body;
+                #[allow(unreachable_code)]
+                #end
+            }
         }
     };
-    let effect = contract.map_or_else(
-        || quote!(::efekt::__private::suspended(move |#owned: #environment| #future)),
-        |contract| contract.effect(&owned, &environment, &future),
-    );
+    let effect = if let Some(Contract {
+        grade,
+        symbols,
+        flow: Flow { slots, checks },
+    }) = &contract
+    {
+        let future = future(slots, Some(checks));
+        let grade = symbols.as_ref().map(|_| quote!(::<#grade, _, _, _, _, _>));
+        quote! {
+            #symbols
+            ::efekt::__private::graded #grade (#future)
+        }
+    } else {
+        let future = future(&TokenStream::new(), None);
+        quote!(::efekt::__private::suspended(#future))
+    };
 
     Ok(quote! {
         #(#attrs)*
@@ -189,23 +191,61 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
     })
 }
 
+/// Returns from a future. The `checks` come first, in a branch that never runs.
+fn end_future(value: &TokenStream, checks: Option<&TokenStream>) -> TokenStream {
+    if let Some(checks) = checks {
+        quote!({
+            if false {
+                let _ = ::efekt::__private::impossible();
+                #checks
+            }
+            return #value;
+        })
+    } else {
+        quote!(return #value;)
+    }
+}
+
+/// The effect that a function returns.
+fn effect_type(
+    environment: &Ident,
+    output: &impl ToTokens,
+    error: &impl ToTokens,
+    contract: Option<&Contract>,
+) -> ReturnType {
+    let grade = contract.map(|Contract { grade, .. }| quote!(, Grade = #grade));
+    let origin = contract.and_then(Contract::origin);
+    parse_quote! {
+        -> ::efekt::Effect<
+            impl ::efekt::Computation<
+                #environment,
+                Output = #output,
+                Error = #error,
+                Plan = impl ::core::marker::Sized
+                #grade
+            > #origin
+        >
+    }
+}
+
 /// Expands a body into a block that produces the result, and borrows the environment from `owned`.
 fn expand_body(
     mut block: Box<Block>,
     result: &Type,
     error: &TokenStream,
     owned: &Ident,
+    is_graded: bool,
     bindings: impl FnOnce(&TokenStream) -> TokenStream,
 ) -> TokenStream {
     if let Some(Exits { label, mut body }) = Exits::find(&block, result, error) {
         let shared = quote_spanned!(owned.span()=> &#owned);
-        perform::share_environment(&mut body, &shared);
+        perform::share_environment(&mut body, &shared, is_graded);
         let bindings = bindings(&shared);
         let label = label.map(|label| quote!(#label:));
         quote!({ #bindings #label { match () { () => #body } } })
     } else {
         let shared = names::variable("shared", Span::call_site()).into_token_stream();
-        perform::share_environment(&mut block, &shared);
+        perform::share_environment(&mut block, &shared, is_graded);
         let bindings = bindings(&shared);
         let body = capture::isolate(&mut block, result);
         quote!({ let #shared = &#owned; async move { #bindings #body }.await })
@@ -217,6 +257,9 @@ struct Contract {
     /// The grade as a type, which callers see.
     grade: TokenStream,
     /// The types that stand for the lengths of slices, if the contract depends on any.
+    ///
+    /// They can hide a label with the same name, which would then be another one in the body than in the signature.
+    /// Therefore the grade is repeated in their scope. Nothing else can change the meaning of a name there.
     symbols: Option<TokenStream>,
     flow: Flow,
 }
@@ -251,27 +294,6 @@ impl Contract {
     fn origin(&self) -> Option<TokenStream> {
         let is_symbolic = self.symbols.is_some();
         is_symbolic.then(|| quote!(+ ::efekt::__private::Checked))
-    }
-
-    /// Creates the effect from its future. The checks have types, but they never run.
-    fn effect(&self, owned: &Ident, environment: &Ident, future: &TokenStream) -> TokenStream {
-        let Self {
-            grade,
-            symbols,
-            flow: Flow { slots, checks },
-        } = self;
-        let suspended = names::variable("future", Span::call_site());
-        quote! {
-            #symbols
-            ::efekt::__private::graded::<#grade, _, _, _, _, _>(move |#owned: #environment| {
-                #slots
-                let #suspended = #future;
-                if false {
-                    #checks
-                }
-                #suspended
-            })
-        }
     }
 }
 
@@ -477,7 +499,7 @@ mod tests {
                     }
                     };
                     #[allow(unreachable_code)]
-                    return (__efekt_environment, __efekt_result);
+                        return (__efekt_environment, __efekt_result);
                 })
             }
         };

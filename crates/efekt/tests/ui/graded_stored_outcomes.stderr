@@ -19,7 +19,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
@@ -43,7 +43,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
@@ -67,7 +67,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<3>>, Between<Times<1>, Times<3>>>`, but may occur `Times<4>`
@@ -92,7 +92,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
   --> src/grade/flow.rs
    |
-   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+   | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
    |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<3>>`, but may occur `Times<4>`
@@ -117,7 +117,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
   --> src/grade/outcome.rs
    |
-   | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+   | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
    |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<3>>`, but may occur `Times<4>`
@@ -142,7 +142,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Read` is declared as `Exactly<Times<3>>`, but occurs between `Times<2>` and `Times<3>`
@@ -166,7 +166,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Read` is declared as `Exactly<Times<3>>`, but occurs between `Times<2>` and `Times<3>`
@@ -190,7 +190,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Read` is declared as `Between<Times<3>, Times<4>>`, but occurs between `Times<2>` and `Times<4>`
@@ -214,7 +214,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
   --> src/grade/outcome.rs
    |
-   | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+   | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
    |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<3>` and `Times<4>`
@@ -238,7 +238,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>`, but may occur `Times<4>`
@@ -263,7 +263,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<4>`
@@ -288,7 +288,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<2>>`, but may occur `Times<4>`
@@ -313,7 +313,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<2>` and `Times<4>`
@@ -337,7 +337,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<4>`
@@ -362,7 +362,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<3>` and `Times<4>`
@@ -386,7 +386,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -411,7 +411,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
@@ -435,7 +435,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<AtMost<Times<1>>, AtMost<Times<1>>>`, but may occur `Times<3>`
@@ -460,7 +460,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<3>`
@@ -485,7 +485,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<3>`
@@ -510,7 +510,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<3>`
@@ -535,7 +535,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `AtMost<Times<1>>`, but may occur `Times<3>`
@@ -560,7 +560,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on error: `Read` is declared as `AtLeast<Times<2>>`, but occurs between `Times<1>` and `Times<3>`
@@ -584,7 +584,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect count mismatch on success: `Read` is declared as `AtLeast<Times<4>>`, but occurs between `Times<3>` and `Times<3>`
@@ -608,7 +608,7 @@ help: the following other types implement trait `grade::outcome::FulfillsSuccess
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect count mismatch on error: `Read` is declared as `Exactly<Times<2>>`, but occurs between `Times<1>` and `Times<2>`
@@ -632,7 +632,7 @@ help: the following other types implement trait `grade::outcome::FulfillsFailure
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Exactly<Times<2>>>`, but may occur `Times<3>`
@@ -657,7 +657,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<3>`
@@ -682,7 +682,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<3>`
@@ -707,7 +707,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -732,7 +732,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -757,7 +757,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -782,7 +782,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -807,7 +807,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -832,7 +832,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -857,7 +857,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -882,7 +882,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -907,7 +907,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -932,7 +932,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -957,7 +957,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -982,7 +982,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<1>>, Exactly<Times<1>>>`, but may occur `Times<2>`
@@ -1007,7 +1007,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Exactly<Times<1>>`, but may occur `Times<2>`
@@ -1032,7 +1032,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>`, but may occur `Times<3>`
@@ -1057,7 +1057,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on success: `Read` is declared as `Exactly<Times<2>>`, but may occur `Times<3>`
@@ -1082,7 +1082,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnSucces
 note: required by a bound in `efekt::__private::can_succeed`
    --> src/grade/outcome.rs
     |
-    | pub fn can_succeed<S: CanSucceed>(_: &State<S>) {}
+    | pub fn can_succeed<S: CanSucceed>(_: PhantomData<S>) {}
     |                       ^^^^^^^^^^ required by this bound in `can_succeed`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>`, but may occur `Times<3>`
@@ -1107,7 +1107,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<2>>`, but may occur `Times<3>`
@@ -1132,7 +1132,7 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `OnOutcome<Exactly<Times<2>>, Between<Times<1>, Times<2>>>`, but may occur `Times<3>`
@@ -1157,7 +1157,7 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
 note: required by a bound in `efekt::__private::within_budget`
    --> src/grade/flow.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
+    | pub fn within_budget<S: Allows<G, I>, G, I>(_: PhantomData<S>, _: PhantomData<fn() -> (G, I)>) {}
     |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
 
 error[E0277]: effect budget exceeded on error: `Read` is declared as `Between<Times<1>, Times<2>>`, but may occur `Times<3>`
@@ -1182,5 +1182,5 @@ help: the following other types implement trait `grade::outcome::AllowedOnFailur
 note: required by a bound in `efekt::__private::can_fail`
    --> src/grade/outcome.rs
     |
-    | pub fn can_fail<S: CanFail>(_: &State<S>) {}
+    | pub fn can_fail<S: CanFail>(_: PhantomData<S>) {}
     |                    ^^^^^^^ required by this bound in `can_fail`

@@ -17,14 +17,14 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    = note: required for `Times<4>` to implement `grade::flow::Within<Read, AtMost<Times<3>>>`
    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ()), (grade::flow::Here, ())>`
    = note: required for `(grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-   = note: required for `(grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ())>, grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ())>)` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `((grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ()), (grade::flow::Tally<Read, AtMost<Times<3>>, Times<1>, Times<4>>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::attempt`
   --> src/grade/outcome.rs
    |
-   | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+   | pub fn attempt<S, G, I>(
 ...
-   |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
-   |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+   |     G::Output: Pair + BothAllow<G, I>,
+   |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `Exactly<Times<3>>`, but may occur `Times<4>`
   --> tests/ui/graded_loops.rs:34:17
@@ -43,13 +43,15 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<4>` to implement `grade::flow::Within<Read, Exactly<Times<3>>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<3>>, Times<1>, Times<4>>, ()), (grade::flow::Here, ())>`
-   = note: required for `(grade::flow::Tally<Read, Exactly<Times<3>>, Times<1>, Times<4>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-  --> src/grade/flow.rs
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<3>>, Times<4>, Times<4>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, Exactly<Times<3>>, Times<4>, Times<4>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
    |
-   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<5>>`, but occurs between `Times<4>` and `Times<4>`
   --> tests/ui/graded_loops.rs:46:5
@@ -71,7 +73,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<1>` and `Times<4>`
@@ -94,7 +96,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<0, Times<1>>>`, but occurs between `Times<1>` and `Times<0, Times<1>>`
@@ -117,7 +119,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect count mismatch: `Write` is declared as `Exactly<Times<0, Times<1>>>`, but occurs between `Times<0>` and `Times<0, Times<1>>`
@@ -142,7 +144,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
   --> src/grade/flow.rs
    |
-   | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+   | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
    |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Times<1, Times<1>>>`, but may occur `Times<2, Times<1>>`
@@ -162,13 +164,15 @@ help: the following other types implement trait `grade::flow::AllowedBy<L, B, Ma
    | impl<L: ?Sized, B, Max> AllowedBy<L, B, Max> for Equal {}
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `grade::count::Equal`
    = note: required for `Times<2, Times<1>>` to implement `grade::flow::Within<Read, AtMost<Times<1, Times<1>>>>`
-   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<1>, Times<2, Times<1>>>, ()), (grade::flow::Here, ())>`
-   = note: required for `(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<1>, Times<2, Times<1>>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-  --> src/grade/flow.rs
+   = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>, Times<2, Times<1>>>, ()), (grade::flow::Here, ())>`
+   = note: required for `(grade::flow::Tally<Read, AtMost<Times<1, Times<1>>>, Times<2, Times<1>>, Times<2, Times<1>>>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+  --> src/grade/iteration.rs
    |
-   | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-   |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+   | pub fn spend_each<S, G, I, C>(
+...
+   |     G::Output: Allows<G, I>,
+   |                ^^^^^^^^^^^^ required by this bound in `spend_each`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `AtMost<Times<0, Times<0, Times<1>>>>`, but may occur any number of times
    --> tests/ui/graded_loops.rs:101:9
@@ -188,14 +192,14 @@ help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
     = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, AtMost<Times<0, Times<0, Times<1>>>>>`
     = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
     = note: required for `(grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-    = note: required for `(grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ())>, grade::flow::State<(grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ())>)` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+    = note: required for `((grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<Read, AtMost<Times<0, Times<0, Times<1>>>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::attempt`
    --> src/grade/outcome.rs
     |
-    | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+    | pub fn attempt<S, G, I>(
 ...
-    |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
-    |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+    |     G::Output: Pair + BothAllow<G, I>,
+    |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Times<4>>`, but may occur any number of times
    --> tests/ui/graded_loops.rs:113:17
@@ -213,13 +217,15 @@ help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
     | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Times<4>>>`
-    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<4>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
-    = note: required for `(grade::flow::Tally<Read, Exactly<Times<4>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-   --> src/grade/flow.rs
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<4>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Times<4>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+   --> src/grade/iteration.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-    |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+    | pub fn spend_each<S, G, I, C>(
+...
+    |     G::Output: Allows<G, I>,
+    |                ^^^^^^^^^^^^ required by this bound in `spend_each`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<4>>`, but occurs between `Times<0>` and `WithoutLimit`
    --> tests/ui/graded_loops.rs:115:5
@@ -241,7 +247,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
    --> src/grade/flow.rs
     |
-    | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
     |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Times<6>>`, but may occur any number of times
@@ -260,13 +266,15 @@ help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
     | impl<L: ?Sized, B> AllowsAny<L, B> for WithoutLimit {}
     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Times<6>>>`
-    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<6>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
-    = note: required for `(grade::flow::Tally<Read, Exactly<Times<6>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-note: required by a bound in `efekt::__private::within_budget`
-   --> src/grade/flow.rs
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<6>>, Times<0>, WithoutLimit>, ()), (grade::flow::Here, ())>`
+    = note: required for `(grade::flow::Tally<Read, Exactly<Times<6>>, Times<0>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+note: required by a bound in `efekt::__private::spend_each`
+   --> src/grade/iteration.rs
     |
-    | pub fn within_budget<S: Allows<G, I>, G, I>(_: &State<S>, _: &Slot<G>) {}
-    |                         ^^^^^^^^^^^^ required by this bound in `within_budget`
+    | pub fn spend_each<S, G, I, C>(
+...
+    |     G::Output: Allows<G, I>,
+    |                ^^^^^^^^^^^^ required by this bound in `spend_each`
 
 error[E0277]: effect count mismatch: `Read` is declared as `Exactly<Times<6>>`, but occurs between `Times<0>` and `WithoutLimit`
    --> tests/ui/graded_loops.rs:127:5
@@ -288,7 +296,7 @@ help: the following other types implement trait `grade::flow::Fulfills<L, B, Min
 note: required by a bound in `efekt::__private::can_end`
    --> src/grade/flow.rs
     |
-    | pub fn can_end<S: CanEnd>(_: &State<S>) {}
+    | pub fn can_end<S: CanEnd>(_: PhantomData<S>) {}
     |                   ^^^^^^ required by this bound in `can_end`
 
 error[E0277]: undeclared effect: `Read` is not part of the contract of this function
@@ -297,7 +305,7 @@ error[E0277]: undeclared effect: `Read` is not part of the contract of this func
 136 |             env.database().load(id * other).await?;
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ performs `Read`
     |
-    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, _>` is not implemented for `()`
+    = help: the trait `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::Undeclared>` is not implemented for `()`
     = note: a contract forbids every effect that it does not list; add `Read` to `#[effects(...)]`
 help: the following other types implement trait `grade::flow::Record<L, Least, Greatest, I>`
    --> src/grade/flow.rs
@@ -315,16 +323,8 @@ help: the following other types implement trait `grade::flow::Record<L, Least, G
     | |     L: ?Sized,
     | |     T: Record<L, Least, Greatest, I>,
     | |_____________________________________^ `(H, T)` implements `grade::flow::Record<L, Least, Greatest, grade::flow::There<I>>`
-    = note: required for `(grade::flow::Tally<Write, Unlimited, Times<0>, Times<0>>, ())` to implement `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::There<_>>`
-    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Write, Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, (grade::flow::There<_>, ())>`
-    = note: required for `grade::flow::State<(grade::flow::Tally<Write, Unlimited, Times<0>, Times<0>>, ())>` to implement `grade::outcome::Split<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::There<_>, ())>`
-note: required by a bound in `efekt::__private::outcomes`
-   --> src/grade/outcome.rs
-    |
-    | pub fn outcomes<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
-    | where
-    |     State<S>: Split<G, I>,
-    |               ^^^^^^^^^^^ required by this bound in `outcomes`
+    = note: required for `(grade::flow::Tally<Write, Unlimited, Times<0>, Times<0>>, ())` to implement `grade::flow::Record<Read, Times<1>, Times<1>, grade::flow::There<grade::flow::Undeclared>>`
+    = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Charge<(grade::flow::Tally<Write, Unlimited, Times<0>, Times<0>>, ()), grade::flow::Once, (grade::flow::There<grade::flow::Undeclared>, ())>`
 
 error[E0277]: cannot establish a finite effect bound: `Read` is declared as `Exactly<Times<1>>`, but may occur any number of times
    --> tests/ui/graded_loops.rs:146:11
@@ -344,11 +344,11 @@ help: the trait `grade::flow::AllowsAny<L, B>` is implemented for `WithoutLimit`
     = note: required for `WithoutLimit` to implement `grade::flow::Within<Read, Exactly<Times<1>>>`
     = note: required for `(Occurs<Read, Exactly<Times<1>>>, ())` to implement `grade::flow::Respects<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ()), (grade::flow::Here, ())>`
     = note: required for `(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ())` to implement `grade::flow::Allows<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
-    = note: required for `(grade::flow::State<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ())>, grade::flow::State<(grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ())>)` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
+    = note: required for `((grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ()), (grade::flow::Tally<Read, Exactly<Times<1>>, Times<1>, WithoutLimit>, ()))` to implement `grade::outcome::BothAllow<(Occurs<Read, Exactly<Times<1>>>, ()), (grade::flow::Here, ())>`
 note: required by a bound in `efekt::__private::attempt`
    --> src/grade/outcome.rs
     |
-    | pub fn attempt<S, G, I>(state: &State<S>, _: &Slot<G>) -> <State<S> as Split<G, I>>::Output
+    | pub fn attempt<S, G, I>(
 ...
-    |     <State<S> as Split<G, I>>::Output: BothAllow<G, I>,
-    |                                        ^^^^^^^^^^^^^^^ required by this bound in `attempt`
+    |     G::Output: Pair + BothAllow<G, I>,
+    |                       ^^^^^^^^^^^^^^^ required by this bound in `attempt`
