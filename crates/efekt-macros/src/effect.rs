@@ -206,7 +206,7 @@ fn end_future(value: &TokenStream, checks: Option<&TokenStream>) -> TokenStream 
     }
 }
 
-/// The effect that a function returns.
+/// The effect that a function returns. Nothing looks into the type afterwards, so it is not parsed.
 fn effect_type(
     environment: &Ident,
     output: &impl ToTokens,
@@ -215,8 +215,8 @@ fn effect_type(
 ) -> ReturnType {
     let grade = contract.map(|Contract { grade, .. }| quote!(, Grade = #grade));
     let origin = contract.and_then(Contract::origin);
-    parse_quote! {
-        -> ::efekt::Effect<
+    let effect = quote! {
+        ::efekt::Effect<
             impl ::efekt::Computation<
                 #environment,
                 Output = #output,
@@ -225,7 +225,11 @@ fn effect_type(
                 #grade
             > #origin
         >
-    }
+    };
+    ReturnType::Type(
+        Token![->](Span::call_site()),
+        Box::new(Type::Verbatim(effect)),
+    )
 }
 
 /// Expands a body into a block that produces the result, and borrows the environment from `owned`.

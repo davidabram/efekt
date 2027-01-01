@@ -24,16 +24,18 @@ mod steps;
 
 use std::collections::BTreeSet;
 
-use proc_macro2::{Literal, Span, TokenStream, TokenTree};
-use quote::{ToTokens, quote, quote_spanned};
+use proc_macro2::{Delimiter, Literal, Span, TokenStream, TokenTree};
+use quote::{ToTokens, quote};
 use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
+use syn::token::{Brace, Paren};
 use syn::visit_mut::{self, VisitMut};
 use syn::{
-    AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAwait,
-    ExprBinary, ExprConst, ExprForLoop, ExprGroup, ExprLet, ExprLit, ExprMatch, ExprParen,
-    ExprUnary, Ident, Item, Lifetime, Lit, Local, LocalInit, Macro, Pat, PatGuard, Path, Safety,
-    Signature, Stmt, StmtMacro, Type, UnOp, parse_quote, parse_quote_spanned,
+    AngleBracketedGenericArguments, Arm, Attribute, BinOp, Block, Error, Expr, ExprAssign,
+    ExprAwait, ExprBinary, ExprBlock, ExprCall, ExprConst, ExprForLoop, ExprGroup, ExprLet,
+    ExprLit, ExprMatch, ExprParen, ExprPath, ExprUnary, GenericArgument, Ident, Item, Lifetime,
+    Lit, Local, LocalInit, Macro, Pat, PatGuard, Path, PathArguments, PathSegment, Safety,
+    Signature, Stmt, StmtMacro, Token, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
 use self::bindings::{Bindings, Position, Reliance, Stored};
@@ -43,7 +45,7 @@ use self::slots::Slot;
 use self::steps::{Branch, Condition, Ending, Head, Jump, Kind, Loop, Step, Steps};
 use crate::grade::Grade;
 use crate::symbols::{self, Symbols};
-use crate::{capture, invocation, names};
+use crate::{capture, invocation, names, tokens};
 
 /// What the generated code needs in addition to the body.
 pub struct Flow {
@@ -162,56 +164,119 @@ impl Place {
         counts: Option<&TokenStream>,
         slot: Option<&Ident>,
     ) -> TokenStream {
-        let function = Ident::new(function, self.last);
-        let root = quote_spanned!(self.first=> ::efekt);
-        let mut field = Literal::u8_unsuffixed(0);
-        field.set_span(self.last);
-        let located = |variable: &Ident| quote_spanned!(self.first=> (#variable).#field);
-        let state = located(state);
-        let counts = counts.map(|counts| quote!(, #counts));
-        let slot = slot.map(|slot| {
-            let slot = located(slot);
-            quote!(, #slot)
-        });
-        quote_spanned!(self.last=> #root::__private::#function(#state #counts #slot))
+        let located = |variable: &Ident| {
+            let mut field = Literal::u8_unsuffixed(0);
+            field.set_span(self.last);
+            let variable = [TokenTree::from(variable.clone())];
+            [
+                tokens::group(Delimiter::Parenthesis, variable, self.first),
+                tokens::punct('.', self.first),
+                field.into(),
+            ]
+        };
+        let mut arguments = Vec::from(located(state));
+        if let Some(counts) = counts {
+            arguments.push(tokens::punct(',', self.last));
+            arguments.extend(counts.clone());
+        }
+        if let Some(slot) = slot {
+            arguments.push(tokens::punct(',', self.last));
+            arguments.extend(located(slot));
+        }
+        let mut call = Vec::new();
+        tokens::path(&mut call, &["efekt"], self.first);
+        tokens::path(&mut call, &["__private", function], self.last);
+        call.push(tokens::group(Delimiter::Parenthesis, arguments, self.last));
+        call.into_iter().collect()
     }
 }
 
-/// Calls a function of `efekt::__private`.
+/// Calls a function of `efekt::__private` with syntax trees as the arguments.
+///
+/// Everything is built by hand, because parsing generated code would take most of the time of this macro. An
+/// [`Expr::Verbatim`] would be simpler, but stands for syntax that is unknown to this crate. The function would
+/// then need a future within its future.
 pub fn generated_call(
     function: &str,
     generics: Option<TokenStream>,
     arguments: impl IntoIterator<Item = Expr>,
     span: Span,
 ) -> Expr {
-    let function = private(function, generics, span);
-    let arguments = arguments.into_iter();
-    parse_quote_spanned!(span=> #function(#(#arguments),*))
+    let mut args = Punctuated::new();
+    for argument in arguments {
+        if !args.is_empty() {
+            args.push_punct(Token![,](span));
+        }
+        args.push_value(argument);
+    }
+    Expr::Call(ExprCall {
+        attrs: Vec::new(),
+        func: Box::new(named(private(function, generics, span))),
+        paren_token: Paren(span),
+        args,
+    })
 }
 
 /// The path of something in `efekt::__private`, with these generic arguments.
 pub fn private(name: &str, generics: Option<TokenStream>, span: Span) -> Path {
-    let name = Ident::new(name, span);
-    let generics = generics.map(|generics| quote_spanned!(span=> ::<#generics>));
-    parse_quote_spanned!(span=> ::efekt::__private::#name #generics)
+    let names = ["efekt", "__private", name];
+    let mut segments = Punctuated::new();
+    for name in names {
+        if !segments.is_empty() {
+            segments.push_punct(Token![::](span));
+        }
+        segments.push_value(PathSegment::from(Ident::new(name, span)));
+    }
+    if let (Some(generics), Some(last)) = (generics, segments.last_mut()) {
+        let generics = GenericArgument::Type(Type::Verbatim(generics));
+        last.arguments = PathArguments::AngleBracketed(AngleBracketedGenericArguments {
+            colon2_token: Some(Token![::](span)),
+            lt_token: Token![<](span),
+            args: Punctuated::from_iter([generics]),
+            gt_token: Token![>](span),
+        });
+    }
+    Path {
+        leading_colon: Some(Token![::](span)),
+        segments,
+    }
 }
 
 /// An expression that refers to a variable or an item.
 pub fn named(path: impl Into<Path>) -> Expr {
-    let path = path.into();
-    parse_quote!(#path)
+    Expr::Path(ExprPath {
+        attrs: Vec::new(),
+        qself: None,
+        path: path.into(),
+    })
 }
 
 /// A function whose type is also that of a variable.
 ///
 /// Naming the function twice would not do, because the arguments can decide about its generic arguments.
-fn remembered(function: &Expr, variable: &Ident, span: Span) -> Expr {
-    parse_quote_spanned!(span=> { #variable = #function; #variable })
+fn remembered(function: Expr, variable: &Ident, span: Span) -> Expr {
+    let assignment = Expr::Assign(ExprAssign {
+        attrs: Vec::new(),
+        left: Box::new(named(variable.clone())),
+        eq_token: Token![=](span),
+        right: Box::new(function),
+    });
+    Expr::Block(ExprBlock {
+        attrs: Vec::new(),
+        label: None,
+        block: Block {
+            brace_token: Brace(span),
+            stmts: vec![
+                Stmt::Expr(assignment, Some(Token![;](span))),
+                Stmt::Expr(named(variable.clone()), None),
+            ],
+        },
+    })
 }
 
-/// A statement of generated code.
-fn generated_statement(tokens: &TokenStream) -> Stmt {
-    parse_quote!(#tokens)
+/// A statement of generated code, which nothing has to look into.
+fn generated_statement(tokens: TokenStream) -> Stmt {
+    Stmt::Item(Item::Verbatim(tokens))
 }
 
 /// The place where a body ends: its last expression, or its closing brace.
@@ -670,7 +735,7 @@ impl Tracer {
                 if false { #evidence }
             };
             self.insertions
-                .push((self.position.1, generated_statement(&statement)));
+                .push((self.position.1, generated_statement(statement)));
         }
     }
 
@@ -851,7 +916,7 @@ impl Tracer {
                 }
                 if let Expr::Call(call) = &mut call {
                     let function = std::mem::replace(&mut *call.func, Expr::PLACEHOLDER);
-                    *call.func = remembered(&function, &callee, span);
+                    *call.func = remembered(function, &callee, span);
                     self.declare(&callee);
                 }
                 symbols::call(call, &lengths, &callee, &slot, span)
@@ -873,7 +938,7 @@ impl Tracer {
             let mut #callee;
         };
         self.insertions
-            .push((self.position.1, generated_statement(&statement)));
+            .push((self.position.1, generated_statement(statement)));
     }
 
     /// The lengths of the arguments if an operation is a call, and any of them is known.

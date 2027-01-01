@@ -1,11 +1,13 @@
 //! Parses how often something occurs, as in `2 * items.len() + 1`.
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Literal, Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{BinOp, Error, Expr, ExprMethodCall, ExprPath, Ident, Lit, LitInt};
+
+use crate::tokens;
 
 /// A number that can depend on the lengths of parameters.
 ///
@@ -209,11 +211,17 @@ impl Parse for Number {
 /// Returns a number as a type, such as `Times<2, Times<1>>` for 12.
 pub fn digits(value: u64, span: Span) -> TokenStream {
     let digits = value.to_string();
-    digits.bytes().fold(TokenStream::new(), |tens, digit| {
-        let digit = proc_macro2::Literal::u8_unsuffixed(digit - b'0');
-        let separator = (!tens.is_empty()).then(|| quote_spanned!(span=> ,));
-        quote_spanned!(span=> ::efekt::grade::Times<#digit #separator #tens>)
-    })
+    let mut number = Vec::new();
+    for (index, digit) in digits.bytes().rev().enumerate() {
+        if index > 0 {
+            number.push(tokens::punct(',', span));
+        }
+        tokens::path(&mut number, &["efekt", "grade", "Times"], span);
+        number.push(tokens::punct('<', span));
+        number.push(Literal::u8_unsuffixed(digit - b'0').into());
+    }
+    number.extend(digits.bytes().map(|_| tokens::punct('>', span)));
+    number.into_iter().collect()
 }
 
 #[cfg(test)]

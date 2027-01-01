@@ -1,7 +1,7 @@
 use proc_macro2::{Span, TokenStream};
 use quote::ToTokens;
 use syn::visit_mut::{self, VisitMut};
-use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, parse_quote, parse_quote_spanned};
+use syn::{Block, Expr, ExprAwait, ExprParen, Item, Macro, parse_quote_spanned};
 
 use crate::invocation;
 
@@ -39,7 +39,7 @@ impl VisitMut for ShareEnvironment<'_> {
         if self.is_graded
             && let Expr::Call(call) = &mut *expression.base
         {
-            call.args.insert(1, parse_quote!(#environment));
+            call.args.insert(1, Expr::Verbatim(environment.clone()));
             return;
         }
         let mut operation = &*expression.base;
