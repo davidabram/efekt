@@ -79,6 +79,33 @@ pub async fn load_users(ids: &[u64]) -> Result<Vec<User>, Error> {
     Ok(users)
 }
 
+/// Finds the first user that exists, and does not look for the others.
+///
+/// The loop can end after one user. That is not more than `ids.len()`, because there is a user if it runs.
+#[effect]
+#[requires(Database)]
+#[effects(Read<User> = at_most(ids.len()))]
+pub async fn find_first(ids: &[u64]) -> Result<Option<User>, Error> {
+    for id in ids {
+        if let Ok(user) = env.database().load_user(*id).await {
+            return Ok(Some(user));
+        }
+    }
+    Ok(None)
+}
+
+/// Loads the first order, if there is one.
+#[effect]
+#[requires(Database)]
+#[effects(Read<Order> = at_most(ids.len()))]
+pub async fn load_first(ids: &[u64]) -> Result<Option<Order>, Error> {
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let order = env.database().load_order(ids[0]).await?;
+    Ok(Some(order))
+}
+
 /// Notifies the users that want it, and returns how many messages could not be sent.
 #[effect]
 #[requires(Mailer)]

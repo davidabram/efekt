@@ -8,7 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-efekt.workspace = true
+efekt = { workspace = true, features = ["alloc"] }
 pollster.workspace = true
 records = { path = "../records" }
 
