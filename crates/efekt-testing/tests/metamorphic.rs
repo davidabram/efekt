@@ -1,7 +1,5 @@
 //! Changes programs in ways that must not change the decision of the compiler.
 
-use std::collections::HashSet;
-
 use efekt_testing::Program;
 use efekt_testing::compiler::{Compiler, Decision, Subject};
 use efekt_testing::contract::{Bound, Contract, Notation};
@@ -56,7 +54,8 @@ enum Change {
     /// Puts every variable for a result into a block of its own, or into the one around it. There, it
     /// must not hide another one, so that all of them have to have a name of their own.
     Scope,
-    /// Looks at the outcome of every result in a variable, without doing anything about it.
+    /// Looks at the outcome of every result in a variable, without doing anything about it. The compiler
+    /// then relies on the names of the variants that the value consists of.
     Look,
 }
 
@@ -378,18 +377,33 @@ fn alias(program: &mut Program) {
     });
 }
 
-/// Whether a macro has an argument with the name of one of its own variables.
+/// Whether the compiler might not follow a variable only because of its name.
 ///
-/// The compiler follows neither of them then, because `#[effect]` cannot tell them apart. It knows more
-/// if they have different names.
-fn mixes_names(subject: &Subject) -> bool {
-    let mut names = HashSet::new();
-    bindings(&mut subject.program.clone(), |binding| {
-        names.insert((binding.name, binding.is_argument));
-    });
-    names
-        .iter()
-        .any(|(name, is_argument)| names.contains(&(*name, !is_argument)))
+/// That happens if a macro has an argument with the name of one of its own variables, which `#[effect]`
+/// cannot tell apart. It also happens if a pattern introduces a variable, and another one has the same
+/// name, because a pattern has no place for a companion.
+fn depends_on_names(subject: &Subject) -> bool {
+    let Program {
+        functions, results, ..
+    } = &subject.program;
+    (0..functions.len()).any(|index| {
+        let mut function = Program {
+            functions: vec![functions[index].clone()],
+            results: vec![results.get(index).cloned().flatten()],
+            ..subject.program.clone()
+        };
+        let mut variables = Vec::new();
+        bindings(&mut function, |binding| variables.push(*binding));
+        let is_confused = |first: &Binding, second: &Binding| {
+            let is_other =
+                first.is_argument != second.is_argument || !is_let(first) && first.id != second.id;
+            first.name == second.name && is_other
+        };
+        variables.iter().any(|first| {
+            let mut others = variables.iter();
+            others.any(|second| is_confused(first, second))
+        })
+    })
 }
 
 /// Whether the decision about the changed program is right.
@@ -400,7 +414,7 @@ fn is_preserved(
     after: &Decision,
 ) -> bool {
     let is_accepted = *after == Decision::Accepted;
-    let relies_on_names = changes.contains(&Change::Split);
+    let relies_on_names = changes.contains(&Change::Split) || changes.contains(&Change::Look);
     match (before, after) {
         (Decision::Accepted, Decision::Rejected(message) | Decision::Undecided(message))
             if relies_on_names && is_about_names(message) =>
@@ -412,7 +426,7 @@ fn is_preserved(
     }
     let is_easier = |change: &_| match change {
         Change::Weaken | Change::Unroll | Change::Split | Change::Rebuild => true,
-        Change::Name | Change::Scope => mixes_names(subject),
+        Change::Name | Change::Scope => depends_on_names(subject),
         _ => false,
     };
     changes.iter().any(is_easier) || !is_accepted

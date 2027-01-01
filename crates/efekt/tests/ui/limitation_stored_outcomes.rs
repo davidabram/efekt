@@ -139,6 +139,17 @@ async fn inspected_in_a_labeled_block(flag: bool) -> Result<u32, ()> {
     result
 }
 
+/// A pattern has no place for the proof that a name means its variable, and not the one from before.
+#[effect]
+#[requires(Store)]
+#[effects(on_ok(Read = exactly(4)), on_err(Read = between(1, 4)))]
+async fn matched_under_the_same_name() -> Result<u32, ()> {
+    let result = batch().await;
+    match result {
+        result => result,
+    }
+}
+
 /// The effects of a branch belong to the outcome that decides about it, but not to those of the
 /// operations in it as well.
 #[effect]
