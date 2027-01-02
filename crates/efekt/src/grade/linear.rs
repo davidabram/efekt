@@ -12,7 +12,7 @@
 
 use super::count::{
     Add, Compare, Equal, Greater, Increment, Less, Max, Min, Multiply, Number, Ordering, Product,
-    Repeat, Select, Shift, Sum,
+    Repeat, Select, Shift, Subtract, Sum,
 };
 use super::pieces::Decide;
 use super::{Each, First, Linear, Times, WithoutLimit};
@@ -303,11 +303,11 @@ where
     T::Output: Together<T, U>,
     D: Settle<C>,
     D::Output: PerElement<U>,
-    C::Previous: Add<<T::Output as Together<T, U>>::Output>,
+    C::Previous: Add<<T::Output as Together<T, U>>::Previous>,
     C::Greatest: Add<<T::Output as Together<T, U>>::Output>,
 {
     type Least = <D::Output as PerElement<U>>::Least;
-    type Previous = Sum<C::Previous, <T::Output as Together<T, U>>::Output>;
+    type Previous = Sum<C::Previous, <T::Output as Together<T, U>>::Previous>;
     type Greatest = Sum<C::Greatest, <T::Output as Together<T, U>>::Output>;
 }
 
@@ -315,14 +315,18 @@ where
 ///
 /// It is linear if one of them has a limit.
 pub trait Together<T, U> {
+    /// The limit for all elements but one.
+    type Previous;
     type Output;
 }
 
 impl<T, U> Together<T, U> for Times<0> {
+    type Previous = Self;
     type Output = Self;
 }
 
 impl<T, U: Scale<Self>, const DIGIT: u8, X> Together<T, U> for Times<0, Times<DIGIT, X>> {
+    type Previous = Linear<Times<0>, U::Output, Self>;
     type Output = Linear<Times<0>, U::Output>;
 }
 
@@ -330,20 +334,34 @@ impl<T, U: Repeat> Together<T, U> for WithoutLimit
 where
     U::Output: Multiple<T>,
 {
+    type Previous = <U::Output as Multiple<T>>::Previous;
     type Output = <U::Output as Multiple<T>>::Output;
 }
 
 /// The lengths `T` this many times.
 pub trait Multiple<T> {
+    /// One time less, or never if this is 0.
+    type Previous;
     type Output;
 }
 
 impl<T> Multiple<T> for WithoutLimit {
+    type Previous = Self;
     type Output = Self;
 }
 
-impl<T: Scale<Self>, const DIGIT: u8, X> Multiple<T> for Times<DIGIT, X> {
-    type Output = Linear<Times<0>, T::Output>;
+impl<T> Multiple<T> for Times<0> {
+    type Previous = Self;
+    type Output = Self;
+}
+
+impl<T, const DIGIT: u8, X> Multiple<T> for Times<0, Times<DIGIT, X>>
+where
+    Self: Subtract<Times<1>>,
+    T: Scale<Self> + Scale<<Self as Subtract<Times<1>>>::Output>,
+{
+    type Previous = Linear<Times<0>, <T as Scale<<Self as Subtract<Times<1>>>::Output>>::Output>;
+    type Output = Linear<Times<0>, <T as Scale<Self>>::Output>;
 }
 
 /// This number for each of `N` iterations, where `N` depends on the length of a slice and is not 0.
@@ -434,7 +452,18 @@ macro_rules! digits {
             }
 
             impl<T, U: Scale<Self>, X> Together<T, U> for Times<$digit, X> {
+                type Previous = Linear<Times<0>, U::Output, Self>;
                 type Output = Linear<Times<0>, U::Output>;
+            }
+
+            impl<T, X> Multiple<T> for Times<$digit, X>
+            where
+                Self: Subtract<Times<1>>,
+                T: Scale<Self> + Scale<<Self as Subtract<Times<1>>>::Output>,
+            {
+                type Previous =
+                    Linear<Times<0>, <T as Scale<<Self as Subtract<Times<1>>>::Output>>::Output>;
+                type Output = Linear<Times<0>, <T as Scale<Self>>::Output>;
             }
 
             impl<T, N: Multiply<Self>, U: Scale<Self>, X> Iterated<T, N, U> for Times<$digit, X> {
@@ -546,6 +575,22 @@ mod tests {
             <Of<N2, N0, N0, N1> as PerElement<UnitB>>::Greatest = Of<N0, N0, N2>,
             <WithoutLimit as PerElement<UnitB>>::Least = N0,
             <WithoutLimit as PerElement<UnitB>>::Greatest = WithoutLimit,
+        }
+    }
+
+    /// `b` times `1 + min(a, 3)`, or `min(b, 3)` times `1 + a`.
+    #[test]
+    fn one_of_two_lengths_needs_a_limit() {
+        type Three = First<N3, N1, N0>;
+        type N4 = Times<4>;
+        same! {
+            <Of<N1, Three, N0> as PerElement<UnitB>>::Least = Of<N0, N0, N1>,
+            <Of<N1, Three, N0> as PerElement<UnitB>>::Previous = Of<N0, N0, N4, N4>,
+            <Of<N1, Three, N0> as PerElement<UnitB>>::Greatest = Of<N0, N0, N4>,
+            <Of<N1, N1, N0> as PerElement<Each<A, N0, Each<B, Three>>>>::Previous =
+                Of<N0, N2, Three, N1>,
+            <Of<N1, N1, N0> as PerElement<Each<A, N0, Each<B, Three>>>>::Greatest =
+                Of<N0, N3, Three>,
         }
     }
 }

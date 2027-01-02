@@ -234,6 +234,33 @@ fn budgets_can_be_mixed() {
     }
 }
 
+/// The macro does not know the limit, so nothing but the type of the product says that it is linear.
+#[test]
+fn a_constant_limits_a_product() {
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = at_most(pages.len() * OFFSET * 2), Write = at_most(pages.len() * GROUP))]
+    async fn nested(pages: &[u64], ids: &[u64]) -> Result<(), String> {
+        for _ in pages {
+            for id in ids.iter().take(OFFSET) {
+                env.store().read(*id).await?;
+                env.store().read(*id).await?;
+            }
+        }
+        for _ in ids.iter().take(GROUP) {
+            for id in pages {
+                env.store().write(*id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    check! {
+        |ids| nested(&[1; 9], ids) => 9 * ids.len().min(OFFSET) * 2, 9 * ids.len().min(GROUP);
+        |ids| nested(ids, &[1; 9]) => ids.len() * 9 * 2, ids.len() * GROUP;
+    }
+}
+
 /// With so many limits, there are more cases than the description can have. Nothing gets lost in a case that
 /// stands for several of them.
 #[test]
