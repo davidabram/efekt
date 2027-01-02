@@ -616,6 +616,8 @@ After the last arm, the function does not go on, because the compiler has checke
   even if it is no limit of the resulting lengths: `0..=5_000_000_000 | 100..` is every length, unless the first
   literal is 705,032,704. The largest literal of a chain such as `skip(a).skip(b)` is enough, because the macro adds
   them with 64 bits. A sum that no length reaches only leads to a case that never occurs.
+- **Macros can be `..`.** `[first, rest!()]` has two elements or any number of them, which only the compiler knows. So
+  such a pattern can match one element less or any number more, unless it contains another `..`.
 - **Names for the rest.** `rest @ ..` in `[_, rest @ .., _]` is the part `1..n - 1`, with a fact like any other part.
   Names of single elements hide other facts.
 - **Left out.** A `match` with a `#[cfg]` on one of its arms, and arrays and vectors themselves, for which the patterns

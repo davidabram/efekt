@@ -249,7 +249,21 @@ fn is_rest(element: &Pat) -> bool {
     }
 }
 
+/// Whether an element of a slice pattern could stand for any number of elements, because only the compiler knows what
+/// a macro in it expands to.
+fn is_open(element: &Pat) -> bool {
+    match element {
+        Pat::Ident(PatIdent {
+            subpat: Some((_, pattern)),
+            ..
+        }) => is_open(pattern),
+        _ => matches!(element, Pat::Macro(_) | Pat::Verbatim(_)),
+    }
+}
+
 /// Finds out how long a slice has to be for a pattern such as `[first, .., last]`.
+///
+/// A pattern has at most one `..`. So a macro can only expand to that if there is no other one.
 fn matched_list(pattern: &Pat) -> Option<Matched<'_>> {
     let slice = match pattern {
         Pat::Reference(pattern) => return matched_list(&pattern.pat),
@@ -258,10 +272,12 @@ fn matched_list(pattern: &Pat) -> Option<Matched<'_>> {
     };
     let (rest, elements): (Vec<_>, Vec<_>) = slice.elems.iter().partition(|part| is_rest(part));
     let length = elements.len() as u64;
-    let lengths = if rest.is_empty() {
-        Lengths::between(length, length)
-    } else {
+    let lengths = if !rest.is_empty() {
         Lengths::from(length)
+    } else if elements.iter().any(|element| is_open(element)) {
+        Lengths::from(length - 1)
+    } else {
+        Lengths::between(length, length)
     };
     let mut variables = Vec::new();
     let is_certain = elements
@@ -380,6 +396,18 @@ mod tests {
         }
     }
 
+    macro_rules! zero {
+        () => {
+            0
+        };
+    }
+
+    macro_rules! rest {
+        () => {
+            ..
+        };
+    }
+
     /// Compares what a pattern says with what it does for slices whose elements are all 0 or all 1.
     #[test]
     fn patterns_match_what_they_say() {
@@ -408,6 +436,7 @@ mod tests {
             [], [_], [_, _], [first, ..], [.., last], [first, rest @ ..], [rest @ .., last],
             [a, rest @ .., b], [..], [0, rest @ ..], [0], [] | [_], [] | [0, ..], [_] | [0, _, ..],
             &[], &[_, ..], whole @ [_, ..], all, _,
+            [zero!(), _], [zero!(), ..], [_, rest!()], [rest!(), zero!()], [_, others @ rest!()],
         );
         check!(false, list => list.len();
             0, 1, 0 | 1, 0..=3, 2..5, 3.., (..2), (..=2), 1 | 4.., few @ 1..=2, other, _,

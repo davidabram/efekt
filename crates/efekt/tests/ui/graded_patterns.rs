@@ -127,4 +127,49 @@ async fn outcome_of_the_rest(ids: &[u64]) -> Result<(), String> {
     Ok(())
 }
 
+macro_rules! rest {
+    () => {
+        ..
+    };
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn macro_is_the_rest(ids: &[u64]) -> Result<(), String> {
+    match ids {
+        [first, rest!()] => {
+            let _ = env.store().read(first).await;
+            let _ = env.store().read(first).await;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn macro_is_a_named_rest(ids: &[u64]) -> Result<(), String> {
+    let [first, _others @ rest!()] = ids else {
+        return Ok(());
+    };
+    let _ = env.store().read(first).await;
+    let _ = env.store().read(first).await;
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn failed_guard(ids: &[u64], is_allowed: bool) -> Result<(), String> {
+    match ids.len() {
+        0 if is_allowed => {}
+        _ => {
+            let _ = env.store().read(&0).await;
+        }
+    }
+    Ok(())
+}
+
 fn main() {}
