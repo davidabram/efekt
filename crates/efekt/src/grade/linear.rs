@@ -14,7 +14,8 @@ use super::count::{
     Add, Compare, Equal, Greater, Increment, Less, Max, Min, Multiply, Number, Ordering, Product,
     Repeat, Select, Shift, Sum,
 };
-use super::{Each, Linear, Times, WithoutLimit};
+use super::pieces::Decide;
+use super::{Each, First, Linear, Times, WithoutLimit};
 
 impl<C: Number, T: Terms> Number for Linear<C, T> {}
 
@@ -97,7 +98,7 @@ impl<C, T, D> Repeat for Linear<C, T, D> {
     type Output = WithoutLimit;
 }
 
-/// The sum of the factors, each of which counts for a length that is not known.
+/// The greatest sum for lengths that are not known, if there is one.
 impl Repeat for () {
     type Output = Times<0>;
 }
@@ -147,10 +148,9 @@ where
     C1: Add<D2>,
     C2: Add<D1>,
     T1: Compare<T2>,
-    Sum<C1, D2>: Compare<Sum<C2, D1>>,
-    Ordering<Sum<C1, D2>, Sum<C2, D1>>: And<Ordering<T1, T2>>,
+    T1::Output: Decide<Sum<C1, D2>, Sum<C2, D1>>,
 {
-    type Output = <Ordering<Sum<C1, D2>, Sum<C2, D1>> as And<Ordering<T1, T2>>>::Output;
+    type Output = <T1::Output as Decide<Sum<C1, D2>, Sum<C2, D1>>>::Output;
 }
 
 impl<L, K1, T1, K2, T2> Compare<Each<L, K2, T2>> for Each<L, K1, T1>
@@ -262,7 +262,7 @@ impl<L, K: Multiply<N>, T: Scale<N>, N> Scale<N> for Each<L, K, T> {
 /// This number for each element of a slice, whose length is `U`.
 ///
 /// The product of two lengths is not linear. So if this number depends on a length itself, only its
-/// constant counts for the least number, and there is no greatest one.
+/// constant counts for the least number, and [`Together`] for the greatest one.
 pub trait PerElement<U> {
     /// At least this number in all elements.
     type Least;
@@ -276,6 +276,12 @@ impl<U> PerElement<U> for Times<0> {
     type Least = Self;
     type Previous = Self;
     type Greatest = Self;
+}
+
+impl<U: Scale<Self>, N, K, R> PerElement<U> for First<N, K, R> {
+    type Least = Linear<Times<0>, U::Output>;
+    type Previous = Linear<Times<0>, U::Output>;
+    type Greatest = Linear<Times<0>, U::Output>;
 }
 
 impl<U> PerElement<U> for WithoutLimit {
@@ -294,14 +300,50 @@ impl<U, C, T, D> PerElement<U> for Linear<C, T, D>
 where
     C: PerElement<U>,
     T: Repeat,
+    T::Output: Together<T, U>,
     D: Settle<C>,
     D::Output: PerElement<U>,
-    C::Previous: Add<T::Output>,
-    C::Greatest: Add<T::Output>,
+    C::Previous: Add<<T::Output as Together<T, U>>::Output>,
+    C::Greatest: Add<<T::Output as Together<T, U>>::Output>,
 {
     type Least = <D::Output as PerElement<U>>::Least;
-    type Previous = Sum<C::Previous, T::Output>;
-    type Greatest = Sum<C::Greatest, T::Output>;
+    type Previous = Sum<C::Previous, <T::Output as Together<T, U>>::Output>;
+    type Greatest = Sum<C::Greatest, <T::Output as Together<T, U>>::Output>;
+}
+
+/// A limit for the product of the lengths `T` with the length `U`, where this is the greatest sum for `T`.
+///
+/// It is linear if one of them has a limit.
+pub trait Together<T, U> {
+    type Output;
+}
+
+impl<T, U> Together<T, U> for Times<0> {
+    type Output = Self;
+}
+
+impl<T, U: Scale<Self>, const DIGIT: u8, X> Together<T, U> for Times<0, Times<DIGIT, X>> {
+    type Output = Linear<Times<0>, U::Output>;
+}
+
+impl<T, U: Repeat> Together<T, U> for WithoutLimit
+where
+    U::Output: Multiple<T>,
+{
+    type Output = <U::Output as Multiple<T>>::Output;
+}
+
+/// The lengths `T` this many times.
+pub trait Multiple<T> {
+    type Output;
+}
+
+impl<T> Multiple<T> for WithoutLimit {
+    type Output = Self;
+}
+
+impl<T: Scale<Self>, const DIGIT: u8, X> Multiple<T> for Times<DIGIT, X> {
+    type Output = Linear<Times<0>, T::Output>;
 }
 
 /// This number for each of `N` iterations, where `N` depends on the length of a slice and is not 0.
@@ -327,13 +369,42 @@ impl<N> PerIteration<N> for WithoutLimit {
     type Greatest = Self;
 }
 
-impl<N, C: Multiply<N>, T: Repeat, D: Settle<C>> PerIteration<N> for Linear<C, T, D>
+impl<N, U, C, T, D> PerIteration<Linear<N, U>> for Linear<C, T, D>
 where
-    D::Output: Multiply<N>,
-    C::Output: Add<T::Output>,
+    C: Multiply<Linear<N, U>>,
+    T: Repeat,
+    T::Output: Iterated<T, N, U>,
+    D: Settle<C>,
+    D::Output: Multiply<Linear<N, U>>,
+    C::Output: Add<<T::Output as Iterated<T, N, U>>::Output>,
 {
-    type Least = Product<D::Output, N>;
-    type Greatest = Sum<C::Output, T::Output>;
+    type Least = Product<D::Output, Linear<N, U>>;
+    type Greatest = Sum<C::Output, <T::Output as Iterated<T, N, U>>::Output>;
+}
+
+/// The same as [`Together`] for `N + U` iterations.
+pub trait Iterated<T, N, U> {
+    type Output;
+}
+
+impl<T, N, U> Iterated<T, N, U> for Times<0> {
+    type Output = Self;
+}
+
+impl<T, N, U, const DIGIT: u8, X> Iterated<T, N, U> for Times<0, Times<DIGIT, X>>
+where
+    N: Multiply<Self>,
+    U: Scale<Self>,
+{
+    type Output = Linear<N::Output, U::Output>;
+}
+
+impl<T, N, U: Repeat> Iterated<T, N, U> for WithoutLimit
+where
+    N: Add<U::Output>,
+    N::Output: Multiple<T>,
+{
+    type Output = <N::Output as Multiple<T>>::Output;
 }
 
 /// A number that is at most `C` minus this one, which is exact if this one is 0.
@@ -360,6 +431,14 @@ macro_rules! digits {
 
             impl<C, X> Settle<C> for Times<$digit, X> {
                 type Output = Times<0>;
+            }
+
+            impl<T, U: Scale<Self>, X> Together<T, U> for Times<$digit, X> {
+                type Output = Linear<Times<0>, U::Output>;
+            }
+
+            impl<T, N: Multiply<Self>, U: Scale<Self>, X> Iterated<T, N, U> for Times<$digit, X> {
+                type Output = Linear<N::Output, U::Output>;
             }
         )*
     };

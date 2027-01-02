@@ -235,6 +235,11 @@ pub mod __private {
         Exact, Length, Unmeasured, applied, called, constant, fact, known, part,
     };
     pub use crate::grade::collections::{SliceMethods, is_collection};
+    pub use crate::grade::constants::{
+        Adapted, Any, Choosing, Digits, Every, Range, Skipping, Taking, decimal, declared,
+        selected, selection,
+    };
+    pub use crate::grade::count::{Product, Sum};
     pub use crate::grade::flow::{
         Contained, DeclaredBeforeMacro, Slot, after, arrive, assume, begin, can_end, either,
         impossible, leave, link, never, plus, restated, same_function, same_variable, skipped,
@@ -245,6 +250,7 @@ pub mod __private {
         fresh, iterated, iterations, repeat, spend_each, visited,
     };
     pub use crate::grade::outcome::{attempt, can_fail, can_succeed, outcomes};
+    pub use crate::grade::pieces::{Limited, Reduced};
     pub use crate::outcome::Outcome;
     pub use crate::perform::{Perform, recorded};
     /// The macros of the standard library that the description of a function can rely on.

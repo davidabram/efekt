@@ -40,6 +40,14 @@
 //! the first parameter, and so on. [`Depends`] marks such a contract, and callers replace the lengths by
 //! those of their arguments.
 //!
+//! If not every element counts the same, the factor is a list: in [`First<N, K, R>`](First), each of the first
+//! `N` elements counts `K`, and `R` says the same about the others. `items.len().min(10)` has the factor
+//! `First<Times<0, Times<1>>, Times<1>, Times<0>>`, and for `items.len().saturating_sub(10)`, the last two are
+//! exchanged. There is only one such list for each number, and for both of these together, it is `Times<1>`.
+//!
+//! The name of a constant is never a part of a number. The compiler evaluates it where the contract is, so it makes
+//! no difference to anybody else whether a contract has the constant or its value.
+//!
 //! # Checks
 //!
 //! A contract is a list of labels with their bounds. The compiler finds each label of an operation in
@@ -76,11 +84,13 @@ use core::marker::PhantomData;
 pub(crate) mod adapters;
 pub(crate) mod arguments;
 pub(crate) mod collections;
+pub(crate) mod constants;
 pub(crate) mod count;
 pub(crate) mod flow;
 pub(crate) mod iteration;
 pub(crate) mod linear;
 pub(crate) mod outcome;
+pub(crate) mod pieces;
 
 use count::{Compare, Number, Ordering, Select};
 use outcome::Judge;
@@ -105,6 +115,13 @@ pub struct Linear<C, T, D = Times<0>>(PhantomData<(C, T, D)>);
 
 /// `K` times the length `L`, in addition to the lengths in `T`.
 pub struct Each<L, K, T = ()>(PhantomData<(L, K, T)>);
+
+/// The factor of a length of which not every element counts the same: `K` for each of the first `N` elements, and
+/// `R` for those after them.
+///
+/// `items.len().min(10)` counts the first 10 elements once and the others not at all, so the factor is
+/// `First<Times<0, Times<1>>, Times<1>, Times<0>>`. `R` can be another `First`.
+pub struct First<N, K, R>(PhantomData<(N, K, R)>);
 
 /// The length of a slice that a function takes as the parameter at this position, beginning with 0.
 pub enum Argument<const POSITION: usize> {}

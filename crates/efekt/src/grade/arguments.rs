@@ -6,11 +6,12 @@
 
 use core::marker::PhantomData;
 
-use super::count::{Add, Multiply, Repeat, Sum};
+use super::count::{Add, Repeat, Sum};
 use super::flow::{Charge, DeclaredIn, LinkedTo, Reachable, Respects, Slot};
 use super::iteration::Repeated;
 use super::linear::PerElement;
 use super::outcome::{Dependent, Divide};
+use super::pieces::CountOf;
 use super::{
     AndThen, AtLeast, AtMost, Between, Depends, Each, Exactly, Linear, Occurs, OnOutcome, Optional,
     OrElse, Then, Times, Ungraded, Unlimited, WithoutLimit,
@@ -311,7 +312,7 @@ where
     type Greatest = Sum<K::Greatest, T::Greatest>;
 }
 
-impl<P, K: Multiply<N>, T: Evaluate<L>, N, L> Evaluate<(Exact<N>, L)> for Each<P, K, T>
+impl<P, K: CountOf<N>, T: Evaluate<L>, N, L> Evaluate<(Exact<N>, L)> for Each<P, K, T>
 where
     K::Output: Add<T::Least> + Add<T::Greatest>,
 {

@@ -51,6 +51,7 @@ pub trait Add<N> {
     type Output;
 }
 
+/// See [`Add`].
 pub type Sum<M, N> = <M as Add<N>>::Output;
 
 impl<N> Add<N> for () {
@@ -80,6 +81,7 @@ pub trait Multiply<N> {
     type Output;
 }
 
+/// See [`Multiply`].
 pub type Product<M, N> = <M as Multiply<N>>::Output;
 
 impl<N> Multiply<N> for () {
@@ -217,6 +219,69 @@ impl<M, N> OrElse<M, N> for Greater {
     type Output = Self;
 }
 
+/// This number without another one, which must not be greater.
+pub trait Subtract<N> {
+    type Output;
+}
+
+impl<const DIGIT: u8, T, N> Subtract<N> for Times<DIGIT, T>
+where
+    Self: Deduct<N>,
+    <Self as Deduct<N>>::Output: Whole,
+{
+    type Output = <<Self as Deduct<N>>::Output as Whole>::Output;
+}
+
+/// The same for a number of tens, which is left out if it is 0.
+pub trait Deduct<N> {
+    type Output;
+}
+
+impl Deduct<()> for () {
+    type Output = Self;
+}
+
+impl<const DIGIT: u8, T> Deduct<()> for Times<DIGIT, T> {
+    type Output = Self;
+}
+
+impl<T: Deduct<U>, U> Deduct<Times<0, U>> for Times<0, T>
+where
+    T::Output: Untrimmed,
+{
+    type Output = <T::Output as Untrimmed>::Output;
+}
+
+/// The number before this one, which is left out if it is 0. This one is not 0.
+pub trait Decrement {
+    type Output;
+}
+
+impl<T: Decrement> Decrement for Times<0, T> {
+    type Output = Times<9, T::Output>;
+}
+
+impl Decrement for Times<1> {
+    type Output = ();
+}
+
+impl<const DIGIT: u8, T> Decrement for Times<1, Times<DIGIT, T>> {
+    type Output = Times<0, Times<DIGIT, T>>;
+}
+
+/// A number that is 0 if it has been left out.
+pub trait Whole {
+    type Output;
+}
+
+impl Whole for () {
+    type Output = Times<0>;
+}
+
+impl<const DIGIT: u8, T> Whole for Times<DIGIT, T> {
+    type Output = Self;
+}
+
 pub struct Digit<const DIGIT: u8>;
 
 /// The digit before this one. There is none for 0.
@@ -319,8 +384,41 @@ macro_rules! digits {
             impl Previous for Digit<$digit> {
                 type Output = Digit<$previous>;
             }
+
+            impl<T: Deduct<U>, U> Deduct<Times<0, U>> for Times<$digit, T> {
+                type Output = Times<$digit, T::Output>;
+            }
+
+            impl<const DIGIT: u8, T, U> Deduct<Times<$digit, U>> for Times<DIGIT, T>
+            where
+                Self: Deduct<Times<$previous, U>>,
+                <Self as Deduct<Times<$previous, U>>>::Output: Decrement,
+            {
+                type Output = <<Self as Deduct<Times<$previous, U>>>::Output as Decrement>::Output;
+            }
         )*
     };
+}
+
+macro_rules! decrements {
+    ($($previous:literal => $digit:literal),* $(,)?) => {
+        $(
+            impl<T> Decrement for Times<$digit, T> {
+                type Output = Times<$previous, T>;
+            }
+        )*
+    };
+}
+
+decrements! {
+    1 => 2,
+    2 => 3,
+    3 => 4,
+    4 => 5,
+    5 => 6,
+    6 => 7,
+    7 => 8,
+    8 => 9,
 }
 
 digits! {
@@ -413,6 +511,21 @@ mod tests {
         ($($left:ty = $right:ty),* $(,)?) => {
             $(same(PhantomData::<$left>, PhantomData::<$right>);)*
         };
+    }
+
+    #[test]
+    fn a_number_is_subtracted_with_a_borrow() {
+        same! {
+            <N12 as Subtract<N12>>::Output = Times<0>,
+            <N12 as Subtract<N10>>::Output = Times<2>,
+            <N12 as Subtract<N9>>::Output = Times<3>,
+            <N12 as Subtract<Times<0>>>::Output = N12,
+            <N100 as Subtract<Times<1>>>::Output = N99,
+            <N100 as Subtract<N99>>::Output = Times<1>,
+            <N198 as Subtract<N99>>::Output = N99,
+            <N198 as Subtract<N100>>::Output = Times<8, Times<9>>,
+            <Times<0> as Subtract<Times<0>>>::Output = Times<0>,
+        }
     }
 
     #[test]
