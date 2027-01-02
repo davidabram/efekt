@@ -74,6 +74,9 @@ without `r#`. If the meaning of a name matters, as for `Ok`, the generated code 
 **What the macro sees has to be what the compiler parses.** The compiler ignores where a fragment of a
 `macro_rules!` macro ends if another macro receives it. `Parenthesize` restores the limits.
 
+**A contract must not change what the function does.** If something can only be checked in another form, that
+form must never run. [Macros](#macros) show how.
+
 **Conditions apply to the description as well.** `#[cfg]` on a statement also removes its calls from
 the description.
 
@@ -354,6 +357,58 @@ if no way knows the outcome, but the effects of one of them depend on it, as in
   name of its variables then belonged to a pair from outside of the loop, and the effects of the iteration
   were lost. Now, no number is used both in an iteration and around the loop, so such a mistake is an error
   of the compiler. The macro also checks that nothing changes the state without a statement.
+
+### Macros
+
+Only the compiler knows what a macro of the user expands to. It could jump, perform an operation, or declare
+another `items`. An earlier version evaluated every macro in a closure, which rules out all of that, but is
+another program: after `let count = 3; replace!(count);`, the function continued with 3 instead of the value
+from the macro, and `field!(state.count) += 1` changed a copy.
+
+**Jumps.** The closure is now only a proof. It returns `Contained`, which nothing else can return, so a hidden
+`return`, `?`, `break`, `continue` or `.await` does not compile.
+
+- A macro that is a **statement** remains where it is. The closure contains a copy in front of it, in a branch
+  that never runs.
+- A macro that is an **expression** cannot have such a copy, because only its surroundings tell its type. So it
+  is in the closure, and the body with the description never runs. `Flow::plain` is a second body without any
+  of that, and the same as in a function without a contract. The first one is then in a future that is never
+  created. Otherwise it would take part in the size of the future.
+
+**Names.** What is known about a variable from before a macro is only used if the compiler confirms that the name
+still means this variable:
+
+```rust,ignore
+let count = items.len();
+let guard: DeclaredBeforeMacro<'_>;
+replace!(count);
+if false {
+    guard = same_variable(&count); // borrows `count` for as long as `guard` exists
+    return never();
+}
+for index in 0..count { /* … */ }
+```
+
+The `return` drops all variables in the opposite order of their declaration. If the macro has declared `count`,
+then it is dropped before `guard`, which still borrows it. That is an error. If it is the variable from before,
+nothing happens. Names and the origin of their tokens do not matter here, so this is true for procedural macros
+as well. `same_function` does the same for the name of a function that is called with lengths, because a closure
+such as `|a, b| copy(b, a)` could have replaced it. The borrow could make the future larger, so this body does
+not run either.
+
+This does not cover constants and statics, which are never dropped, and which exist in the whole block. So at the
+beginning of a block with a macro as a statement, `let items @ _ = ();` in a `const` proves that no item has the
+name of a variable about which something is known.
+
+A macro with the name of one from the standard library needs none of that if its copy is in parentheses. The
+compiler accepts only an expression there, and that declares nothing. The name decides which proof is used, and
+never whether there is one.
+
+`tests/transparency.rs` runs functions with and without a contract, and compares what they read and drop, in which
+order, and what they return. It covers macros in both positions, shadowed names, places, values that are moved
+only sometimes, temporaries and early returns. Everything else that `#[effects]` adds to a body that runs is a call
+which returns its argument, or a variable without a size. The exception is `panic!` and the other macros that never
+complete. They are still evaluated in a closure, whose type proves that nothing follows.
 
 ### Which variable
 
@@ -697,8 +752,8 @@ Everything else has no companion, such as the values of blocks and functions.
 
 Wherever a condition, a position or a part relies on the length of a slice, the generated code contains
 `known(items, __efekt_length_items, claim)` in place of `items`. It returns `items`, and only compiles if the
-companion has the type of the claim. So a macro that declares another `items` leads to an error instead of a
-wrong case.
+companion has the type of the claim. A macro that declares another `items` does not declare another companion, so
+[the compiler confirms](#macros) that the name still means the same variable.
 
 Hygiene keeps macros from declaring a companion, but not the user, whose names have the same origin. With
 `let __efekt_length_others = __efekt_length_items;`, a loop over `others` would count as one over `items`. So a

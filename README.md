@@ -1140,15 +1140,29 @@ The compiler reports all of this in `cargo check`, and in generic functions with
 [`docs/effect-checker.md`](docs/effect-checker.md) describes how the checker works, and what its
 correctness depends on.
 
+A contract never changes what a function does. Macros run where they are, as in a function without
+`#[effects]`: they can declare variables for the code after them, expand to a place, as in
+`field!(state.count) += 1`, and move a variable only sometimes. This also goes for macros that the
+compiler does not know anything about, such as those of a logging library.
+
 #### What does not work with a contract
 
 The compiler rejects these, and accepts them in functions without `#[effects]`:
 
 - `.await` in the arguments of a macro, or in a match guard. Bind the result to a variable first.
-- Macros that contain a `return`, `?` or `break`, such as `bail!`, and macros that declare variables
-  for the code after them. Every macro is evaluated in a closure, which also means that
-  `vec![Box::new(|x| x)]` does not see the type that is expected of it. There is no error if another
-  variable with the same name exists before the macro: the code after it then uses that one.
+- Macros that contain a `return`, `?` or `break`, such as `bail!`. A copy of each macro in a closure, which
+  never runs, proves that there is none. So `vec![Box::new(|x| x)]` has to compile without the type that is
+  expected of it, and a macro cannot initialize a variable that is declared without a value, or implement a
+  trait for a type outside of the function.
+- Macros that replace a variable whose length or outcome the contract relies on, if the code after them uses
+  that name. The error is `does not live long enough`, and shows where the macro declares the other variable.
+  Write the `let` yourself, or choose another name:
+
+  ```rust,ignore
+  let count = items.len();
+  replace!(count);              // declares `let count = 5;`
+  for index in 0..count { … }   // error: `count` does not live long enough
+  ```
 - Functions that call themselves. They need a `Box`, which hides the grade. `assume_grade` can state
   it.
 - More than three compound assignments such as `a[x.await?] += y.await?` within each other. The types
@@ -1168,7 +1182,8 @@ Some correct contracts are rejected as well, because the compiler only sees the 
   `let is_ok = result.is_ok();`. Use `match` or `if result.is_ok()` directly, and bind each result with a
   `let` of its own.
 - A variable from a pattern needs a new name. In `match result { result => … }`, the outcome of the inner
-  `result` is not known, and in `match result { other => … }` it is.
+  `result` is not known, and in `match result { other => … }` it is. After a macro that is a statement and not
+  from the standard library, neither is known. Write `Err(error) => Err(error)`, or put the macro into braces.
 - `if let Err(Missing) = result { … }` counts as a pattern that might not match, because `Missing` could be
   a constant. If it is a `struct` without fields, use `Err(_)` or `result.is_err()`. A constant whose name
   begins with a lowercase letter, as in `Ok(limit)`, is an error if the pattern decides about effects. Write
@@ -1902,6 +1917,10 @@ change how deeply functions can await each other.
 An operation costs four to five milliseconds instead of two if its result stays in a variable while others
 follow. A function that keeps 40 results until its end takes 232 milliseconds to check. There is no limit on
 their number. The [effect checker](docs/effect-checker.md#what-it-costs) explains what these times consist of.
+
+A function that uses the value of a macro, such as `format!`, takes three to four milliseconds longer, because the
+compiler checks the contract on a second copy of the body. The same goes for a macro that is a statement and not
+from the standard library, if the contract relies on a variable from before it. Other macros cost nothing.
 
 The number of iterations does not matter: `cargo check` takes between 51 and 62 milliseconds for a loop
 with 1 iteration, with 1,000,000 and with 1,000,000,000. Nested loops matter if each of them has a
