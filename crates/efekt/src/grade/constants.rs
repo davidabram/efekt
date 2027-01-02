@@ -19,16 +19,30 @@ const DIGITS: u32 = 10;
 
 const TOO_MANY: u8 = 10;
 
+/// The value of each digit. The compiler evaluates many of them, and a table takes it less time than a power.
+const PLACES: [u64; DIGITS as usize] = [
+    1,
+    10,
+    100,
+    1_000,
+    10_000,
+    100_000,
+    1_000_000,
+    10_000_000,
+    100_000_000,
+    1_000_000_000,
+];
+
 /// A digit of a constant in an iterator, beginning with the last one.
 ///
 /// If there are too many of them, this returns no digit for the last one, and nothing is known about the number.
 #[must_use]
 pub const fn decimal(value: usize, position: u32) -> u8 {
-    let value = value as u128;
-    if value >= 10_u128.pow(DIGITS) {
+    let value = value as u64;
+    if value / 10 >= PLACES[9] {
         return if position == 0 { TOO_MANY } else { 0 };
     }
-    (value / 10_u128.pow(position) % 10) as u8
+    (value / PLACES[position as usize] % 10) as u8
 }
 
 /// A digit of a constant in a contract, beginning with the last one.
