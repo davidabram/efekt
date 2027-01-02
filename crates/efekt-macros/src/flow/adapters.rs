@@ -151,15 +151,13 @@ impl<'a> Chain<'a> {
         })
     }
 
-    /// The greatest number of elements that the chain skips at once.
-    ///
-    /// A smaller number than the literal says would make it visit more elements, unlike one in `take`.
+    /// The greatest literal in the chain.
     pub fn literal(&self) -> u64 {
-        let skipped = self.adapters.iter().map(|(adapter, _)| match adapter {
-            Adapter::Skip(count) => *count,
-            _ => 0,
+        let literals = self.adapters.iter().map(|(adapter, _)| match adapter {
+            Adapter::Skip(count) | Adapter::Take(count) => *count,
+            Adapter::All | Adapter::Some => 0,
         });
-        skipped.max().unwrap_or_default()
+        literals.max().unwrap_or_default()
     }
 
     /// The adapters without the iterator, which the evidence needs.

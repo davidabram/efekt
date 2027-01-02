@@ -611,7 +611,11 @@ After the last arm, the function does not go on, because the compiler has checke
 - **Names can be constants.** In `[first, ..]`, `first` is a variable or a constant. If a set relies on a variable,
   `prove_names` adds `let first @ _ = ();` to the generated code, which is an error for a constant.
 - **Literals have to fit.** `70_000..` is not that number where `usize` has 16 bits, if a crate allows
-  `overflowing_literals`. So greater literals than `u16::MAX` are compared with `usize::MAX` at compile time.
+  `overflowing_literals`. So greater literals than `u16::MAX` are compared with `usize::MAX` at compile time, on the
+  target and not where the macro runs. This concerns every literal in a comparison, a pattern, a part or an adapter,
+  even if it is no limit of the resulting lengths: `0..=5_000_000_000 | 100..` is every length, unless the first
+  literal is 705,032,704. The largest literal of a chain such as `skip(a).skip(b)` is enough, because the macro adds
+  them with 64 bits. A sum that no length reaches only leads to a case that never occurs.
 - **Names for the rest.** `rest @ ..` in `[_, rest @ .., _]` is the part `1..n - 1`, with a fact like any other part.
   Names of single elements hide other facts.
 - **Left out.** A `match` with a `#[cfg]` on one of its arms, and arrays and vectors themselves, for which the patterns

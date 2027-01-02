@@ -10,7 +10,7 @@
 //! A macro sees names, but not what they refer to. So whoever relies on a name adds a [`Proofs`] entry,
 //! which does not compile if the name refers to something else.
 
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::{Literal, Span, TokenStream};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::{
@@ -824,7 +824,13 @@ impl Tracer {
     pub fn prove_literal(&mut self, number: u64) {
         if number > u16::MAX.into() {
             let message = format!("{number} is greater than any length on this target");
-            let check = quote!(::core::assert!(usize::MAX as u128 >= #number as u128, #message););
+            let number = Literal::u128_suffixed(number.into());
+            let check = quote! {
+                ::core::assert!(
+                    ::core::primitive::usize::MAX as ::core::primitive::u128 >= #number,
+                    #message,
+                );
+            };
             self.proofs
                 .add(number.to_string(), &self.conditions, &check);
         }

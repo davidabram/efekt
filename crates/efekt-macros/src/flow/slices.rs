@@ -620,7 +620,7 @@ impl Tracer {
             return None;
         }
         self.prove_names(&matched.variables);
-        self.prove_literal(matched.literal());
+        self.prove_literal(matched.literal);
         let steps = self.part(|tracer| tracer.examine(value, &subject));
         let condition = matched.condition(subject.measured().size);
         Some(if steps.is_empty() {

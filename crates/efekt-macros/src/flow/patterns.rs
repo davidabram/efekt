@@ -39,13 +39,6 @@ impl Lengths {
         self.0.is_empty()
     }
 
-    /// The greatest number that is a limit of the set.
-    fn limit(&self) -> u64 {
-        let limits = self.0.iter();
-        let limits = limits.map(|(least, greatest)| greatest.unwrap_or(*least));
-        limits.max().unwrap_or_default()
-    }
-
     /// The lengths that are not in another set.
     pub fn without(&self, other: &Self) -> Self {
         let mut intervals = self.0.clone();
@@ -105,6 +98,8 @@ pub struct Matched<'a> {
     pub certain: Lengths,
     /// Names that have to be variables for that. A constant with the same name only matches some values.
     pub variables: Vec<&'a Ident>,
+    /// The greatest literal that the result relies on, even if it is not a limit of the lengths.
+    pub literal: u64,
 }
 
 impl Matched<'_> {
@@ -113,6 +108,7 @@ impl Matched<'_> {
             certain: lengths.clone(),
             possible: lengths,
             variables: Vec::new(),
+            literal: 0,
         }
     }
 
@@ -127,11 +123,6 @@ impl Matched<'_> {
     /// Whether the pattern says nothing about the length.
     pub fn is_unknown(&self) -> bool {
         self.possible == Lengths::all() && self.certain.is_empty()
-    }
-
-    /// The greatest literal that the result relies on.
-    pub fn literal(&self) -> u64 {
-        self.possible.limit().max(self.certain.limit())
     }
 
     /// Whether the pattern matches every value.
@@ -192,6 +183,7 @@ impl Subject {
                     all.possible = all.possible.with(&case.possible);
                     all.certain = all.certain.with(&case.certain);
                     all.variables.extend(case.variables);
+                    all.literal = all.literal.max(case.literal);
                     all
                 })
             }
@@ -285,15 +277,16 @@ fn matched_list(pattern: &Pat) -> Option<Matched<'_>> {
         possible: lengths,
         certain,
         variables,
+        literal: 0,
     })
 }
 
 /// Finds out which lengths are in a pattern such as `3` or `1..=4`.
 fn matched_length(pattern: &Pat) -> Option<Matched<'_>> {
-    let lengths = match pattern {
+    let (lengths, literal) = match pattern {
         Pat::Lit(number) => {
             let number = literal(&Expr::Lit(number.clone()))?;
-            Lengths::between(number, number)
+            (Lengths::between(number, number), number)
         }
         Pat::Range(PatRange {
             attrs,
@@ -306,18 +299,26 @@ fn matched_length(pattern: &Pat) -> Option<Matched<'_>> {
                 Some(start) => start?,
                 None => 0,
             };
-            match (limit(end), limits) {
+            let end = match limit(end) {
+                Some(end) => Some(end?),
+                None => None,
+            };
+            let lengths = match (end, limits) {
                 (None, _) => Lengths::from(least),
-                (Some(end), RangeLimits::Closed(_)) => Lengths::between(least, end?),
-                (Some(end), RangeLimits::HalfOpen(_)) => match end?.checked_sub(1) {
+                (Some(end), RangeLimits::Closed(_)) => Lengths::between(least, end),
+                (Some(end), RangeLimits::HalfOpen(_)) => match end.checked_sub(1) {
                     Some(greatest) => Lengths::between(least, greatest),
                     None => Lengths::default(),
                 },
-            }
+            };
+            (lengths, end.unwrap_or_default().max(least))
         }
         _ => return None,
     };
-    Some(Matched::exactly(lengths))
+    Some(Matched {
+        literal,
+        ..Matched::exactly(lengths)
+    })
 }
 
 #[cfg(test)]
@@ -411,6 +412,28 @@ mod tests {
         check!(false, list => list.len();
             0, 1, 0 | 1, 0..=3, 2..5, 3.., (..2), (..=2), 1 | 4.., few @ 1..=2, other, _,
         );
+    }
+
+    /// With `overflowing_literals`, each of them can be another number on a target with fewer bits.
+    #[test]
+    fn no_literal_is_forgotten() {
+        for (tokens, literal) in [
+            (quote::quote!(7), 7),
+            (quote::quote!(3..=7), 7),
+            (quote::quote!(3..7), 7),
+            (quote::quote!(7..), 7),
+            (quote::quote!(7..=3), 7),
+            (quote::quote!(0..=7 | 2..), 7),
+            (quote::quote!(few @ (1 | 7) if is_allowed), 7),
+            (quote::quote!(_), 0),
+        ] {
+            let pattern = pattern(&tokens);
+            assert_eq!(
+                subject(false).matched(&pattern).literal,
+                literal,
+                "{tokens}"
+            );
+        }
     }
 
     #[test]

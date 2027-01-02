@@ -1379,7 +1379,7 @@ impl Tracer {
         }
         for matched in &matched {
             self.prove_names(&matched.variables);
-            self.prove_literal(matched.literal());
+            self.prove_literal(matched.literal);
         }
         self.examine(value, &subject);
         let size = subject.measured().size;
@@ -2097,7 +2097,9 @@ mod tests {
 
     #[test]
     fn a_literal_that_could_overflow_is_proved() {
-        let is_proved = |body| rewritten_slices(body).contains("usize::MAXasu128>=70000");
+        let is_proved = |body| {
+            rewritten_slices(body).contains("usize::MAXas::core::primitive::u128>=70000u128")
+        };
         assert!(is_proved(parse_quote!({
             for id in ids.iter().skip(70_000) {
                 read(id).await;
@@ -2114,8 +2116,18 @@ mod tests {
                 _ => read(1).await,
             }
         })));
-        assert!(!is_proved(parse_quote!({
+        assert!(is_proved(parse_quote!({
             for id in ids.iter().take(70_000) {
+                read(id).await;
+            }
+        })));
+        assert!(is_proved(parse_quote!({
+            for _ in (0..10).take(70_000) {
+                read(1).await;
+            }
+        })));
+        assert!(!is_proved(parse_quote!({
+            for id in ids.iter().take(7) {
                 read(id).await;
             }
         })));
