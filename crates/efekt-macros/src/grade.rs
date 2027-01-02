@@ -7,7 +7,7 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, Error, Ident, Lit, Meta, Path, Token, parenthesized};
 
-use crate::number::{Length, Number};
+use crate::number::{Constant, Names, Number};
 
 /// Turns the arguments of `grade!` into a type.
 pub fn expand(tokens: TokenStream) -> TokenStream {
@@ -111,20 +111,18 @@ impl Grade {
         grade.map(Self::complete).transpose()
     }
 
-    /// Every length that the grade depends on, wherever it is written.
-    pub fn lengths(&self) -> Vec<&Length> {
-        fn of(bound: &Bound) -> Vec<&Length> {
+    /// Every parameter on whose length the grade depends, wherever it is written.
+    pub fn parameters(&self) -> Vec<&Ident> {
+        fn of(bound: &Bound) -> Vec<&Ident> {
             match bound {
                 Bound::Exactly(number) | Bound::AtMost(number) | Bound::AtLeast(number) => {
-                    number.lengths.iter().collect()
+                    number.parameters()
                 }
                 Bound::Between(least, greatest) => {
-                    least.lengths.iter().chain(&greatest.lengths).collect()
+                    [least.parameters(), greatest.parameters()].concat()
                 }
                 Bound::Unlimited(_) => Vec::new(),
-                Bound::OnOutcome(success, failure) => {
-                    of(success).into_iter().chain(of(failure)).collect()
-                }
+                Bound::OnOutcome(success, failure) => [of(success), of(failure)].concat(),
             }
         }
         self.entries
@@ -133,21 +131,53 @@ impl Grade {
             .collect()
     }
 
+    /// The constants in the grade, each of which has a number of its own.
+    ///
+    /// Two of them can have the same name and different values, because `$crate::LIMIT` is a constant of the crate
+    /// whose macro contains it. So they are not compared.
+    pub fn constants(&mut self) -> Vec<Constant> {
+        fn of(bound: &mut Bound) -> Vec<&mut Constant> {
+            match bound {
+                Bound::Exactly(number) | Bound::AtMost(number) | Bound::AtLeast(number) => {
+                    number.constants()
+                }
+                Bound::Between(least, greatest) => {
+                    let mut constants = least.constants();
+                    constants.append(&mut greatest.constants());
+                    constants
+                }
+                Bound::Unlimited(_) => Vec::new(),
+                Bound::OnOutcome(success, failure) => {
+                    let mut constants = of(success);
+                    constants.append(&mut of(failure));
+                    constants
+                }
+            }
+        }
+        let constants = self
+            .entries
+            .iter_mut()
+            .flat_map(|entry| of(&mut entry.bound));
+        let constants = constants.enumerate().map(|(index, constant)| {
+            constant.index = index;
+            constant.clone()
+        });
+        constants.collect()
+    }
+
     /// Requires that the grade depends on no length.
     fn independent(self, message: &str) -> syn::Result<Self> {
-        match self.lengths().first() {
-            Some(length) => Err(Error::new(length.parameter.span(), message)),
+        match self.parameters().first() {
+            Some(parameter) => Err(Error::new(parameter.span(), message)),
             None => Ok(self),
         }
     }
 
     /// Returns the grade as a type: `(Occurs<Read, Exactly<Times<1>>>, (Occurs<Write, AtMost<Times<2>>>, ()))`.
-    ///
-    /// `symbols` are the types for the lengths that it can depend on.
-    pub fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
+    pub fn to_type(&self, names: Names) -> TokenStream {
         self.entries.iter().rfold(quote!(()), |rest, entry| {
             let Entry { label, bound } = entry;
-            let bound = bound.to_type(symbols);
+            let bound = bound.to_type(names);
             quote!((::efekt::grade::Occurs<#label, #bound>, #rest))
         })
     }
@@ -174,6 +204,35 @@ impl Grade {
     /// Whether the grade makes a difference between a success and an error.
     pub fn is_by_outcome(&self) -> bool {
         self.success.is_some()
+    }
+
+    /// Whether the constants in iterators can matter.
+    ///
+    /// A name can also belong to a parameter of the `impl` around the function, which no constant can use. With
+    /// `unlimited`, such a program is correct without the value. So it has to remain so, unless the contract itself
+    /// names a constant.
+    pub fn follows_constants(&self) -> bool {
+        fn is_unlimited(bound: &Bound) -> bool {
+            match bound {
+                Bound::Unlimited(_) => true,
+                Bound::OnOutcome(ok, err) => is_unlimited(ok) || is_unlimited(err),
+                _ => false,
+            }
+        }
+        fn has_constants(bound: &Bound) -> bool {
+            match bound {
+                Bound::Exactly(number) | Bound::AtMost(number) | Bound::AtLeast(number) => {
+                    number.has_constants()
+                }
+                Bound::Between(least, greatest) => {
+                    least.has_constants() || greatest.has_constants()
+                }
+                Bound::Unlimited(_) => false,
+                Bound::OnOutcome(ok, err) => has_constants(ok) || has_constants(err),
+            }
+        }
+        let mut bounds = self.entries.iter().map(|entry| &entry.bound);
+        bounds.clone().any(has_constants) || !bounds.any(is_unlimited)
     }
 
     /// Whether skipping an operation can only help satisfy the contract.
@@ -394,11 +453,11 @@ impl Parse for Bound {
             ("exactly", [number]) => Ok(Self::Exactly(number.clone())),
             ("at_most", [number]) => Ok(Self::AtMost(number.clone())),
             ("at_least", [number]) => Ok(Self::AtLeast(number.clone())),
-            ("between", [least, greatest]) if least.is_at_most(greatest) => {
+            ("between", [least, greatest]) if least.is_at_most(greatest) != Some(false) => {
                 Ok(Self::Between(least.clone(), greatest.clone()))
             }
             ("between", [least, greatest]) => {
-                let message = if least.lengths.is_empty() && greatest.lengths.is_empty() {
+                let message = if least.parameters().is_empty() && greatest.parameters().is_empty() {
                     "the first number must not be greater than the second one"
                 } else {
                     "the first number can be greater than the second one, because each slice can have \
@@ -433,8 +492,8 @@ impl Bound {
         })
     }
 
-    fn to_type(&self, symbols: &[(Ident, TokenStream)]) -> TokenStream {
-        let number = |number: &Number| number.to_type(symbols);
+    fn to_type(&self, names: Names) -> TokenStream {
+        let number = |number: &Number| number.to_type(names);
         match self {
             Self::Exactly(exact) => {
                 let exact = number(exact);
@@ -449,15 +508,20 @@ impl Bound {
                 quote!(::efekt::grade::AtLeast<#least>)
             }
             Self::Between(least, greatest) => {
+                let has_constants = least.has_constants() || greatest.has_constants();
                 let (least, greatest) = (number(least), number(greatest));
-                quote!(::efekt::grade::Between<#least, #greatest>)
+                if has_constants {
+                    quote!(::efekt::__private::Range<#least, #greatest>)
+                } else {
+                    quote!(::efekt::grade::Between<#least, #greatest>)
+                }
             }
             Self::Unlimited(span) => {
                 let name = Ident::new("Unlimited", span.resolved_at(Span::call_site()));
                 quote!(::efekt::grade::#name)
             }
             Self::OnOutcome(success, failure) => {
-                let [success, failure] = [success, failure].map(|bound| bound.to_type(symbols));
+                let [success, failure] = [success, failure].map(|bound| bound.to_type(names));
                 quote!(::efekt::grade::OnOutcome<#success, #failure>)
             }
         }
@@ -467,7 +531,10 @@ impl Bound {
 /// A grade that depends on no length.
 impl ToTokens for Grade {
     fn to_tokens(&self, tokens: &mut TokenStream) {
-        tokens.extend(self.to_type(&[]));
+        tokens.extend(self.to_type(Names {
+            symbols: &[],
+            has_constants: false,
+        }));
     }
 }
 
@@ -526,8 +593,8 @@ mod tests {
     fn invalid_contracts_are_explained() {
         let bound = "expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or \
                      `unlimited`";
-        let number = "expected a number, `items.len()` for a parameter `items: &[T]`, or sums and \
-                      products of them, as in `2 * items.len() + 1`";
+        let number = "expected a number, `items.len()` for a parameter `items: &[T]`, a constant, or a \
+                      calculation with them, as in `2 * items.len().min(LIMIT) + 1`";
         let any_length = "the first number can be greater than the second one, because each slice can \
                           have any length, including 0";
         for (tokens, expected) in [
@@ -539,6 +606,7 @@ mod tests {
             (quote!(Read = exactly(-1)), number),
             (quote!(Read = exactly(1.0)), number),
             (quote!(Read = between(1, items.len())), any_length),
+            (quote!(Read = between(items.len().min(5), 4)), any_length),
             (
                 quote!(Read = between(2 * items.len(), items.len())),
                 any_length,

@@ -14,6 +14,7 @@ use super::Flow;
 use super::description::Description;
 use super::slices::Size;
 use crate::grade::Grade;
+use crate::number::Names;
 use crate::symbols::{self, Symbols};
 
 /// How many variables a single call creates. A longer list could exceed the recursion limit.
@@ -122,6 +123,10 @@ pub fn declare(
         let contract = symbols.contract(contract);
         quote!(let (#slot, #variables) = ::efekt::__private::restated::<#contract, #types, _>(#slot);)
     } else {
+        let contract = contract.to_type(Names {
+            symbols: &[],
+            has_constants: true,
+        });
         quote!(let #variables = ::efekt::__private::link::<#contract, #types>(#slot);)
     };
     let slices = symbols.filter(|_| is_divided).into_iter();

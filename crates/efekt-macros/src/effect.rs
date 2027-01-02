@@ -12,6 +12,7 @@ use crate::capture;
 use crate::exit::Exits;
 use crate::flow::Flow;
 use crate::grade::Grade;
+use crate::number::Constant;
 use crate::requirements::Requirements;
 use crate::symbols::{self, Symbols};
 use crate::{names, perform};
@@ -187,13 +188,22 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
 /// Creates an effect from the function that builds its `future`. With a contract, this function receives the slot
 /// whose type is the grade in the signature.
 fn create_effect(future: &TokenStream, contract: Option<&Contract>) -> TokenStream {
-    match contract.map(|contract| &contract.symbols) {
-        None => quote!(::efekt::__private::suspended(#future)),
-        Some(None) => quote!(::efekt::__private::graded(#future)),
-        Some(Some(symbols)) => quote! {
-            #symbols
-            ::efekt::__private::depending(#future)
-        },
+    let Some(Contract {
+        constants, symbols, ..
+    }) = contract
+    else {
+        return quote!(::efekt::__private::suspended(#future));
+    };
+    let constants = constants.iter().map(Constant::declaration);
+    let function = if symbols.is_some() {
+        quote!(depending)
+    } else {
+        quote!(graded)
+    };
+    quote! {
+        #(#constants)*
+        #symbols
+        ::efekt::__private::#function(#future)
     }
 }
 
@@ -282,6 +292,7 @@ struct Contract {
     grade: TokenStream,
     /// The types that stand for the lengths of slices, if the contract depends on any.
     symbols: Option<TokenStream>,
+    constants: Vec<Constant>,
     flow: Flow,
 }
 
@@ -293,9 +304,11 @@ impl Contract {
         environment: &Ident,
         body: &mut Block,
     ) -> syn::Result<Option<Self>> {
-        let Some(grade) = Grade::take_contract(attributes)? else {
+        let Some(mut grade) = Grade::take_contract(attributes)? else {
             return Ok(None);
         };
+        let constants = grade.constants();
+        symbols::check_constants(&constants, signature)?;
         names::check_reserved(signature.to_token_stream())?;
         names::check_reserved(body.to_token_stream())?;
         let symbols = Symbols::of(signature, &grade)?;
@@ -307,6 +320,7 @@ impl Contract {
         Ok(Some(Self {
             grade,
             symbols,
+            constants,
             flow,
         }))
     }

@@ -24,7 +24,7 @@ use syn::{
 
 use crate::flow::{Form, generated_call, named, private};
 use crate::grade::Grade;
-use crate::number::is_same;
+use crate::number::{Constant, Factor, Names, is_same};
 use crate::{capture, names, number};
 
 /// The greatest number of parameters for which `efekt::__private::called` exists.
@@ -50,12 +50,12 @@ impl Symbols {
     /// The return type repeats the types of the parameters, so each of their lifetimes gets a name. If the
     /// function returns something with the only one of them, that gets the same name.
     pub fn of(signature: &mut Signature, contract: &Grade) -> syn::Result<Option<Self>> {
-        let lengths = contract.lengths();
+        let lengths = contract.parameters();
         if lengths.is_empty() {
             return Ok(None);
         }
-        for length in &lengths {
-            check_parameter(&length.parameter, signature)?;
+        for parameter in &lengths {
+            check_parameter(parameter, signature)?;
         }
         if let Some(parameter) = signature.inputs.iter().nth(PARAMETERS) {
             let message = format!(
@@ -80,7 +80,7 @@ impl Symbols {
             names.visit_type_mut(&mut parameter.ty);
             symbols.types.push((*parameter.ty).clone());
             if let Some((name, form)) = slice(parameter)
-                && (form == Form::Slice || lengths.iter().any(|length| length.is_of(name)))
+                && (form == Form::Slice || lengths.iter().any(|length| is_same(length, name)))
             {
                 let name = name.clone();
                 symbols.slices.push(Slice {
@@ -147,8 +147,8 @@ impl Symbols {
     /// The contract as callers see it, in terms of the positions of the arguments.
     pub fn exported(&self, contract: &Grade) -> TokenStream {
         let nothing = || Ident::new("_", Span::call_site());
-        let lengths = contract.lengths();
-        let is_used = |slice: &&Slice| lengths.iter().any(|length| length.is_of(&slice.name));
+        let lengths = contract.parameters();
+        let is_used = |slice: &&Slice| lengths.iter().any(|length| is_same(length, &slice.name));
         let last = self.slices.iter().rfind(is_used);
         let positions = 0..last.map_or(0, |slice| slice.position + 1);
         let symbols = positions.map(|position| {
@@ -156,15 +156,18 @@ impl Symbols {
             let name = slice.map_or_else(nothing, |slice| slice.name.clone());
             (name, quote!(::efekt::grade::Argument<#position>))
         });
-        let contract = contract.to_type(&symbols.collect::<Vec<_>>());
+        let contract = contract.to_type(Names {
+            symbols: &symbols.collect::<Vec<_>>(),
+            has_constants: false,
+        });
         let types = &self.types;
         quote!(::efekt::grade::Depends<(#(#types,)*), #contract>)
     }
 
     /// Whether the contract depends on each of the slices.
     pub fn mentioned(&self, contract: &Grade) -> Vec<bool> {
-        let lengths = contract.lengths();
-        let is_mentioned = |name| lengths.iter().any(|length| length.is_of(name));
+        let lengths = contract.parameters();
+        let is_mentioned = |name| lengths.iter().any(|length| is_same(length, name));
         self.names().map(is_mentioned).collect()
     }
 
@@ -180,14 +183,23 @@ impl Symbols {
 
     /// The contract in terms of the types for the lengths.
     pub fn contract(&self, contract: &Grade) -> TokenStream {
-        contract.to_type(&self.symbols())
+        contract.to_type(Names {
+            symbols: &self.symbols(),
+            has_constants: true,
+        })
     }
 
     /// The variables for the lengths, and their types.
     pub fn lengths(&self) -> Vec<(Ident, TokenStream)> {
         let symbols = self.symbols();
         let lengths = self.names().map(|name| {
-            let factor = |other: &Ident| u64::from(is_same(other, name));
+            let factor = |other: &Ident| {
+                if is_same(other, name) {
+                    Factor::ONCE
+                } else {
+                    Factor::ZERO
+                }
+            };
             let terms = number::terms(&symbols, factor, Span::call_site());
             (length(name), quote!(::efekt::__private::Length<#terms>))
         });
@@ -200,6 +212,35 @@ impl Symbols {
             .map(|name| (name.clone(), symbol(name).into_token_stream()));
         symbols.collect()
     }
+}
+
+/// Requires that no constant of a contract is a parameter, whose value only exists when the function runs.
+pub fn check_constants(constants: &[Constant], signature: &Signature) -> syn::Result<()> {
+    for Constant { path, .. } in constants {
+        let Some(name) = path.path.get_ident() else {
+            continue;
+        };
+        let is_parameter = |input: &FnArg| match input {
+            FnArg::Typed(parameter) => {
+                name_of(parameter).is_some_and(|(parameter, _)| is_same(parameter, name))
+            }
+            FnArg::Receiver(_) => false,
+        };
+        let is_generic = |parameter: &GenericParam| match parameter {
+            GenericParam::Const(parameter) => is_same(&parameter.ident, name),
+            _ => false,
+        };
+        let is_variable = signature.inputs.iter().any(is_parameter)
+            || signature.generics.params.iter().any(is_generic);
+        if is_variable {
+            let message = format!(
+                "a number of occurrences cannot depend on the value of `{name}`; only the length of a slice and \
+                 constants are known"
+            );
+            return Err(Error::new_spanned(path, message));
+        }
+    }
+    Ok(())
 }
 
 /// The variable that stands for the contract.

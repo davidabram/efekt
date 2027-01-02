@@ -16,7 +16,7 @@ use syn::{
     Signature, StmtMacro, Type, UnOp, parse_quote_spanned,
 };
 
-use super::adapters::{Chain, Window};
+use super::adapters::{Chain, Selection, Window};
 use super::slices::{Operand, Size};
 use crate::{invocation, names, number};
 
@@ -49,6 +49,15 @@ impl Variables {
                 .is_none_or(|name| *name != "self" && !self.0.contains(&name.unraw().to_string()))
     }
 
+    /// Whether the compiler can evaluate the argument of an adapter.
+    ///
+    /// A name such as `N` is more often a parameter of the `impl` around the function, which the macro does not see
+    /// and which no constant can use. So it is not followed, and the program still compiles.
+    pub fn is_constant(&self, expression: &Expr) -> bool {
+        let is_constant = Limit::of(expression, self).is_some_and(|limit| limit.value.is_none());
+        is_constant && !has_short_name(expression.to_token_stream())
+    }
+
     fn insert(&mut self, name: &Ident) {
         self.0.insert(name.unraw().to_string());
     }
@@ -64,6 +73,15 @@ impl Variables {
         is_plain
             && first.is_some_and(|first| first != "Self" && !self.0.contains(&first.to_string()))
     }
+}
+
+/// Whether an expression contains a name with a single letter.
+fn has_short_name(tokens: TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(name) => name.to_string().chars().count() == 1,
+        TokenTree::Group(group) => has_short_name(group.stream()),
+        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+    })
 }
 
 impl VisitMut for Variables {
@@ -115,6 +133,12 @@ pub enum Count {
     },
 }
 
+/// The elements of an iterator that a loop visits.
+pub enum Elements {
+    Window(Window),
+    Selection(Selection),
+}
+
 /// Greater literals are not used, so that they are always less than the maximum of a type with 64 bits.
 const LIMIT: u64 = 1_000_000_000_000_000_000;
 
@@ -154,28 +178,36 @@ impl Count {
         }
     }
 
-    /// The number of elements of an iterator with these adapters, if that is certain.
-    pub fn adapted(self, chain: &Chain) -> Option<(Self, Window)> {
+    /// The elements of an iterator that remain with these adapters, if their number is certain.
+    pub fn adapted(self, chain: &Chain) -> Option<(Self, Elements)> {
         let size = match &self {
             Self::Literal(count, _) => Some(Size::Constant(*count)),
             Self::Constant { .. } => None,
         };
-        let window = chain.window(size);
-        let is_known = size.is_some() || window == Window::of(None);
-        is_known.then_some((self, window))
+        let elements = match chain.window(size) {
+            Some(window) if size.is_some() || window == Window::of(None) => {
+                Elements::Window(window)
+            }
+            None if size.is_some() => Elements::Selection(chain.selection()?),
+            _ => return None,
+        };
+        Some((self, elements))
     }
 
-    /// Returns an iterator that puts the number of elements in a window of it into the slot.
+    /// Returns an iterator that puts the number of these elements of it into the slot.
     ///
     /// This is no [`Expr::Verbatim`], because the function would then need a future within its future.
-    pub fn wrap(&self, iterator: &Expr, window: &Window, slot: &Ident) -> Expr {
+    pub fn wrap(&self, iterator: &Expr, elements: &Elements, slot: &Ident) -> Expr {
         let first = iterator.to_token_stream().into_iter().next();
         let span = first.map_or_else(Span::call_site, |token| token.span());
         let span = span.resolved_at(Span::call_site());
         let (limits, is_inclusive) = match self {
             Self::Literal(count, greatest) => {
                 let greatest = number::digits(*greatest, span);
-                let count = window.repetitions(*count);
+                let count = match elements {
+                    Elements::Window(window) => window.repetitions(*count),
+                    Elements::Selection(selection) => selection.repetitions(*count),
+                };
                 return parse_quote_spanned! {span=>
                     ::efekt::__private::counted::<#count, #greatest, _>(#iterator, #slot)
                 };
@@ -500,7 +532,8 @@ mod tests {
     fn an_iterator_is_wrapped_with_its_length() {
         let wrap = |iterator: Expr| {
             let count = count(&iterator).expect("a known length");
-            let wrapped = compact(count.wrap(&iterator, &Window::of(None), &parse_quote!(slot)));
+            let elements = Elements::Window(Window::of(None));
+            let wrapped = compact(count.wrap(&iterator, &elements, &parse_quote!(slot)));
             wrapped
                 .replace("::efekt::__private::", "")
                 .replace("::efekt::grade::", "")

@@ -173,7 +173,8 @@ impl Loop {
 /// What decides whether another iteration follows.
 #[derive(Clone)]
 pub enum Head {
-    /// A `for`. If the number of iterations is known, it is the type of a slot, or follows from a length.
+    /// A `for`. If the number of iterations is known, it is the type of a slot, or follows from a length. With both,
+    /// the type of the slot says which of the elements the loop visits.
     For {
         slot: Option<Ident>,
         window: Option<Window>,

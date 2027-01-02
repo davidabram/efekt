@@ -541,15 +541,19 @@ impl<'a> Describer<'a> {
 
     /// The number of iterations of a loop, or nothing if it never runs its body.
     fn count(&self, iteration: &Loop) -> Option<TokenStream> {
-        if let Head::For { slot, window } = &iteration.head {
-            if let Some(slot) = slot {
-                return Some(slot.to_token_stream());
+        let Head::For { slot, window } = &iteration.head else {
+            return Some(quote!(::efekt::__private::UNKNOWN));
+        };
+        match (slot, window.zip(self.lengths)) {
+            (Some(slot), Some((window, Lengths { case, symbols, .. }))) => {
+                Some(case.selection(window.size, slot, symbols))
             }
-            if let Some((window, Lengths { case, symbols, .. })) = window.zip(self.lengths) {
-                return case.iterations(&window, symbols);
+            (Some(slot), None) => Some(slot.to_token_stream()),
+            (None, Some((window, Lengths { case, symbols, .. }))) => {
+                case.iterations(&window, symbols)
             }
+            (None, None) => Some(quote!(::efekt::__private::UNKNOWN)),
         }
-        Some(quote!(::efekt::__private::UNKNOWN))
     }
 
     /// The slot for another mention of an operation.

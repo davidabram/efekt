@@ -4,6 +4,9 @@
 //! literal. So the whole chain amounts to a [`Window`]: the elements after some of them, up to a limit. Which cases
 //! of the lengths that makes necessary is up to [`cases`](super::cases).
 //!
+//! If one of the numbers is a constant, only the compiler knows it. Then the adapters become a list of types, and
+//! the compiler applies them one after the other.
+//!
 //! That a method has the name of an adapter does not say that it is one. The generated code therefore contains
 //! evidence about the iterator at the beginning of the chain, see `efekt::__private::adapted`.
 
@@ -16,13 +19,42 @@ use super::slices::{Size, literal};
 use super::without_parentheses;
 use crate::number;
 
+/// The argument of `take` or `skip`.
+#[derive(Clone, Copy)]
+enum Amount<'a> {
+    Literal(u64),
+    /// An expression that the compiler can evaluate.
+    Constant(&'a Expr),
+}
+
+impl<'a> Amount<'a> {
+    fn of(expression: &'a Expr, is_constant: &dyn Fn(&Expr) -> bool) -> Option<Self> {
+        let constant = || is_constant(expression).then_some(Self::Constant(expression));
+        literal(expression).map(Self::Literal).or_else(constant)
+    }
+
+    const fn literal(self) -> Option<u64> {
+        match self {
+            Self::Literal(number) => Some(number),
+            Self::Constant(_) => None,
+        }
+    }
+
+    fn to_type(self) -> TokenStream {
+        match self {
+            Self::Literal(number) => number::digits(number, Span::call_site()),
+            Self::Constant(expression) => number::digits_of(expression, "decimal"),
+        }
+    }
+}
+
 /// A method of an iterator that returns another one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Adapter {
+#[derive(Clone, Copy)]
+enum Adapter<'a> {
     /// `take(number)`
-    Take(u64),
+    Take(Amount<'a>),
     /// `skip(number)`
-    Skip(u64),
+    Skip(Amount<'a>),
     /// `enumerate()` or `rev()`, which visit each element once as well.
     All,
     /// `filter(..)` or `filter_map(..)`, which can leave out any of them.
@@ -82,24 +114,67 @@ impl Window {
         }
     }
 
-    fn adapted(self, adapter: Adapter) -> Self {
-        match adapter {
-            Adapter::Take(count) => Self {
-                limit: Some(self.limit.map_or(count, |limit| limit.min(count))),
-                ..self
-            },
-            Adapter::Skip(count) => Self {
-                size: self.size.and_then(|size| size.after(count)),
-                limit: self.limit.map(|limit| limit.saturating_sub(count)),
-                ..self
-            },
+    /// Returns nothing if only the compiler knows how many elements there are.
+    fn adapted(self, adapter: Adapter) -> Option<Self> {
+        Some(match adapter {
+            Adapter::Take(count) => {
+                let count = count.literal()?;
+                Self {
+                    limit: Some(self.limit.map_or(count, |limit| limit.min(count))),
+                    ..self
+                }
+            }
+            Adapter::Skip(count) => {
+                let count = count.literal()?;
+                Self {
+                    size: self.size.and_then(|size| size.after(count)),
+                    limit: self.limit.map(|limit| limit.saturating_sub(count)),
+                    ..self
+                }
+            }
             Adapter::All => self,
             Adapter::Some => Self {
                 is_partial: true,
                 ..self
             },
+        })
+    }
+}
+
+/// What the compiler has to find out about the adapters of a chain, as a list of types.
+#[derive(Clone)]
+pub struct Selection(TokenStream);
+
+impl Selection {
+    /// The type for the number of elements, if the iterator without the adapters has this many.
+    pub fn repetitions(&self, count: u64) -> TokenStream {
+        let (adapters, count) = (&self.0, number::digits(count, Span::call_site()));
+        quote!(::efekt::__private::Adapted<#adapters, #count, ::efekt::__private::Every>)
+    }
+
+    /// The same if nothing is known about the iterator.
+    pub fn limit(&self) -> TokenStream {
+        let adapters = &self.0;
+        quote! {
+            ::efekt::__private::Adapted<
+                #adapters,
+                ::efekt::grade::WithoutLimit,
+                ::efekt::__private::Any
+            >
         }
     }
+
+    pub fn into_type(self) -> TokenStream {
+        self.0
+    }
+}
+
+/// The type for a number of iterations that is at most `limit`.
+pub fn limited(limit: u64) -> TokenStream {
+    repetitions(limit).map_or_else(
+        || quote!(::efekt::__private::Never),
+        |count| quote!(::efekt::__private::Partly<#count>),
+    )
 }
 
 /// The type for a number of iterations, or nothing if it is 0.
@@ -113,15 +188,15 @@ pub struct Chain<'a> {
     /// The iterator to which the first adapter applies.
     pub base: &'a Expr,
     /// The adapters in the order in which they apply, and the names of their methods.
-    adapters: Vec<(Adapter, Ident)>,
+    adapters: Vec<(Adapter<'a>, &'a Ident)>,
 }
 
 impl<'a> Chain<'a> {
-    pub fn of(iterator: &'a Expr) -> Self {
+    pub fn of(iterator: &'a Expr, is_constant: &dyn Fn(&Expr) -> bool) -> Self {
         let mut base = iterator;
         let mut adapters = Vec::new();
-        while let Some((receiver, adapter, method)) = adapter(base) {
-            adapters.push((adapter, method.clone()));
+        while let Some((receiver, adapter, method)) = adapter(base, is_constant) {
+            adapters.push((adapter, method));
             base = receiver;
         }
         adapters.reverse();
@@ -135,39 +210,86 @@ impl<'a> Chain<'a> {
 
     /// Whether the chain visits every element of the iterator at its beginning once.
     pub fn is_whole(&self) -> bool {
-        self.window(None) == Window::of(None) && !self.has_skipped()
-    }
-
-    fn has_skipped(&self) -> bool {
         let mut adapters = self.adapters.iter();
-        adapters.any(|(adapter, _)| matches!(adapter, Adapter::Skip(_)))
+        adapters.all(|(adapter, _)| matches!(adapter, Adapter::All))
     }
 
     /// The elements that the chain visits, if the iterator at its beginning visits these.
-    pub fn window(&self, size: Option<Size>) -> Window {
-        let adapters = self.adapters.iter();
-        adapters.fold(Window::of(size), |window, (adapter, _)| {
+    ///
+    /// Returns nothing if that is a [`Selection`].
+    pub fn window(&self, size: Option<Size>) -> Option<Window> {
+        let mut adapters = self.adapters.iter();
+        adapters.try_fold(Window::of(size), |window, (adapter, _)| {
             window.adapted(*adapter)
         })
+    }
+
+    /// The adapters as types, if at least one of them has a constant.
+    pub fn selection(&self) -> Option<Selection> {
+        let is_constant = |amount: &Amount| amount.literal().is_none();
+        let mut adapters = self.adapters.iter();
+        let has_constants = adapters.any(|(adapter, _)| {
+            matches!(adapter, Adapter::Take(amount) | Adapter::Skip(amount) if is_constant(amount))
+        });
+        let adapters = self
+            .adapters
+            .iter()
+            .rfold(quote!(()), |rest, (adapter, _)| {
+                let adapter = match adapter {
+                    Adapter::Take(count) => {
+                        let count = count.to_type();
+                        quote!(::efekt::__private::Taking<#count>)
+                    }
+                    Adapter::Skip(count) => {
+                        let count = count.to_type();
+                        quote!(::efekt::__private::Skipping<#count>)
+                    }
+                    Adapter::All => return rest,
+                    Adapter::Some => quote!(::efekt::__private::Choosing),
+                };
+                quote!((#adapter, #rest))
+            });
+        has_constants.then_some(Selection(adapters))
+    }
+
+    /// Whether the chain has an end, whatever the iterator at its beginning is.
+    pub fn is_limited(&self) -> bool {
+        let mut adapters = self.adapters.iter();
+        adapters.any(|(adapter, _)| matches!(adapter, Adapter::Take(_)))
     }
 
     /// The greatest literal in the chain.
     pub fn literal(&self) -> u64 {
         let literals = self.adapters.iter().map(|(adapter, _)| match adapter {
-            Adapter::Skip(count) | Adapter::Take(count) => *count,
+            Adapter::Skip(count) | Adapter::Take(count) => count.literal().unwrap_or_default(),
             Adapter::All | Adapter::Some => 0,
         });
         literals.max().unwrap_or_default()
     }
 
-    /// The adapters without the iterator, which the evidence needs.
+    /// What the evidence needs, without the iterator.
     pub fn evidence(self) -> Evidence {
-        Evidence(self.adapters)
+        let adapters = self.adapters.iter().map(|(adapter, method)| {
+            let arguments = match adapter {
+                Adapter::All => TokenStream::new(),
+                Adapter::Take(_) | Adapter::Skip(_) => quote!(0),
+                Adapter::Some if *method == "filter" => quote!(|_| false),
+                Adapter::Some => quote!(|_| ::core::option::Option::Some(())),
+            };
+            quote!(.#method(#arguments))
+        });
+        Evidence {
+            calls: adapters.collect(),
+            count: self.adapters.len(),
+        }
     }
 }
 
 /// The receiver of a call that has the form of an adapter, and the name of the method.
-fn adapter(iterator: &Expr) -> Option<(&Expr, Adapter, &Ident)> {
+fn adapter<'a>(
+    iterator: &'a Expr,
+    is_constant: &dyn Fn(&Expr) -> bool,
+) -> Option<(&'a Expr, Adapter<'a>, &'a Ident)> {
     let Expr::MethodCall(call) = within_parentheses(iterator) else {
         return None;
     };
@@ -182,34 +304,27 @@ fn adapter(iterator: &Expr) -> Option<(&Expr, Adapter, &Ident)> {
     let adapter = match (&*call.method.to_string(), argument) {
         ("enumerate" | "rev", None) => Adapter::All,
         ("filter" | "filter_map", Some(_)) => Adapter::Some,
-        ("skip", Some(count)) => Adapter::Skip(literal(count)?),
-        ("take", Some(count)) => Adapter::Take(literal(count)?),
+        ("skip", Some(count)) => Adapter::Skip(Amount::of(count, is_constant)?),
+        ("take", Some(count)) => Adapter::Take(Amount::of(count, is_constant)?),
         _ => return None,
     };
     Some((&*call.receiver, adapter, &call.method))
 }
 
 /// What the generated code has to prove about a chain.
-pub struct Evidence(Vec<(Adapter, Ident)>);
-
-impl Evidence {
+pub struct Evidence {
     /// Calls of the same methods.
     ///
     /// They have other arguments, because those of the user can have closures that take something with them.
-    fn calls(&self) -> TokenStream {
-        let calls = self.0.iter().map(|(adapter, method)| match adapter {
-            Adapter::All => quote!(.#method()),
-            Adapter::Take(_) | Adapter::Skip(_) => quote!(.#method(0)),
-            Adapter::Some if method == "filter" => quote!(.#method(|_| false)),
-            Adapter::Some => quote!(.#method(|_| ::core::option::Option::Some(()))),
-        });
-        calls.collect()
-    }
+    calls: TokenStream,
+    count: usize,
+}
 
+impl Evidence {
     /// The iterator at the beginning of the chain, without its adapters.
     pub fn base<'a>(&self, iterator: &'a mut Expr) -> &'a mut Expr {
         let mut base = iterator;
-        for _ in &self.0 {
+        for _ in 0..self.count {
             while let Expr::Paren(_) | Expr::Group(_) = base {
                 base = match base {
                     Expr::Paren(inner) => &mut inner.expr,
@@ -227,10 +342,10 @@ impl Evidence {
 
     /// Lets a chain compile only if its methods are the adapters that they seem to be.
     pub fn require(&self, iterator: &mut Expr, span: Span) {
-        if self.0.is_empty() {
+        if self.count == 0 {
             return;
         }
-        let calls = self.calls();
+        let calls = &self.calls;
         let base = self.base(iterator);
         let iterator = without_parentheses(std::mem::replace(base, Expr::PLACEHOLDER));
         *base = parse_quote_spanned! {span=>
@@ -250,13 +365,10 @@ impl Evidence {
         };
     }
 
-    /// Finds out whether the methods of a chain are adapters. Only then does the slot contain the limit.
-    pub fn record(&self, iterator: &mut Expr, limit: u64, slot: &Ident, span: Span) {
-        let count = repetitions(limit).map_or_else(
-            || quote!(::efekt::__private::Never),
-            |count| quote!(::efekt::__private::Partly<#count>),
-        );
-        let calls = self.calls();
+    /// Finds out whether the methods of a chain are adapters. Only then does the slot contain the number of
+    /// iterations `count`.
+    pub fn record(&self, iterator: &mut Expr, count: &TokenStream, slot: &Ident, span: Span) {
+        let calls = &self.calls;
         let base = self.base(iterator);
         let iterator = without_parentheses(std::mem::replace(base, Expr::PLACEHOLDER));
         *base = parse_quote_spanned! {span=>
@@ -289,6 +401,11 @@ mod tests {
     use syn::parse_quote;
 
     use super::*;
+    use crate::flow::iterations::Variables;
+
+    fn is_constant(expression: &Expr) -> bool {
+        Variables::default().is_constant(expression)
+    }
 
     /// Compares how many elements a chain visits with what it says, for a slice with this length.
     #[test]
@@ -298,11 +415,11 @@ mod tests {
             ($items:ident => $($iterator:expr),* $(,)?) => {
                 $({
                     let iterator: Expr = parse_quote!($iterator);
-                    let chain = Chain::of(&iterator);
+                    let chain = Chain::of(&iterator, &is_constant);
                     for length in 0..14_usize {
                         let elements = vec![(); length];
                         let $items = &elements[..];
-                        let window = chain.window(Some(Size::Constant(length as u64)));
+                        let window = chain.window(Some(Size::Constant(length as u64))).unwrap();
                         let Some(Size::Constant(size)) = window.size else {
                             unreachable!("the length is known");
                         };
@@ -343,9 +460,9 @@ mod tests {
             ($items:ident, $keeps:ident, $find:ident => $($iterator:expr),* $(,)?) => {
                 $({
                     let iterator: Expr = parse_quote!($iterator);
-                    let chain = Chain::of(&iterator);
+                    let chain = Chain::of(&iterator, &is_constant);
                     for length in 0..14_usize {
-                        let window = chain.window(Some(Size::Constant(length as u64)));
+                        let window = chain.window(Some(Size::Constant(length as u64))).unwrap();
                         assert!(window.is_partial);
                         let Some(Size::Constant(size)) = window.size else {
                             unreachable!("the length is known");
@@ -376,8 +493,11 @@ mod tests {
 
     #[test]
     fn other_methods_are_not_followed() {
-        let iterators: [Expr; 7] = [
-            parse_quote!(items.iter().take(limit)),
+        let iterators: [Expr; 10] = [
+            parse_quote!(items.iter().take(limit())),
+            parse_quote!(items.iter().take(LIMITS[0])),
+            parse_quote!(items.iter().take(N)),
+            parse_quote!(items.iter().take(Self::LIMIT)),
             parse_quote!(items.iter().take(1, 2)),
             parse_quote!(items.iter().take::<u8>(1)),
             parse_quote!(items.iter().take(1_000_000_000_000_000_000)),
@@ -386,10 +506,32 @@ mod tests {
             parse_quote!(items.iter().rev(1)),
         ];
         for iterator in &iterators {
-            assert!(Chain::of(iterator).is_empty());
+            assert!(Chain::of(iterator, &is_constant).is_empty());
         }
         let partial: Expr = parse_quote!(items.iter().take(5).filter(f).skip(1));
-        let window = Chain::of(&partial).window(None);
+        let window = Chain::of(&partial, &is_constant).window(None).unwrap();
         assert_eq!((window.limit, window.is_partial), (Some(4), true));
+    }
+
+    #[test]
+    fn constants_are_left_to_the_compiler() {
+        let iterator: Expr = parse_quote!(
+            items
+                .iter()
+                .skip(2)
+                .enumerate()
+                .take(config::PAGE)
+                .filter(f)
+        );
+        let chain = Chain::of(&iterator, &is_constant);
+        assert!(chain.window(None).is_none() && chain.is_limited() && !chain.is_whole());
+        let selection = crate::environment::compact(chain.selection().unwrap().into_type());
+        let selection = selection.replace("::efekt::__private::", "");
+        assert!(selection.starts_with(
+            "(Skipping<::efekt::grade::Times<2>>,(Taking<Digits<{decimal(config::PAGE,0u32)}"
+        ));
+        assert!(selection.ends_with("(Choosing,())))"), "{selection}");
+        let literal: Expr = parse_quote!(items.iter().skip(2).take(3));
+        assert!(Chain::of(&literal, &is_constant).selection().is_none());
     }
 }

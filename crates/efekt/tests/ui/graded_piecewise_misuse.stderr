@@ -1,0 +1,125 @@
+error: `Self` has no meaning here; write the name of the type, as in `Settings::LIMIT`
+  --> tests/ui/graded_piecewise_misuse.rs:30:30
+   |
+30 |     #[effects(Read = at_most(Self::LIMIT))]
+   |                              ^^^^^^^^^^^
+
+error: `-` is not supported in a number of occurrences, because a length can be less than that; use `saturating_sub`, as in `items.len().saturating_sub(5)`
+  --> tests/ui/graded_piecewise_misuse.rs:38:36
+   |
+38 | #[effects(Read = at_most(ids.len() - 1))]
+   |                                    ^
+
+error: two lengths cannot be compared with each other; use a number or a constant, as in `items.len().min(10)`
+  --> tests/ui/graded_piecewise_misuse.rs:45:26
+   |
+45 | #[effects(Read = at_most(ids.len().min(others.len())))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `min` of a sum of several lengths is not supported; apply `min` to each of them
+  --> tests/ui/graded_piecewise_misuse.rs:52:26
+   |
+52 | #[effects(Read = at_most((ids.len() + others.len()).min(10)))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: a length cannot be subtracted, because the number would be less for more elements; subtract a number from the length, as in `items.len().saturating_sub(5)`
+  --> tests/ui/graded_piecewise_misuse.rs:59:26
+   |
+59 | #[effects(Read = at_most(10.saturating_sub(ids.len())))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `min` with a constant needs a length that counts once; write `items.len().min(LIMIT) * 2` instead of `(items.len() * 2).min(LIMIT)`
+  --> tests/ui/graded_piecewise_misuse.rs:66:26
+   |
+66 | #[effects(Read = at_most((ids.len() * 2).min(LIMIT)))]
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: a number of occurrences cannot depend on the value of `limit`; only the length of a slice and constants are known
+  --> tests/ui/graded_piecewise_misuse.rs:73:26
+   |
+73 | #[effects(Read = at_most(limit))]
+   |                          ^^^^^
+
+error: a number of occurrences cannot depend on the value of `COUNT`; only the length of a slice and constants are known
+  --> tests/ui/graded_piecewise_misuse.rs:80:26
+   |
+80 | #[effects(Read = at_most(COUNT))]
+   |                          ^^^^^
+
+error[E0425]: cannot find value `MISSING` in this scope
+   --> tests/ui/graded_piecewise_misuse.rs:104:30
+    |
+104 |     #[effects(Read = at_most(MISSING))]
+    |                              ^^^^^^^ not found in this scope
+
+error[E0277]: `between` needs a first number that is not greater than the second one, but these are `Times<0, Times<1>>` and `Times<9>`
+  --> tests/ui/graded_piecewise_misuse.rs:17:1
+   |
+17 | #[service]
+   | ^^^^^^^^^^ no number of occurrences is in this range
+   |
+   = help: the trait `grade::constants::InOrder<Times<0, Times<1>>, Times<9>>` is not implemented for `grade::count::Greater`
+   = note: each slice can have any length, including 0
+   = note: required for `Times<0, Times<1>>` to implement `grade::constants::UpTo<Times<9>>`
+   = note: this error originates in the attribute macro `service` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0308]: mismatched types
+  --> tests/ui/graded_piecewise_misuse.rs:87:26
+   |
+87 | #[effects(Read = at_most(SMALL))]
+   |                          ^^^^^
+   |                          |
+   |                          expected `usize`, found `u8`
+   |                          arguments to this function are incorrect
+   |
+note: function defined here
+  --> src/grade/constants.rs
+   |
+   | pub const fn declared(value: usize, position: u32) -> u8 {
+   |              ^^^^^^^^
+
+error[E0080]: evaluation panicked: a constant in a contract can have up to 10 digits
+  --> tests/ui/graded_piecewise_misuse.rs:94:40
+   |
+92 | #[effect]
+   | --------- in this attribute macro expansion
+93 | #[requires(Store)]
+94 | #[effects(Read = at_most(ids.len().min(LARGE)))]
+   |                                        ^^^^^ evaluation of `too_many_digits::{opaque#0}::{constant#3}` failed inside this call
+   |
+note: inside `efekt::__private::declared`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/grade/constants.rs
+   |
+   | /     assert!(
+   | |         digit != TOO_MANY,
+   | |         "a constant in a contract can have up to 10 digits"
+   | |     );
+   | |_____- in this macro invocation
+
+error[E0080]: evaluation panicked: a constant in a contract can have up to 10 digits
+  --> tests/ui/graded_piecewise_misuse.rs:94:40
+   |
+92 | #[effect]
+   | --------- in this attribute macro expansion
+93 | #[requires(Store)]
+94 | #[effects(Read = at_most(ids.len().min(LARGE)))]
+   |                                        ^^^^^ evaluation of `too_many_digits::__efekt_constant0::{constant#0}` failed inside this call
+   |
+note: inside `efekt::__private::declared`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/grade/constants.rs
+   |
+   | /     assert!(
+   | |         digit != TOO_MANY,
+   | |         "a constant in a contract can have up to 10 digits"
+   | |     );
+   | |_____- in this macro invocation

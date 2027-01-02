@@ -42,7 +42,7 @@ use syn::{
     Signature, Stmt, StmtMacro, Token, Type, UnOp, parse_quote, parse_quote_spanned,
 };
 
-use self::adapters::Chain;
+use self::adapters::{Chain, Window};
 use self::bindings::{Bindings, Companion, Confirmation, Fact, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
@@ -96,6 +96,11 @@ impl Flow {
                 is_unsafe: matches!(signature.safety, Safety::Unsafe(_)),
                 interest,
                 only_upper_bounds: contract.only_upper_bounds(),
+                constants: if contract.follows_constants() {
+                    Constants::Followed
+                } else {
+                    Constants::Unknown
+                },
                 slices: Slices {
                     mentioned: mentioned.clone(),
                     is_divided,
@@ -435,6 +440,14 @@ struct Scope {
 /// Each of them is described in both orders, so the description doubles with each level.
 const ORDERS: usize = 3;
 
+/// Whether the compiler evaluates the constants in `take` and `skip`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Constants {
+    Followed,
+    #[default]
+    Unknown,
+}
+
 /// Why a description follows the outcomes of operations.
 ///
 /// A contract for each outcome always needs that. For others, the first description leaves out the
@@ -487,6 +500,7 @@ struct Tracer {
     interest: Interest,
     /// Whether fewer effects never violate the contract.
     only_upper_bounds: bool,
+    constants: Constants,
     /// Whether an outcome decides about anything. Without proofs, the description is not valid then.
     is_decisive: bool,
     is_unsafe: bool,
@@ -1498,16 +1512,26 @@ impl Tracer {
             body,
             ..
         } = iteration;
-        let chain = Chain::of(expr);
+        let can_be_constant = self.constants == Constants::Followed && !self.is_unsafe;
+        let is_constant =
+            |expression: &Expr| can_be_constant && self.variables.is_constant(expression);
+        let chain = Chain::of(expr, &is_constant);
         let length = self.visited(&chain);
         let count = iterations::Count::of(chain.base, &self.variables, self.is_unsafe);
         let count = count.filter(|_| chain.is_empty() || iterations::is_range(chain.base));
         let count = count.and_then(|count| count.adapted(&chain));
-        let (is_whole, limit) = (chain.is_whole(), chain.window(None).limit);
-        let literal = chain.literal();
-        let window = length
-            .as_ref()
-            .map(|length| chain.window(Some(length.size)));
+        let (is_whole, literal, selection) = (chain.is_whole(), chain.literal(), chain.selection());
+        let limit = match &selection {
+            Some(selection) => chain.is_limited().then(|| selection.limit()),
+            None => chain
+                .window(None)
+                .and_then(|window| window.limit)
+                .map(adapters::limited),
+        };
+        let window = length.as_ref().map(|length| {
+            let window = chain.window(Some(length.size));
+            window.unwrap_or_else(|| Window::of(Some(length.size)))
+        });
         let evidence = chain.evidence();
         self.expression(expr);
         let (scope, body) = self.scope(label.as_ref(), true, |tracer| {
@@ -1523,11 +1547,11 @@ impl Tracer {
         self.prove_literal(literal);
         let mut slot = None;
         let span = Place::of(expr).first.resolved_at(Span::call_site());
-        if let Some((count, window)) = count {
+        if let Some((count, elements)) = count {
             let slot = slot.insert(self.slot(false));
             let base = evidence.base(expr);
             let iterator = without_parentheses(std::mem::replace(base, Expr::PLACEHOLDER));
-            *base = count.wrap(&iterator, &window, slot);
+            *base = count.wrap(&iterator, &elements, slot);
             evidence.require(expr, span);
         } else if let Some(length) = length {
             self.slices.needs_cases |= !is_whole;
@@ -1535,7 +1559,15 @@ impl Tracer {
             let iterator = std::mem::replace(&mut **expr, Expr::PLACEHOLDER);
             **expr = if self.slices.is_divided {
                 let iterator = self.known(iterator, &length, span);
-                generated_call("visited", None, [iterator], span)
+                match selection {
+                    Some(selection) => {
+                        let slot = slot.insert(self.slot(false)).clone();
+                        let selection = selection.into_type();
+                        let generics = Some(quote!(#selection, _));
+                        generated_call("selected", generics, [iterator, named(slot)], span)
+                    }
+                    None => generated_call("visited", None, [iterator], span),
+                }
             } else {
                 let length = self.length(&length, span);
                 let slot = slot.insert(self.slot(false)).clone();
@@ -1543,7 +1575,7 @@ impl Tracer {
             };
         } else if let Some(limit) = limit {
             let slot = slot.insert(self.slot(false));
-            evidence.record(expr, limit, slot, span);
+            evidence.record(expr, &limit, slot, span);
         }
         self.repeat(scope, Head::For { slot, window }, body);
     }

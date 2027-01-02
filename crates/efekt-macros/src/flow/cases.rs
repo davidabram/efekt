@@ -8,6 +8,7 @@
 //!
 //! In the case in which a slice has at least 2 elements, its length is `2 + n`, where `n` can be any number again.
 //! So the numbers of a case need no conditions either, and a part without the first element has the length `1 + n`.
+//! In the case in which it has 2 to 11 elements, the length is `2 + min(n, 9)`.
 //! Nothing is ever subtracted from a length that could be smaller: where that would happen, the function has
 //! panicked before, and its description ends there.
 
@@ -20,7 +21,7 @@ use super::adapters::{self, Window};
 use super::slices::Size;
 use super::steps::{Condition, Head, Jump, Kind, Loop, Steps};
 use crate::grade::Grade;
-use crate::number::{self, Number};
+use crate::number::{self, Assumed, Factor, Names, Number};
 use crate::symbols::Symbols;
 
 /// The lengths for which the function behaves differently than for the next smaller one, for each slice.
@@ -216,7 +217,7 @@ pub struct Case(Vec<Interval>);
 const CASES: usize = 12;
 
 /// How many lengths get a case of their own, if a function treats all of them the same. More of them are a single
-/// case, in which the numbers have to be right for all greater lengths as well.
+/// case.
 const WIDTH: u64 = 4;
 
 impl Interval {
@@ -256,6 +257,15 @@ impl Interval {
 
     fn is_single(self) -> bool {
         self.greatest == Some(self.least)
+    }
+
+    /// The length as a number that is certain, and one that depends on another length.
+    fn length(self) -> Assumed {
+        let Self { least, greatest } = self;
+        Assumed {
+            constant: least,
+            factor: greatest.map_or(Factor::ONCE, |greatest| Factor::first(greatest - least)),
+        }
     }
 
     /// Whether the slice has at least this number of elements, if that is the same for all of these lengths.
@@ -350,81 +360,82 @@ impl Case {
                 let slice = names
                     .iter()
                     .position(|name| number::is_same(name, parameter));
-                let interval = slice.map_or(Interval::ANY, |slice| self.0[slice]);
-                (interval.least, !interval.is_single())
+                slice.map_or(Interval::ANY, |slice| self.0[slice]).length()
             })
         };
         let contract = contract.with_numbers(&assume)?;
-        Some(contract.to_type(&self.symbols(symbols)))
-    }
-
-    /// The number of elements that are certain in this case, and the slice that can have any number in addition.
-    ///
-    /// Returns nothing if nobody knows whether the slice is long enough for the length to exist.
-    fn number(&self, size: Size) -> Option<(u64, Option<usize>)> {
-        match size {
-            Size::Slice { slice, skipped } => {
-                let interval = self.0[slice];
-                let constant = interval.least.checked_sub(skipped)?;
-                Some((constant, (!interval.is_single()).then_some(slice)))
-            }
-            Size::Constant(length) => Some((length, None)),
-        }
+        Some(contract.to_type(Names {
+            symbols: &self.symbols(symbols),
+            has_constants: true,
+        }))
     }
 
     /// The length of a slice as an argument of a function.
+    ///
+    /// Nothing is known about it if nobody knows whether the slice is long enough for the length to exist.
     pub fn argument(&self, size: Option<Size>, symbols: &Symbols) -> TokenStream {
-        let Some((constant, slice)) = size.and_then(|size| self.number(size)) else {
+        let Some(size) = size.filter(|size| self.has(*size)) else {
             return quote!(::efekt::__private::Unmeasured);
         };
-        let number = self.sum(constant, slice, symbols);
+        let number = self.visited(size, None).to_type(self, symbols);
         quote!(::efekt::__private::Exact<#number>)
     }
 
-    /// How many elements are in a window, as a number that is certain in this case and a slice that can have any
-    /// number in addition. The flag tells whether that is the number itself, and not only the greatest one.
-    ///
-    /// Returns nothing if nobody knows how many there are.
-    fn visited(&self, window: &Window) -> Option<(u64, Option<usize>, bool)> {
-        let limited = |length: u64| window.limit.map_or(length, |limit| limit.min(length));
-        let (slice, skipped) = match window.size {
-            None => return window.limit.map(|limit| (limit, None, false)),
-            Some(Size::Constant(length)) => return Some((limited(length), None, true)),
-            Some(Size::Slice { slice, skipped }) => (slice, skipped),
-        };
-        let interval = self.0[slice];
-        let least = interval.least.saturating_sub(skipped);
-        let greatest = interval
-            .greatest
-            .map(|length| length.saturating_sub(skipped));
-        if greatest == Some(least) || window.limit.is_some_and(|limit| limit <= least) {
-            return Some((limited(least), None, true));
+    /// Whether the slice is long enough for a part of it to exist.
+    fn has(&self, size: Size) -> bool {
+        match size {
+            Size::Slice { slice, skipped } => skipped <= self.0[slice].least,
+            Size::Constant(_) => true,
         }
-        let is_limited = window
-            .limit
-            .filter(|limit| greatest.is_none_or(|greatest| greatest > *limit));
-        Some(match is_limited {
-            Some(limit) => (limit, None, false),
-            None if interval.least < skipped => (interval.least, Some(slice), false),
-            None => (least, Some(slice), true),
-        })
+    }
+
+    /// How many elements there are up to a limit.
+    fn visited(&self, size: Size, limit: Option<u64>) -> Visited {
+        let limited = |length: u64| limit.map_or(length, |limit| limit.min(length));
+        let (slice, skipped) = match size {
+            Size::Constant(length) => {
+                return Visited {
+                    constant: limited(length),
+                    others: None,
+                };
+            }
+            Size::Slice { slice, skipped } => (slice, skipped),
+        };
+        let Assumed { constant, factor } = self.0[slice].length();
+        let factor = factor.reduce(skipped.saturating_sub(constant));
+        let constant = constant.saturating_sub(skipped);
+        let factor = match limit {
+            Some(limit) => factor.limit(limit.saturating_sub(constant)),
+            None => factor,
+        };
+        Visited {
+            constant: limited(constant),
+            others: (!factor.is_zero()).then_some((slice, factor)),
+        }
     }
 
     /// How often a loop runs its body, or nothing if it never does.
     pub fn iterations(&self, window: &Window, symbols: &Symbols) -> Option<TokenStream> {
-        let (count, is_certain) = match self.visited(window) {
-            None => return Some(quote!(::efekt::__private::UNKNOWN)),
-            Some((constant, None, is_certain)) => (adapters::repetitions(constant)?, is_certain),
-            Some((0, Some(slice), is_certain)) => {
-                let terms = self.terms(slice, symbols);
-                let count = quote!(::efekt::__private::Elements<#terms>);
-                (count, is_certain)
+        let (visited, is_certain) = match (window.size, window.limit) {
+            (Some(size), limit) => (self.visited(size, limit), true),
+            (None, Some(limit)) => (self.visited(Size::Constant(limit), None), false),
+            (None, None) => return Some(quote!(::efekt::__private::UNKNOWN)),
+        };
+        let Visited { constant, others } = &visited;
+        let count = match (constant, others) {
+            (constant, None) => adapters::repetitions(*constant)?,
+            (0, Some(others)) => {
+                let terms = self.terms(others, symbols);
+                quote!(::efekt::__private::Elements<#terms>)
             }
-            Some((constant, slice, is_certain)) => {
-                let repetitions = self.sum(constant - 1, slice, symbols);
-                let number = self.sum(constant, slice, symbols);
-                let count = quote!(::efekt::__private::Nonempty<#repetitions, #number>);
-                (count, is_certain)
+            (constant, Some(_)) => {
+                let number = visited.to_type(self, symbols);
+                let repetitions = Visited {
+                    constant: constant - 1,
+                    others: others.clone(),
+                };
+                let repetitions = repetitions.to_type(self, symbols);
+                quote!(::efekt::__private::Nonempty<#repetitions, #number>)
             }
         };
         let count = if is_certain && !window.is_partial {
@@ -435,17 +446,42 @@ impl Case {
         Some(quote!(::efekt::__private::iterations::<#count>()))
     }
 
-    fn terms(&self, slice: usize, symbols: &Symbols) -> TokenStream {
-        let name = symbols.names().nth(slice);
-        let factor =
-            |other: &Ident| u64::from(name.is_some_and(|name| number::is_same(name, other)));
-        number::terms(&self.symbols(symbols), factor, Span::call_site())
+    /// The same for an iterator with adapters that only the compiler can apply, which are the type of a slot.
+    pub fn selection(&self, size: Option<Size>, slot: &Ident, symbols: &Symbols) -> TokenStream {
+        let Some(size) = size else {
+            return quote!(::efekt::__private::UNKNOWN);
+        };
+        let number = self.visited(size, None).to_type(self, symbols);
+        quote!(::efekt::__private::selection::<#number, _>(#slot))
     }
 
-    fn sum(&self, constant: u64, slice: Option<usize>, symbols: &Symbols) -> TokenStream {
-        let constant = number::digits(constant, Span::call_site());
-        let Some(slice) = slice else { return constant };
-        let terms = self.terms(slice, symbols);
+    fn terms(&self, (slice, factor): &(usize, Factor), symbols: &Symbols) -> TokenStream {
+        let name = symbols.names().nth(*slice);
+        let factor = |other: &Ident| {
+            let is_slice = name.is_some_and(|name| number::is_same(name, other));
+            if is_slice {
+                factor.clone()
+            } else {
+                Factor::ZERO
+            }
+        };
+        number::terms(&self.symbols(symbols), factor, Span::call_site())
+    }
+}
+
+/// A number of elements in a case: one that is certain, and what the elements of a slice add to that.
+struct Visited {
+    constant: u64,
+    others: Option<(usize, Factor)>,
+}
+
+impl Visited {
+    fn to_type(&self, case: &Case, symbols: &Symbols) -> TokenStream {
+        let constant = number::digits(self.constant, Span::call_site());
+        let Some(others) = &self.others else {
+            return constant;
+        };
+        let terms = case.terms(others, symbols);
         quote!(::efekt::grade::Linear<#constant, #terms>)
     }
 }
@@ -569,22 +605,36 @@ mod tests {
                         }
                     }
                     let skipped = numbers.cut();
-                    match case.number(Size::Slice { slice, skipped }) {
-                        Some((constant, None)) => {
-                            divided += 1;
-                            assert_eq!(length.checked_sub(skipped), Some(constant));
-                        }
-                        Some((constant, Some(other))) => {
-                            divided += 1;
-                            assert_eq!(other, slice);
-                            assert!(length.checked_sub(skipped) >= Some(constant));
-                        }
-                        None => undivided += 1,
+                    let size = Size::Slice { slice, skipped };
+                    if case.has(size) {
+                        divided += 1;
+                        let number = value(case, &case.visited(size, None), *length);
+                        assert_eq!(length.checked_sub(skipped), Some(number));
+                    } else {
+                        undivided += 1;
                     }
                 }
             }
         }
         assert!(divided > 1_000 && undivided > 1_000);
+    }
+
+    /// The value of a number in a case, if the slice that it depends on has this length.
+    fn value(case: &Case, number: &Visited, length: u64) -> u64 {
+        let Some((slice, factor)) = &number.others else {
+            return number.constant;
+        };
+        let Assumed {
+            constant,
+            factor: others,
+        } = case.0[*slice].length();
+        let others_before = others.cut(length - constant).unwrap().0;
+        assert_eq!(
+            constant + others_before,
+            length,
+            "the length is in the case"
+        );
+        number.constant + factor.cut(length - constant).unwrap().0
     }
 
     /// The number of elements in a window, without any case.
@@ -596,12 +646,12 @@ mod tests {
         window.limit.map_or(count, |limit| count.min(limit))
     }
 
-    /// A case never claims anything wrong about the number of elements in a window. If the cases divide the lengths
-    /// for this window, it knows the number for each of them.
+    /// A case knows the number of elements in a window for each length, even if the window had no influence on how
+    /// the cases divide them.
     #[test]
     fn a_case_is_right_for_the_elements_of_each_window() {
         let mut numbers = Numbers(1);
-        let (mut divided, mut limits) = (0, 0);
+        let (mut divided, mut others) = (0, 0);
         for _ in 0..20_000 {
             let window = Window {
                 size: Some(Size::Slice {
@@ -629,34 +679,31 @@ mod tests {
                 let length = length.saturating_add(numbers.below(4)).saturating_sub(2);
                 let case = cases.iter().find(|case| contains(case, &[length]));
                 let case = case.expect("every length has a case");
-                let count = count(&window, length);
-                let Some((constant, slice, is_certain)) = case.visited(&window) else {
-                    panic!("a window of a slice has a greatest number");
-                };
-                let others = slice.map_or(0, |_| length - case.0[0].least);
-                if is_certain {
-                    assert_eq!(count, constant + others, "{window:?} for {length}");
-                    divided += 1;
+                let visited = case.visited(window.size.unwrap(), window.limit);
+                let number = value(case, &visited, length);
+                assert_eq!(count(&window, length), number, "{window:?} for {length}");
+                *(if is_divided {
+                    &mut divided
                 } else {
-                    assert!(
-                        count <= constant.saturating_add(others),
-                        "{window:?} for {length}"
-                    );
-                    assert!(!is_divided, "{window:?} is not certain for {length}");
-                    limits += 1;
-                }
+                    &mut others
+                }) += 1;
             }
         }
-        assert!(divided > 1_000 && limits > 1_000);
+        assert!(divided > 1_000 && others > 1_000);
     }
 
     #[test]
     fn a_part_has_no_length_where_it_might_not_exist() {
         let cases = cases(&[&[2]]);
-        let number = |case: &Case, skipped| case.number(Size::Slice { slice: 0, skipped });
+        let number = |case: &Case, skipped| {
+            let size = Size::Slice { slice: 0, skipped };
+            let number = case.has(size).then(|| case.visited(size, None))?;
+            Some((number.constant, number.others))
+        };
+        let others = || Some((0, Factor::ONCE));
         let numbers: Vec<_> = cases.iter().map(|case| number(case, 2)).collect();
-        assert_eq!(numbers, [None, None, Some((0, Some(0)))]);
+        assert_eq!(numbers, [None, None, Some((0, others()))]);
         let numbers: Vec<_> = cases.iter().map(|case| number(case, 1)).collect();
-        assert_eq!(numbers, [None, Some((0, None)), Some((1, Some(0)))]);
+        assert_eq!(numbers, [None, Some((0, None)), Some((1, others()))]);
     }
 }

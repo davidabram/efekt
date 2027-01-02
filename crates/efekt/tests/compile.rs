@@ -79,6 +79,7 @@ fn contracts_are_checked_at_compile_time() {
     cases.compile_fail("tests/ui/graded_own_computation.rs");
     cases.compile_fail("tests/ui/graded_reserved_names.rs");
     cases.compile_fail("tests/ui/graded_pattern_names.rs");
+    cases.compile_fail("tests/ui/graded_piecewise_misuse.rs");
     cases.compile_fail("tests/ui/graded_stored_outcomes.rs");
     cases.compile_fail("tests/ui/graded_stored_paths.rs");
     cases.compile_fail("tests/ui/graded_symbolic_counts.rs");
@@ -117,6 +118,7 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_macro_names.rs");
     cases.compile_fail("tests/ui/graded_macros.rs");
     cases.compile_fail("tests/ui/graded_patterns.rs");
+    cases.compile_fail("tests/ui/graded_piecewise.rs");
 }
 
 #[test]

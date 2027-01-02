@@ -40,13 +40,13 @@ error: the product of two lengths is not supported; use `unlimited`, or `at_leas
 44 | #[effects(Read = exactly(ids.len() * others.len()))]
    |                          ^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `-` is not supported in a number of occurrences; only `+` and `*` are
+error: `-` is not supported in a number of occurrences, because a length can be less than that; use `saturating_sub`, as in `items.len().saturating_sub(5)`
   --> tests/ui/graded_symbolic_misuse.rs:50:36
    |
 50 | #[effects(Read = exactly(ids.len() - 1))]
    |                                    ^
 
-error: `/` is not supported in a number of occurrences; only `+` and `*` are
+error: `/` is not supported in a number of occurrences; only `+`, `*`, `min` and `saturating_sub` are
   --> tests/ui/graded_symbolic_misuse.rs:56:36
    |
 56 | #[effects(Read = exactly(ids.len() / 2))]
@@ -58,13 +58,13 @@ error: only the length of a parameter is supported, as in `items.len()`
 62 | #[effects(Read = exactly(ids.iter().len()))]
    |                          ^^^^^^^^^^
 
-error: the only method that a number of occurrences can contain is `len()` of a slice
+error: the only methods that a number of occurrences can contain are `len()` of a slice, `min` and `saturating_sub`
   --> tests/ui/graded_symbolic_misuse.rs:68:30
    |
 68 | #[effects(Read = exactly(ids.count()))]
    |                              ^^^^^
 
-error: a number of occurrences cannot depend on the value of `limit`; expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
+error: a number of occurrences cannot depend on the value of `limit`; only the length of a slice and constants are known
   --> tests/ui/graded_symbolic_misuse.rs:74:26
    |
 74 | #[effects(Read = at_most(limit))]

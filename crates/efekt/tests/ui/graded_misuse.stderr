@@ -16,13 +16,13 @@ error: expected `exactly(N)`, `at_most(N)`, `at_least(N)`, `between(M, N)` or `u
 19 | #[effects(Read = exact(1))]
    |                  ^^^^^
 
-error: expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
+error: expected a number, `items.len()` for a parameter `items: &[T]`, a constant, or a calculation with them, as in `2 * items.len().min(LIMIT) + 1`
   --> tests/ui/graded_misuse.rs:31:26
    |
 31 | #[effects(Read = exactly(-1))]
    |                          ^^
 
-error: expected a number, `items.len()` for a parameter `items: &[T]`, or sums and products of them, as in `2 * items.len() + 1`
+error: expected a number, `items.len()` for a parameter `items: &[T]`, a constant, or a calculation with them, as in `2 * items.len().min(LIMIT) + 1`
   --> tests/ui/graded_misuse.rs:37:26
    |
 37 | #[effects(Read = exactly(1.5))]
