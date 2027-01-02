@@ -523,6 +523,8 @@ Each slice has a length that is one natural number as long as the function runs,
 |---|---|
 | `1` | `Times<1>`, as before |
 | `items.len() * 2 + 1` | `Linear<Times<1>, Each<items_len, Times<2>, Each<users_len, Times<0>>>>` |
+| `items.len().min(5)` | `Linear<Times<0>, Each<items_len, First<Times<5>, Times<1>, Times<0>>, …>>` |
+| `items.len().saturating_sub(5)` | `Linear<Times<0>, Each<items_len, First<Times<5>, Times<0>, Times<1>>, …>>` |
 
 `Linear<C, T, D>` is `C + T - D`. `T` lists **all** slices of the function in the order of its parameters, so
 equal numbers have equal types, and two numbers can be added and compared part by part. The macro turns an
@@ -536,6 +538,89 @@ errors of the macro.
 - If two ways meet whose numbers are not comparable, the state contains the greater one of each part as the
   upper limit, and the smaller one as the lower limit. `max(n, 1)` becomes `n + 1`. That is always safe.
 
+### Limits of lengths
+
+`items.len()` counts once for each element. In `items.len().min(5)`, the first 5 elements count once and the others
+not at all. So the factor of a length is either a number, or a list that says what the elements count, in order:
+`First<N, K, R>` is `K` for each of the first `N`, and `R` for those after them.
+
+> The value for `n` elements is the sum of what the first `n` of them count.
+
+Everything else follows from that, element by element:
+
+| Operation | What each element counts |
+|---|---|
+| `a + b` | The sum. `n.min(5) + n.saturating_sub(5)` counts 1 everywhere, and that is `n` |
+| `a * 3` | Three times as much |
+| `n.saturating_sub(10).min(20)` | 0 for the first 10, 1 for the next 20, then 0 |
+| `a.min(k)` and `a.saturating_sub(k)` | The same as before up to the element with which the sum reaches `k`, or from there on. That one can be divided between both |
+
+**One way to write each number.** No piece is empty, and two pieces next to each other are different. `Piece` and
+`Continue` make sure of that whenever a list is made. So equal numbers have equal types, as before.
+
+**Comparison.** `C + a(n) <= C' + b(n)` holds for all `n` exactly if `C - C'` is at most the least value of
+`b(n) - a(n)`. This difference only turns where a piece of `a` or `b` ends, so one pass over both lists finds its
+greatest and least value, without any `n`. With several slices, each of them can have the length for which its own
+difference is the greatest, because nothing relates their lengths. So the sum of these values decides, and the
+comparison is still complete: it accepts exactly what is true for all lengths. If a difference grows without an end,
+the numbers are `Unordered`.
+
+**What has no list.** A contract can only contain numbers that are at least 0, and that do not become less for
+more elements. That is why `5 - items.len()` is an error, and why the constant part stays outside of the list.
+For `(a.len() + b.len()).min(5)`, there is no such list for each slice. The macro rejects it instead of using a
+greater number. Nor is there one for `(items.len() * 2).min(LIMIT)`: a single element can be the one that reaches the
+limit, and only the macro can divide it, if it knows the number.
+
+**Products.** In a loop over `a` with a loop over `b.iter().take(5)` in it, the greatest number is `a.len() * 5`. It is
+linear because the list of `b` has an end: its sum is at most 5. The product is only without a limit if neither
+factor has one.
+
+Other ways would be:
+
+- **More cases.** A `min` in the contract could be one more [cut](#cases-of-the-lengths), and each case would be linear
+  again. But a caller has to divide its lengths in the same way, for each limit of each function that it calls, and
+  there are at most 12 cases. Constants would not work at all, because the macro does not know where to cut.
+- **Names for windows**, as in `Window<items_len, 10, 20>`, which count like another slice. Then
+  `min(n, 5) + saturating_sub(n, 5)` and `n` are different types, and the comparison needs a rule for each pair of them.
+- **Tests with constants**, as in `const { assert!(…) }`. Generic functions are only evaluated when they are compiled
+  to machine code. `cargo check` would accept wrong contracts, and there would be no message about the effect.
+
+### Values of constants
+
+The macro sees `PAGE_SIZE`, and only the compiler knows the value. A type cannot calculate with a `const` parameter on
+stable Rust. So the macro lets the compiler calculate one digit after the other:
+
+```rust,ignore
+Digits<{ declared(PAGE_SIZE, 0) }, { declared(PAGE_SIZE, 1) }, …, { declared(PAGE_SIZE, 9) }>
+```
+
+`declared` is a `const fn` that returns a digit, and `Digits` removes the leading zeros. The result is the same type as
+for the literal. This has some consequences:
+
+- **No registry, and no guess.** The name is resolved by the compiler where it is written. Imports, other names,
+  modules, other crates and associated constants work without a rule for them. The signature of a function contains the
+  value, so callers need no access to the constant.
+- **The target decides.** A constant such as `usize::MAX >> 24` has the value for the target, as in the loop itself.
+  All calculations with digits are exact, whatever the width of `usize` is.
+- **10 digits.** One more is an error in a contract. In an iterator, nothing is known about the number then, so only
+  limits before it count. A literal is part of the syntax and can have every value of `u64`.
+- **The place matters.** Within the block of the function, `PAGE_SIZE` could be something else. The types for the
+  contract are therefore declared outside of this block. Those for `take(PAGE_SIZE)` are at the loop, where the
+  name means what it means for the call itself.
+
+Each name is evaluated up to three times for each function: in the signature, in the description, and in the
+loop. That is most of what a constant costs, see [below](#what-it-costs-to-count-lengths).
+
+**Which names are followed.** The macro cannot see whether `SIZE` is a parameter of the `impl` around the function.
+Stable Rust allows no calculation with those, so `decimal(SIZE, 0)` would be an error in a program that had
+compiled before. There are three rules for iterators:
+
+1. Names with a single letter are never followed, and neither are `Self::…` and everything in `unsafe` code.
+2. If the contract contains `unlimited` and no constant, no name is followed. Such a function can only need the
+   value for another label. Then the contract has to name a constant, or the loop needs a literal.
+3. All other names are. A parameter with a longer name is an error of the compiler, which can be avoided with
+   `let size = SIZE;`.
+
 ### Loops over slices
 
 A loop runs `n` times, and `n` can be 0. In the table [above](#loops), the upper limit in the body is
@@ -545,8 +630,8 @@ least 1, so this is never negative. After the loop, there is no `D`.
 - A `break`, `?` or `return` can happen in any iteration. So its lower limit is the one before the loop, and
   its upper limit that of the body.
 - A constant number of iterations multiplies a `Linear`. If the number of iterations is a length and so is what
-  happens in each of them, the product is not a `Linear`. The upper limit is then `WithoutLimit`, and the lower
-  one only contains the constant part of an iteration.
+  happens in each of them, the product is only a `Linear` if one of them [has a limit](#limits-of-lengths). Otherwise,
+  the upper limit is `WithoutLimit`. The lower one only contains the constant part of an iteration.
 - `for id in ids { read(id).await; break; }` performs at most 1, and this is at most `ids.len()` only because
   the body does not run for an empty slice. So such a loop has a case for that, see below.
 
@@ -594,12 +679,13 @@ make a condition unknown, or lead to a case more. No case is left out because it
 
 **How many cases there are.** At most `CASES`, which is 12, for all slices together. If there are at most
 `WIDTH` lengths between two cuts, which is 4, each of them is a case of its own. In wider gaps, such as 0 to 19
-in `if items.len() < 20 { … }`, the numbers have to be right for all lengths from 0: more than necessary, but
-never too little.
+in `if items.len() < 20 { … }`, one case is for all of them. Its length is `n.min(19)`, so the numbers only have to be
+right for lengths up to 19. The case from 20 on has no such limit.
 If there are still too many cases, the slices with the most of them are not divided. For these:
 
 - A comparison can have both results, so both branches count.
-- A part has an unknown length. A loop over it has no upper limit, and a lower limit of 0.
+- A part such as `&items[2..]` has an unknown length. A loop over it has no upper limit, and a lower limit of 0.
+  The number of iterations with `skip` and `take` is still exact, because it needs no cases.
 - An access such as `&items[2..]` might panic or not. What comes before it has to fit into the contract for an
   empty slice as well, and what comes after it counts.
 
@@ -692,14 +778,17 @@ position `a` on, and at most `b` of them. It follows the methods in the order in
 | `filter(…)`, `filter_map(…)` | stays | stays, but the loop can visit fewer |
 
 `rev` changes which elements these are, but not their number. For a slice with `n` elements, the number is
-`min(max(n - a, 0), b)`. This is no linear number, but it is one in each [case](#cases-of-the-lengths) if the lengths
-are cut at `a` and `a + b`: 0, then `n - a`, then `b`. If the loop can end after an operation, `a + 1` is a cut as
-well. So `take(10)` and `skip(10)` have the same cut, and the sum of both loops is `n` in each case. A large literal
-is one cut more, and not a million cases.
+`n.saturating_sub(a).min(b)`, which is one of the [limited lengths](#limits-of-lengths). If both numbers are literals,
+the lengths are also cut at `a` and `a + b`. That makes the numbers in the messages shorter: 0, then `n - a`, then
+`b`. If the loop can end after an operation, `a + 1` is a cut as well. A large literal is one cut more, and not a
+million cases.
 
-Lengths between two cuts can be a single case, as from 0 to 9. The number there is `n`. If the contract then says
-`at_most(10)`, the compiler would have to know that `n` is less than 10, and rejects it. That only concerns contracts
-with another number that contains a length.
+**Constants.** The macro cannot calculate `a` and `b` if one of them is a [constant](#values-of-constants). It writes
+the methods as a list of types instead, such as `(Skipping<OFFSET>, (Taking<PAGE_SIZE>, ()))`, and `Adapt` calculates
+the number. This is the same table as above, with types. There are no cuts at the constants. So if a loop over
+`items.iter().skip(OFFSET)` always ends after its first operation, nobody knows that there is an element after the
+first `OFFSET`. The contract `at_most(items.len().saturating_sub(OFFSET))` is then rejected, and `at_most(1)` is not.
+A loop that only ends after some of the operations has no such problem, and neither has one with `take(PAGE_SIZE)`.
 
 **How the methods are checked.** The macro sees the name `take`, which could belong to anything. It never replaces a
 call, because `Iterator::take(iterator, 10)` would be another program if `take` is another method. Instead, it adds
@@ -854,6 +943,19 @@ compiler. The contracts of 200 functions add this many million instructions to `
 | `ids.iter().take(10)` and `at_most(10)` | 1 | 3,552 |
 | Two loops with `take(10)` and `skip(10)`, `exactly(ids.len())` | 2 | 6,150 |
 
+Limits of lengths came later. The same programs then took 3 percent longer to check in total. Two loops with `take(10)`
+and `skip(10)` took 10 percent longer, because both cases calculate with a limit. These are the milliseconds that
+`cargo check` needs for 200 functions, without and with the contracts:
+
+| Function | Without | With |
+|---|---|---|
+| `exactly(ids.len())` | 517 | 997 |
+| `exactly(ids.len().min(10))` | 574 | 1,615 |
+| `exactly(ids.len().min(1_000_000))` | 557 | 2,026 |
+| `exactly(ids.len().saturating_sub(10).min(20))` | 582 | 1,877 |
+| The same with two constants | 569 | 2,962 |
+| Two pages that another crate loads | 641 | 2,918 |
+
 For contracts that need no cases, the number is the same as before within 2 percent. Functions that use no variables,
 patterns or adapters for their lengths pay less than 0.3 percent for them. A function that already stored a condition
 takes 14 percent more than when nobody knew what the variable means. That is about 1.5 million instructions for each
@@ -867,14 +969,19 @@ These could be supported, and count as unknown today:
 - Variables with `mut`, and results that depend on a loop.
 - The guards of a `match`. They can be evaluated more than once, and the next arm can be the one that runs. A name
   from a pattern also says nothing within its own guard, or within the rest of a condition with `&&`.
-- Constants in place of literals: `&items[..LIMIT]` and `take(LIMIT)`. The macro needs the number to find the cases.
+- Constants in place of literals in conditions and parts: `&items[..LIMIT]` and `items.len() > LIMIT`. The macro needs
+  the number to find the cases. In `take(LIMIT)` and `skip(LIMIT)`, they are known.
+- `take` and `skip` with a variable. The loop could still have the limit of the iterator before it.
 - `items.first().is_some()` and `matches!(items.first(), Some(_))`.
 - `a & b`, `a | b` and `match is_empty { true => …, false => … }` for conditions.
 - `(&items).first()`, if `items` is a slice already. It is supported for arrays and vectors.
 - Patterns for an array or a vector itself.
 - Iterators in variables, and all other methods: `map`, `chain`, `zip`, `step_by`, `chunks` and `by_ref`.
-- `exactly(items.len() - 1)` and `at_most(min(items.len(), 10))` in a contract. The first one has no meaning for an
-  empty slice, and with `min` or `saturating_sub` callers would need cases as well.
+- `exactly(items.len() - 1)` in a contract, which has no meaning for an empty slice. Use `saturating_sub`.
+- `a.len().min(b.len())` and `(a.len() + b.len()).min(10)`. The first one is what `zip` would need.
+- `min` and `saturating_sub` with a constant after a length that counts more than once, as in
+  `(items.len() * 2).min(LIMIT)`. With a literal, the macro can divide the element that reaches the limit.
+- Parameters such as `const SIZE: usize` in contracts. The compiler cannot calculate with them on stable Rust.
 - Two lengths that depend on each other, as in `left.len() <= right.len()`. This is what the cases are not made
   for, because there would have to be a symbol that both of them share.
 
@@ -889,7 +996,7 @@ counts as unknown today:
 | Loops that depend on data | `while let Some(page) = next(page).await` ends after `pages` iterations |
 | Loop invariants | `total` is the number of effects so far, and never more than a variable of the function |
 | Relations between lengths | `left.len() == right.len()`, or `middle <= ids.len()` for a variable |
-| Numbers with other functions | At most `max(ids.len(), 1)`, which a contract cannot express |
+| Numbers with other functions | At most `max(ids.len(), 1)` or `ids.len() / 2`, which a contract cannot express |
 
 Such a proof would be about a model of the function, and not about the code that runs. It would need a way
 back into a contract that is as visible as `assume_grade`. Nothing in the checker is prepared for it.
