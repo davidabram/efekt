@@ -15,6 +15,9 @@
 //! includes Cargo. With several checkouts of `efekt`, the runs alternate between them, and the last column
 //! compares the last checkout with the first one.
 //!
+//! The programs need what this version of `efekt` supports. To compare it with an older one, run the example
+//! of the older checkout.
+//!
 //! `--sources` only writes the programs, for example to compile them with a profiler.
 //!
 //! Compile times depend on the machine and on what else runs on it, so nothing tests them. Other programs
@@ -68,6 +71,18 @@ pub async fn copy(from: &[u64], to: &[u64]) -> Result<(), ()> {
     }
     for id in to {
         let _ = env.store().write(*id).await;
+    }
+    Ok(())
+}
+
+pub const PAGE: usize = 20;
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len().min(PAGE)))]
+pub async fn read_page(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().take(PAGE) {
+        let _ = env.store().read(*id).await;
     }
     Ok(())
 }
@@ -381,6 +396,66 @@ pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
 pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
     for id in ids.iter().take(10) { let _ = env.store().read(*id).await; }
     for id in ids.iter().skip(10) { let _ = env.store().read(*id).await; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Piecewise",
+        name: "min",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len().min(10)))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().take(10) { let _ = env.store().read(*id).await; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Piecewise",
+        name: "window",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len().saturating_sub(10).min(20)))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().skip(10).take(20) { let _ = env.store().read(*id).await; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Piecewise",
+        name: "window with constants",
+        shared: "const OFFSET: usize = 10;\nconst SIZE: usize = 20;\n",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len().saturating_sub(OFFSET).min(SIZE)))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().skip(OFFSET).take(SIZE) { let _ = env.store().read(*id).await; }
+    Ok(())
+}
+",
+    },
+    Workload {
+        group: "Piecewise",
+        name: "pages of a library",
+        shared: "use library::PAGE;\n",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(from.len().min(PAGE) + to.len().min(20)))]
+pub async fn f{n}(from: &[u64], to: &[u64]) -> Result<(), ()> {
+    let _ = library::read_page(to).await;
+    library::read_page(from).await
+}
+",
+    },
+    Workload {
+        group: "Piecewise",
+        name: "min(1_000_000)",
+        shared: "",
+        function: "\
+#[effect] #[requires(Store)] #[effects(Read = exactly(ids.len().min(1_000_000)))]
+pub async fn f{n}(ids: &[u64]) -> Result<(), ()> {
+    for id in ids.iter().take(1_000_000) { let _ = env.store().read(*id).await; }
     Ok(())
 }
 ",
