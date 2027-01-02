@@ -414,6 +414,60 @@ fn constants_can_have_names() {
     }
 }
 
+/// The macro does not look into `$limit`, and the constant in `hidden` is private.
+#[test]
+fn contracts_can_come_from_macros_and_modules() {
+    macro_rules! page {
+        ($name:ident, $limit:expr) => {
+            #[effect]
+            #[requires(Store)]
+            #[effects(Read = exactly(ids.len().min($limit)))]
+            async fn $name(ids: &[u64]) -> Result<(), String> {
+                for id in ids.iter().take($limit) {
+                    let _ = env.store().read(*id).await;
+                }
+                Ok(())
+            }
+        };
+    }
+
+    mod hidden {
+        use super::{HasStore, Read, Store, effect};
+
+        const LIMIT: usize = 4;
+
+        #[effect]
+        #[requires(Store)]
+        #[effects(Read = exactly(ids.len().min(LIMIT)))]
+        pub async fn page(ids: &[u64]) -> Result<(), String> {
+            for id in ids.iter().take(LIMIT) {
+                let _ = env.store().read(*id).await;
+            }
+            Ok(())
+        }
+    }
+
+    page!(literal, 5);
+    page!(constant, GROUP);
+    page!(sum, 1 + 2);
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = exactly(ids.len().min(5) + ids.len().min(7) + ids.len().min(3) + ids.len().min(4)))]
+    async fn all(ids: &[u64]) -> Result<(), String> {
+        let _ = literal(ids).await;
+        let _ = constant(ids).await;
+        let _ = sum(ids).await;
+        hidden::page(ids).await
+    }
+
+    fn limited(length: usize) -> usize {
+        [5, 7, 3, 4].map(|limit| length.min(limit)).iter().sum()
+    }
+
+    check! { |ids| all(ids) => limited(ids.len()), 0; }
+}
+
 /// A limit that no slice can reach, and one with more digits than the compiler calculates with.
 #[test]
 fn large_constants_change_nothing() {

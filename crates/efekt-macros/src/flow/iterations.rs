@@ -54,7 +54,8 @@ impl Variables {
     /// A name such as `N` is more often a parameter of the `impl` around the function, which the macro does not see
     /// and which no constant can use. So it is not followed, and the program still compiles.
     pub fn is_constant(&self, expression: &Expr) -> bool {
-        let is_constant = Limit::of(expression, self).is_some_and(|limit| limit.value.is_none());
+        let limit = Limit::of(expression, self);
+        let is_constant = limit.is_some_and(|limit| limit.value.is_none_or(|value| value >= 0));
         is_constant && !has_short_name(expression.to_token_stream())
     }
 
