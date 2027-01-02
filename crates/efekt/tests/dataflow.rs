@@ -484,3 +484,29 @@ fn a_vector_is_a_slice_as_well() {
         assert_eq!(app.log.ids.into_inner(), ids);
     }
 }
+
+/// A graded function evaluates each macro on its own, so the contract still refers to the variables before it.
+#[test]
+fn a_macro_does_not_replace_a_variable() {
+    macro_rules! declare {
+        ($name:ident = $value:expr) => {
+            let $name = $value;
+        };
+    }
+
+    #[effect]
+    #[requires(Store)]
+    #[effects(Read = exactly(ids.len()))]
+    #[allow(unused_variables)]
+    async fn declared(ids: &[u64]) -> Result<(), String> {
+        let count = ids.len();
+        declare!(ids = [0; 99]);
+        declare!(count = 99);
+        for index in 0..count {
+            let _ = env.store().read(&ids[index]).await;
+        }
+        Ok(())
+    }
+
+    check!(declared, ids => ids.to_vec());
+}

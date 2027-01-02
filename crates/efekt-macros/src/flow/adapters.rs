@@ -292,6 +292,7 @@ mod tests {
 
     /// Compares how many elements a chain visits with what it says, for a slice with this length.
     #[test]
+    #[expect(clippy::iter_skip_zero, reason = "a chain can skip nothing")]
     fn a_window_has_as_many_elements_as_the_iterator() {
         macro_rules! check {
             ($items:ident => $($iterator:expr),* $(,)?) => {
@@ -325,6 +326,51 @@ mod tests {
             items.iter().rev().skip(2),
             (items.iter().take(6)).rev().skip(2).enumerate().take(0x3_usize),
             items.iter().take(1_000_000),
+            items.iter().skip(5).skip(3),
+            items.iter().take(5).skip(10),
+            items.iter().take(5).skip(5),
+            items.iter().rev().take(5),
+            items.iter().take(5).rev().skip(2),
+            items.iter().enumerate().skip(3).take(4),
+            items.iter().skip(0).take(13),
+        );
+    }
+
+    /// Compares the limit of a chain with what it visits if a filter leaves out none, some or all elements.
+    #[test]
+    fn a_filter_only_leaves_a_limit() {
+        macro_rules! check {
+            ($items:ident, $keeps:ident, $find:ident => $($iterator:expr),* $(,)?) => {
+                $({
+                    let iterator: Expr = parse_quote!($iterator);
+                    let chain = Chain::of(&iterator);
+                    for length in 0..14_usize {
+                        let window = chain.window(Some(Size::Constant(length as u64)));
+                        assert!(window.is_partial);
+                        let Some(Size::Constant(size)) = window.size else {
+                            unreachable!("the length is known");
+                        };
+                        let most = window.limit.map_or(size, |limit| limit.min(size));
+                        let elements: Vec<usize> = (0..length).collect();
+                        let $items = &elements[..];
+                        let counts = [1, 2, 3, usize::MAX].map(|divisor| {
+                            let $keeps = |item: &&usize| (**item + 1) % divisor == 0;
+                            let $find = |item| Some(item).filter($keeps);
+                            let _ = &$find;
+                            $iterator.count() as u64
+                        });
+                        assert_eq!(counts.iter().max(), Some(&most), "{length}");
+                    }
+                })*
+            };
+        }
+        check!(items, keeps, find =>
+            items.iter().filter(keeps),
+            items.iter().filter(keeps).take(5),
+            items.iter().take(5).filter(keeps),
+            items.iter().filter(keeps).skip(5),
+            items.iter().skip(5).filter_map(find).take(3),
+            items.iter().take(9).filter(keeps).skip(2).filter_map(find).take(4),
         );
     }
 

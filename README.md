@@ -1147,7 +1147,8 @@ The compiler rejects these, and accepts them in functions without `#[effects]`:
 - `.await` in the arguments of a macro, or in a match guard. Bind the result to a variable first.
 - Macros that contain a `return`, `?` or `break`, such as `bail!`, and macros that declare variables
   for the code after them. Every macro is evaluated in a closure, which also means that
-  `vec![Box::new(|x| x)]` does not see the type that is expected of it.
+  `vec![Box::new(|x| x)]` does not see the type that is expected of it. There is no error if another
+  variable with the same name exists before the macro: the code after it then uses that one.
 - Functions that call themselves. They need a `Box`, which hides the grade. `assume_grade` can state
   it.
 - More than three compound assignments such as `a[x.await?] += y.await?` within each other. The types

@@ -159,4 +159,32 @@ macro_rules! with_name {
 
 with_name!(some);
 
+#[effect]
+#[requires(Store)]
+#[effects(Read = at_most(ids.len()))]
+async fn one_of_two_conditions(ids: &[u64], is_allowed: bool) -> Result<(), String> {
+    let has_enough = ids.len() >= 2;
+    let is_ready = has_enough || is_allowed;
+    if is_ready {
+        let _ = env.store().read(&0).await;
+        let _ = env.store().read(&1).await;
+    }
+    Ok(())
+}
+
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn length_of_an_inner_block(ids: &[u64], others: &[u64]) -> Result<(), String> {
+    let n = ids.len();
+    {
+        let n = others.len();
+        for index in 0..n {
+            let _ = env.store().read(&others[index]).await;
+        }
+    }
+    let _ = n;
+    Ok(())
+}
+
 fn main() {}
