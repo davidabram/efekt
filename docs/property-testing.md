@@ -13,7 +13,7 @@ ones that fail. The crate is internal: nothing that `efekt` publishes depends on
 | Unit tests | `src/**` | One function does what it should for the examples in the test |
 | Compile-fail tests | `tests/ui` | A program is rejected, with exactly this message |
 | Property-based tests | `algebra`, `services`, `metamorphic`, `lifecycle` | A law holds for many random cases |
-| Differential tests | `differential`, `crates`, `exhaustive`, `flat`, `results`, `slices`, `stored` | The compiler agrees with an independent model of the program |
+| Differential tests | `differential`, `crates`, `exhaustive`, `flat`, `results`, `slices`, `stored`, `windows` | The compiler agrees with an independent model of the program |
 | Mutation tests | By hand, see below | The other tests notice a bug |
 | Formal verification | None of this | A statement holds for every program |
 
@@ -244,6 +244,24 @@ something else, and one in which two variables look the same because of a macro.
 
   A last one writes the same number in different ways, and lets a function do that many operations: exactly the
   contracts that hold for all lengths have to be accepted.
+- **`windows`** is about `min`, `saturating_sub` and constants. The functions visit slices with up to three
+  adapters, repeat that, pass parts of their slices on, and call a function in another crate. Each limit is a literal
+  or a constant, which belongs to a module with two names or to a type. The names of the constants say something
+  else than their values. The model, in `windows.rs`, runs the iterators of the standard library on real slices, and
+  calculates with their lengths, up to 17 and once more with 150. All limits together are less than that. A contract
+  is a guess from the loops, so it is often right for every length, and then one of its limits is changed by one.
+
+  To see what this finds, two rules were broken on purpose. In 1,000 programs, 13 were accepted wrongly when a
+  `filter` counted as complete, and 37 when a comparison ignored the first elements.
+- **`windows`** is about `min`, `saturating_sub` and constants. The functions visit slices with up to three
+  adapters, repeat that, pass parts of their slices on, and call a function in another crate. Each limit is a literal
+  or a constant, which belongs to a module with two names or to a type. The names of the constants say something
+  else than their values. The model, in `windows.rs`, runs the iterators of the standard library on real slices, and
+  calculates with their lengths, up to 17 and once more with 150. All limits together are less than that. A contract
+  is a guess from the loops, so it is often right for every length, and then one of its limits is changed by one.
+
+  To see what this finds, two rules were broken on purpose. In 1,000 programs, 13 were accepted wrongly when a
+  `filter` counted as complete, and 37 when a comparison ignored the first elements.
 - **`metamorphic`** changes programs without changing their meaning, for example with parentheses,
   other labels, or `#[requires]` in reverse. The decision has to stay the same. It also writes the
   iterations of loops one after the other. That has to do the same, and must not be harder to accept.

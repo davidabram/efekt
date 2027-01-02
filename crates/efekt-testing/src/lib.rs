@@ -17,5 +17,6 @@ pub mod search;
 pub mod slices;
 pub mod subject;
 pub mod unroll;
+pub mod windows;
 
 pub use program::Program;
