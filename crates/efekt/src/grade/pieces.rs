@@ -618,7 +618,7 @@ pub trait Limit<N> {
     type Output;
 }
 
-/// See [`Limit`].
+/// See `Limit`.
 pub type Limited<M, N> = <M as Limit<N>>::Output;
 
 /// This number without `N`, or 0 if `N` is greater.
@@ -626,7 +626,7 @@ pub trait Reduce<N> {
     type Output;
 }
 
-/// See [`Reduce`].
+/// See `Reduce`.
 pub type Reduced<M, N> = <M as Reduce<N>>::Output;
 
 impl<const DIGIT: u8, T, N> Limit<N> for Times<DIGIT, T>

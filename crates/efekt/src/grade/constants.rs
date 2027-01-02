@@ -139,7 +139,7 @@ pub trait Adapt<N, P> {
     type Output;
 }
 
-/// See [`Adapt`].
+/// See `Adapt`.
 pub type Adapted<A, N, P> = <A as Adapt<N, P>>::Output;
 
 impl<N: Repetitions> Adapt<N, Every> for () {

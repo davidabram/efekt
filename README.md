@@ -780,16 +780,18 @@ async fn read_groups(users: &[u64], orders: &[u64]) -> Result<u64, String> {
 - **What can be counted.** Parameters that are written as `name: &[T]`, without `mut`. The same goes for
   `[T; N]`, `&[T; N]`, `Vec<T>` and `&Vec<T>`, where `Vec` needs the feature `alloc`. Such a function can
   have up to 12 parameters, none of them with `impl Trait` or `#[cfg]`.
-- **Numbers.** Literals, `name.len()`, `+`, and `*` with a literal on one side. They can occur in every
-  bound: `exactly(users.len() + orders.len())`, `between(ids.len(), ids.len() * 2)`. The order and the
-  spelling make no difference. `-`, `/`, `%` and the product of two lengths are errors.
+- **Numbers.** Literals, [constants](#limit-a-length), `name.len()`, `+`, and `*` with a literal or a constant on
+  one side. They can occur in every bound: `exactly(users.len() + orders.len())`,
+  `between(ids.len(), ids.len() * 2)`. The order and the spelling make no difference. `-`, `/`, `%` and the
+  product of two lengths are errors. `min` and `saturating_sub` [limit a length](#limit-a-length).
 - **Comparison.** One number is at most another one only if that is true for all lengths. So `1` is not at
   most `ids.len()`, because the slice could be empty, unless
   [the function asks for that](#ask-for-the-length). Two slices never have the same length just because their
   names or types look alike.
 - **Loops.** `for id in ids`, `for id in ids.iter()` and `for index in 0..ids.len()` run once for each
   element. Loops with a known number of iterations can be around and within them. A loop over a slice within
-  another one has no upper limit that could be written down, so it needs `unlimited` or `at_least`.
+  another one has no upper limit that could be written down, so it needs `unlimited` or `at_least`, unless
+  a `take` limits one of them: `at_most(users.len() * 10)`.
 - **Names.** After `let all = ids;`, both names mean the same slice. Whatever else has the name `ids`
   does not count as the slice, such as an inner variable, or one that is `mut`.
 - **Calls.** If the contract of another function depends on a length, call and await it directly, as in
@@ -827,6 +829,73 @@ error[E0277]: effect budget exceeded: `Read` is declared as `AtMost<Linear<Times
 The declared number is `0 + 1 * ids.len()`, and the other one is `1 + 1 * ids.len()`. Within a loop, a third
 part is subtracted: `Linear<Times<1>, Each<ids_len, Times<1>>, Times<1>>` is the limit before the last
 iteration is complete.
+
+#### Limit a length
+
+`min` and `saturating_sub` have the same meaning in a contract as in Rust. So a contract can say exactly what a
+loop with `skip` and `take` does, for every length:
+
+```rust
+use efekt::{effect, service};
+
+pub struct Read;
+
+#[service]
+pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
+
+pub const OFFSET: usize = 10;
+pub const PAGE_SIZE: usize = 20;
+
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(ids.len().saturating_sub(OFFSET).min(PAGE_SIZE)))]
+pub async fn read_page(ids: &[u64]) -> Result<(), String> {
+    for id in ids.iter().skip(OFFSET).take(PAGE_SIZE) {
+        let _ = env.database().read(*id).await;
+    }
+    Ok(())
+}
+
+/// The first page and everything after it are the whole slice.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(ids.len()))]
+async fn read_in_groups(ids: &[u64]) -> Result<(), String> {
+    for id in ids.iter().take(PAGE_SIZE) {
+        let _ = env.database().read(*id).await;
+    }
+    for id in ids.iter().skip(PAGE_SIZE) {
+        let _ = env.database().read(*id).await;
+    }
+    Ok(())
+}
+
+/// The function that is called can be in another crate. This contract has the values, and that one the names.
+#[effect]
+#[requires(Database)]
+#[effects(Read = exactly(old.len().saturating_sub(10).min(20) + new.len().saturating_sub(10).min(20)))]
+async fn read_pages(old: &[u64], new: &[u64]) -> Result<(), String> {
+    let _ = read_page(new).await;
+    let _ = read_page(old).await;
+    Ok(())
+}
+```
+
+- **Where they can be.** After a length, or after a number with a single length: `(ids.len() * 2 + 1).min(20)`.
+  Limits can follow each other, and the results can be added and multiplied by a number. `min` and `saturating_sub`
+  take a literal, a constant, or a sum or product of them. Two lengths cannot be compared, as in
+  `a.len().min(b.len())`. With `a.len() + b.len()`, apply the limit to each of them.
+- **No contract is an approximation.** `ids.len().min(10) + ids.len().saturating_sub(10)` is the same number as
+  `ids.len()`. If two numbers are not the same for every length, the compiler notices.
+- **Constants** are names of type `usize`: `PAGE_SIZE`, `limits::PAGE_SIZE`, `Limits::PAGE_SIZE`, one with another name
+  after `use … as …`, or one of another crate. The compiler evaluates them, so they can be calculated. Callers only get
+  the value, and the constant can be private. A constant can have up to 10 digits.
+- **Names that are no constants.** A parameter and a variable are errors, as is a parameter of a generic function or
+  `impl`. Instead of `Self::LIMIT`, write the name of the type.
+
+In a message, a limit is a list. `First<N, K, R>` says that each of the first `N` elements counts `K`, and `R` is for
+those after them. So `First<Times<0, Times<2>>, Times<1>, Times<0>>` means "at most 20 elements, once for each", because
+the last digit comes first in `Times<0, Times<2>>`.
 
 [`examples/symbolic-effects`](examples/symbolic-effects) uses such contracts across two crates.
 
@@ -907,7 +976,7 @@ async fn read_first_again(ids: &[u64]) -> Result<(), String> {
   loop and in a call, just like the slice itself.
 - **No negative lengths.** `&ids[1..]` has `ids.len() - 1` elements. If there is none, the function panics at
   this place, so nothing after it counts for an empty slice. Everything before it does. A contract cannot
-  contain a `-`, because `ids.len() - 1` would mean nothing for an empty slice.
+  contain a `-`, because `ids.len() - 1` would mean nothing for an empty slice. Use `ids.len().saturating_sub(1)`.
 - **Only the slices of the contract.** What the function finds out about other slices has no influence, and
   neither have parts of them. If a contract consists of numbers like `at_most(1)`, nothing changes.
 - **Separate slices.** `left.len() == right.len()` says nothing about either of them. The compiler never
@@ -979,7 +1048,7 @@ async fn read_ends_first(ids: &[u64]) -> Result<(), String> {
 - **Elements can decide.** `[0, rest @ ..]` only matches some of the slices with an element. So the next arm can be
   for every length, including those. The same is true for an arm with a guard.
 - **Names of constants** in a pattern are no variables. `[FIRST, ..]` counts like `[0, ..]`, and a constant as a
-  length can be any number.
+  length can be any number here.
 
 ##### Visit only some of the elements
 
@@ -991,7 +1060,7 @@ or any other iterator, in any order:
 # pub struct Read;
 # #[service]
 # pub trait Database { #[emits(Read)] async fn read(&self, id: u64) -> Result<u64, String>; }
-/// The contract does not depend on a length. `take` is enough for an upper limit.
+/// The contract does not depend on a length. `take` is enough for an upper limit, and a constant would be as well.
 #[effect]
 #[requires(Database)]
 #[effects(Read = at_most(10))]
@@ -1017,7 +1086,11 @@ async fn read_latest_last(ids: &[u64]) -> Result<(), String> {
 }
 ```
 
-- **Numbers are literals**, as in `take(10)`. With a variable or a constant, `take` has no known limit.
+- **Numbers are literals or constants**, as in `take(10)` and `take(PAGE_SIZE)`. With a variable, `take` has no known
+  limit. In a function whose contract contains `unlimited`, constants only have a value if the contract names one.
+- **Names with a single letter**, as in `take(N)`, are not followed, because they are mostly parameters of an `impl`.
+  If such a parameter has a longer name, the compiler reports that "generic parameters may not be used in const
+  operations". Store it in a variable before the loop, as in `let size = SIZE;`. The loop has no known limit then.
 - **`filter` and `filter_map`** can leave out every element. So they only keep the upper limit.
 - **Methods have to be those of `Iterator`.** If a method with the name `take` belongs to an own type or trait, its
   loop has no limit, or the compiler reports an error. The loop itself always runs as written.

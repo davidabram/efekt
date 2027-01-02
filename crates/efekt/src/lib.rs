@@ -479,8 +479,11 @@ pub mod __private {
 ///   range of literals or constants such as `0..4`, `1..=RETRIES` and `0..2 * limits::BATCH`, or as an
 ///   array such as `[1, 2, 3]`. `break`, `continue`, `return` and `?` can end the loop or an iteration
 ///   early, which lowers the least number.
-/// - `take` with a literal limits every iterator of the standard library: `for id in ids.iter().take(10)` has at
-///   most 10 iterations.
+/// - `take` with a literal or a constant limits every iterator of the standard library:
+///   `for id in ids.iter().take(10)` has at most 10 iterations.
+/// - A number can depend on the length of a slice, as in `exactly(ids.len())`. `min` and `saturating_sub` limit it:
+///   `exactly(ids.len().saturating_sub(OFFSET).min(PAGE_SIZE))` is what a loop over
+///   `ids.iter().skip(OFFSET).take(PAGE_SIZE)` does. The compiler evaluates the constants.
 /// - Any other loop can have any number of iterations. An operation in it has no upper limit, unless
 ///   the loop ends right after it.
 ///

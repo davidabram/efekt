@@ -51,7 +51,7 @@ pub trait Add<N> {
     type Output;
 }
 
-/// See [`Add`].
+/// See `Add`.
 pub type Sum<M, N> = <M as Add<N>>::Output;
 
 impl<N> Add<N> for () {
@@ -81,7 +81,7 @@ pub trait Multiply<N> {
     type Output;
 }
 
-/// See [`Multiply`].
+/// See `Multiply`.
 pub type Product<M, N> = <M as Multiply<N>>::Output;
 
 impl<N> Multiply<N> for () {
