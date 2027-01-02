@@ -9,14 +9,6 @@ error[E0767]: use of unreachable label `'load`
     |
     = note: labels are unreachable through functions, closures, async blocks and modules
 
-warning: unused label
-   --> tests/ui/graded_bypass.rs:136:5
-    |
-136 |     'load: {
-    |     ^^^^^
-    |
-    = note: `#[warn(unused_labels)]` (part of `#[warn(unused)]`) on by default
-
 error[E0728]: `await` is only allowed inside `async` functions and blocks
    --> tests/ui/graded_bypass.rs:167:38
     |
@@ -473,17 +465,40 @@ error[E0308]: mismatched types
     = note: expected struct `efekt::__private::Contained<()>`
                  found enum `Result<{integer}, _>`
 
-warning: unreachable expression
+error[E0308]: mismatched types
    --> tests/ui/graded_bypass.rs:116:1
     |
-112 |         return Ok($value)
-    |         ----------------- any code following this expression is unreachable
-...
 116 | #[effect]
-    | ^^^^^^^^^ unreachable expression
+    | ^^^^^^^^^ expected `Result<{integer}, _>`, found `(__Env, Result<u64, String>)`
     |
-    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
-    = note: this warning originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+    = note: expected enum `Result<{integer}, _>`
+              found tuple `(__Env, Result<u64, String>)`
+note: return type inferred to be `Result<{integer}, _>` here
+   --> tests/ui/graded_bypass.rs:112:16
+    |
+112 |         return Ok($value)
+    |                ^^^^^^^^^^
+...
+121 |         leave!(0);
+    |         --------- in this macro invocation
+    = note: this error originates in the attribute macro `effect` which comes from the expansion of the macro `leave` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0271]: expected `{async block@graded_bypass.rs:116:1}` to be a future that resolves to `(__Env, Result<_, _>)`, but it resolves to `Result<{integer}, _>`
+   --> tests/ui/graded_bypass.rs:116:1
+    |
+116 | #[effect]
+    | ^^^^^^^^^ expected `(__Env, Result<_, _>)`, found `Result<{integer}, _>`
+    |
+    = note: expected tuple `(__Env, Result<_, _>)`
+                found enum `Result<{integer}, _>`
+note: required by a bound in `efekt::__private::graded`
+   --> src/effect.rs
+    |
+    | pub fn graded<C, R, A, E, F, X>(f: F) -> Effect<Suspended<F, R, C>>
+...
+    |     X: Future<Output = (R, Result<A, E>)>,
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `graded`
+    = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0267]: `break` inside of a closure
    --> tests/ui/graded_bypass.rs:128:9
@@ -528,4 +543,25 @@ warning: unreachable expression
 162 |     load(1).await
     |     ^^^^ unreachable expression
     |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
     = note: this warning originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
+   --> tests/ui/graded_bypass.rs:167:38
+    |
+165 | macro_rules! find {
+166 |     ($env:ident) => {
+167 |         $env.database().find_user(1).await
+    |                                      ^^^^^ `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
+...
+175 |     find!(env)
+    |     ---------- in this macro invocation
+    |
+    = help: the trait `Future` is not implemented for `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>`
+    = note: Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())> must be a future or must implement `IntoFuture` to be awaited
+    = note: required for `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` to implement `IntoFuture`
+help: remove the `.await`
+    |
+167 -         $env.database().find_user(1).await
+167 +         $env.database().find_user(1)
+    |

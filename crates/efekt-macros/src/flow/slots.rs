@@ -131,6 +131,7 @@ pub fn declare(
         quote!(let #slice = #length;)
     });
     Flow {
+        plain: None,
         slots: quote! {
             #first
             #(#others)*

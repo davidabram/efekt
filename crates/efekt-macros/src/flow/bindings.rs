@@ -37,6 +37,8 @@ pub struct Stored {
     pub is_reference: bool,
     /// The number of the companion, if the name alone does not tell which variable it refers to.
     pub companion: Option<usize>,
+    /// The guard of the first macro between the variable and its use, see [`Confirmation`].
+    pub guard: Option<usize>,
     /// The statement that introduces the variable by a pattern, and can use it itself.
     pub origin: Option<Position>,
 }
@@ -59,10 +61,55 @@ pub type Position = (usize, usize);
 struct Name {
     /// Nothing if only the compiler knows the name, which can then be any.
     text: Option<String>,
+    ident: Option<Ident>,
     context: Option<String>,
     stored: Option<Stored>,
     /// What the variable says about a length. Another variable next to it then proves which one it is.
     fact: Option<Fact>,
+    /// Set if this is no name, but a macro that could have declared some.
+    guard: Option<usize>,
+}
+
+impl Name {
+    fn could_be(&self, text: &str) -> bool {
+        self.guard.is_none() && self.text.as_ref().is_none_or(|other| other == text)
+    }
+}
+
+/// A name that has to refer to a variable from before a macro.
+///
+/// Another variable in front of the macro, the guard, borrows the one with this name until the end of its scope.
+/// Variables are dropped in the opposite order of their declaration, so the compiler rejects this if the macro
+/// or anything after it has declared the one that is borrowed.
+#[derive(Clone)]
+pub struct Confirmation {
+    pub guard: usize,
+    pub name: Ident,
+}
+
+impl ToTokens for Confirmation {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        let Self { guard, name } = self;
+        let guard = guard_of(*guard);
+        let variable = quote_spanned!(name.span()=> &#name);
+        tokens.extend(quote! {
+            #guard = ::efekt::__private::same_variable(#variable);
+            return ::efekt::__private::never();
+        });
+    }
+}
+
+/// The variable that is declared in front of a macro, see [`Confirmation`].
+pub fn guard_of(number: usize) -> Ident {
+    names::variable(&format!("guard{number}"), Span::call_site())
+}
+
+/// A variable next to another one with the same origin, which proves that a name means the right variable.
+#[derive(Clone)]
+pub struct Companion {
+    pub name: Ident,
+    /// What the compiler has to confirm as well if there is a macro between the variable and its use.
+    pub confirmation: Option<Confirmation>,
 }
 
 /// The names that can be used at the current place, and what is known about the stored results.
@@ -83,6 +130,8 @@ pub struct Bindings {
     pub position: usize,
     /// What the variables that are a [`Fact::Predicate`] say about lengths. Nothing happens in these conditions.
     predicates: Vec<Condition>,
+    /// The number of guards so far.
+    guards: usize,
 }
 
 impl Bindings {
@@ -122,13 +171,51 @@ impl Bindings {
         self.count - 1
     }
 
+    /// Whether anything is known about a variable.
+    pub fn is_informed(&self) -> bool {
+        let mut names = self.names.iter();
+        names.any(|name| name.stored.is_some() || name.fact.is_some())
+    }
+
+    /// The variables about which something is known, unless another name hides them.
+    pub fn informed(&self) -> Vec<Ident> {
+        let names = self.names.iter().enumerate();
+        let informed = names.filter(|(_, name)| name.stored.is_some() || name.fact.is_some());
+        informed
+            .filter_map(|(position, name)| {
+                let name = name.ident.as_ref()?;
+                (self.innermost_position(name) == Some(position)).then(|| name.clone())
+            })
+            .collect()
+    }
+
+    /// Records that a macro could have declared other variables with any name.
+    ///
+    /// Returns the variable that has to be declared in front of the macro, see [`Confirmation`].
+    pub fn guard(&mut self) -> Ident {
+        self.hide(None);
+        if let Some(name) = self.names.last_mut() {
+            name.guard = Some(self.guards);
+        }
+        self.guards += 1;
+        guard_of(self.guards - 1)
+    }
+
+    /// The first guard after a place, which is a number of names.
+    pub fn guard_since(&self, position: usize) -> Option<usize> {
+        let mut names = self.names[position..].iter();
+        names.find_map(|name| name.guard)
+    }
+
     /// Adds a name that refers to something unknown.
     fn hide(&mut self, name: Option<&Ident>) {
         self.names.push(Name {
             text: name.map(|name| name.unraw().to_string()),
+            ident: name.cloned(),
             context: name.and_then(context),
             stored: None,
             fact: None,
+            guard: None,
         });
     }
 
@@ -220,15 +307,24 @@ impl Bindings {
     /// What the variable that an expression refers to says about a length, and the variable next to it.
     ///
     /// That one is the proof that the name means the right variable: it has the same origin.
-    fn fact(&self, expression: &Expr) -> Option<(Fact, Ident)> {
+    fn fact(&self, expression: &Expr) -> Option<(Fact, Companion)> {
         let Expr::Path(path) = within_parentheses(expression) else {
             return None;
         };
         let name = plain_name(path)?;
-        let innermost = self.innermost(name)?;
+        let position = self.innermost_position(name)?;
+        let innermost = &self.names[position];
         let fact = innermost.fact?;
         let is_same = innermost.context == context(name) && !self.is_outdated(name);
-        is_same.then(|| (fact, symbols::length(name)))
+        is_same.then(|| {
+            let guard = self.guard_since(position);
+            let confirmation = guard.map(|guard| Confirmation {
+                guard,
+                name: name.clone(),
+            });
+            let name = symbols::length(name);
+            (fact, Companion { name, confirmation })
+        })
     }
 
     /// Whether the variable next to one with this name could belong to an earlier one with the same origin.
@@ -238,7 +334,7 @@ impl Bindings {
     fn is_outdated(&self, name: &Ident) -> bool {
         let text = name.unraw().to_string();
         let names = self.names.iter();
-        let names = names.filter(|other| other.text.as_ref().is_none_or(|other| *other == text));
+        let names = names.filter(|other| other.could_be(&text));
         names
             .skip_while(|name| name.fact.is_none())
             .any(|name| name.fact.is_none())
@@ -271,7 +367,7 @@ impl Bindings {
     /// What the variable that an expression refers to says about lengths, if it is a `bool`.
     ///
     /// The number identifies the variable, next to which there is another one.
-    pub fn condition(&self, expression: &Expr) -> Option<(Condition, usize, Ident)> {
+    pub fn condition(&self, expression: &Expr) -> Option<(Condition, usize, Companion)> {
         match self.fact(expression)? {
             (Fact::Predicate(number), companion) => {
                 Some((self.predicates[number].clone(), number, companion))
@@ -280,15 +376,13 @@ impl Bindings {
         }
     }
 
-    /// The name that a path refers to, as far as names tell.
-    fn innermost(&self, name: &Ident) -> Option<&Name> {
-        self.names.get(self.innermost_position(name)?)
-    }
-
+    /// Where the name is that a path refers to, as far as names tell.
+    ///
+    /// A macro is not considered, because the compiler confirms that the name does not come from there.
     fn innermost_position(&self, name: &Ident) -> Option<usize> {
         let text = name.unraw().to_string();
         let mut names = self.names.iter();
-        names.rposition(|other| other.text.as_ref().is_none_or(|other| *other == text))
+        names.rposition(|other| other.could_be(&text))
     }
 
     /// What identifies the variable that a name refers to, until another one with the same name hides it.
@@ -309,10 +403,13 @@ impl Bindings {
             Expr::Paren(parentheses) => self.find(&parentheses.expr),
             Expr::Path(path) => {
                 let name = plain_name(path)?;
-                let innermost = self.innermost(name)?;
-                innermost
-                    .stored
-                    .filter(|_| innermost.context == context(name))
+                let position = self.innermost_position(name)?;
+                let innermost = &self.names[position];
+                let stored = innermost.stored?;
+                (innermost.context == context(name)).then(|| Stored {
+                    guard: self.guard_since(position),
+                    ..stored
+                })
             }
             Expr::Reference(ExprReference {
                 mutability: None,
@@ -630,5 +727,9 @@ pub fn evidence(expression: &Expr, stored: Stored, reliance: Reliance) -> TokenS
             }
         }
     };
-    quote!(#companion #others)
+    let confirmation = stored.guard.zip(name_of(expression)).map(|(guard, name)| {
+        let name = name.clone();
+        Confirmation { guard, name }
+    });
+    quote!(#companion #others #confirmation)
 }

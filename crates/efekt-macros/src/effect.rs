@@ -154,19 +154,26 @@ fn expand_function(options: Options, function: ItemFn) -> syn::Result<TokenStrea
         });
         quote!(#(#imports)* #variable #moves)
     };
-    let body = expand_body(block, &result, &error, &owned, contract.is_some(), bindings);
-    let flow = contract.as_ref().map(|contract| &contract.flow);
-    let slot = flow.map_or_else(|| quote!(_), |_| symbols::contract().into_token_stream());
-    let slots = flow.map(|flow| &flow.slots);
-    let end = end_future(&quote!((#owned, #outcome)), flow.map(|flow| &flow.checks));
-    let future = quote! {
-        move |#owned: #environment, #slot| async move {
-            #slots
+    let expand_body = |block: &Block, usage, checks| {
+        let body = expand_body(block, &result, &error, &owned, usage, bindings);
+        let end = end_future(&quote!((#owned, #outcome)), checks);
+        quote! {
             let #outcome: #result = #body;
             #[allow(unreachable_code)]
             #end
         }
     };
+    let flow = contract.as_ref().map(|contract| &contract.flow);
+    let slot = flow.map_or_else(|| quote!(_), |_| symbols::contract().into_token_stream());
+    let body = if let Some(flow) = flow {
+        let checked = expand_body(&block, Usage::Graded, Some(&flow.checks));
+        let plain = flow.plain.as_ref();
+        let plain = plain.map(|plain| expand_body(plain, Usage::Plain, None));
+        flow.complete(&checked, plain)
+    } else {
+        expand_body(&block, Usage::Ungraded, None)
+    };
+    let future = quote!(move |#owned: #environment, #slot| async move { #body });
     let effect = create_effect(&future, contract.as_ref());
 
     Ok(quote! {
@@ -231,16 +238,29 @@ fn effect_type(
     )
 }
 
+/// What a body is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Usage {
+    /// The function has no contract.
+    Ungraded,
+    /// The compiler compares the body with the contract. It also runs, unless there is another one.
+    Graded,
+    /// The body runs, and the compiler compares another one with the contract.
+    Plain,
+}
+
 /// Expands a body into a block that produces the result, and borrows the environment from `owned`.
 fn expand_body(
-    mut block: Box<Block>,
+    block: &Block,
     result: &Type,
     error: &TokenStream,
     owned: &Ident,
-    is_graded: bool,
-    bindings: impl FnOnce(&TokenStream) -> TokenStream,
+    usage: Usage,
+    bindings: impl Fn(&TokenStream) -> TokenStream,
 ) -> TokenStream {
-    if let Some(Exits { label, mut body }) = Exits::find(&block, result, error) {
+    let is_graded = usage == Usage::Graded;
+    let has_contract = usage != Usage::Ungraded;
+    if let Some(Exits { label, mut body }) = Exits::find(block, result, error, has_contract) {
         let shared = quote_spanned!(owned.span()=> &#owned);
         perform::share_environment(&mut body, &shared, is_graded);
         let bindings = bindings(&shared);
@@ -248,6 +268,7 @@ fn expand_body(
         quote!({ #bindings #label { match () { () => #body } } })
     } else {
         let shared = names::variable("shared", Span::call_site()).into_token_stream();
+        let mut block = block.clone();
         perform::share_environment(&mut block, &shared, is_graded);
         let bindings = bindings(&shared);
         let body = capture::isolate(&mut block, result);

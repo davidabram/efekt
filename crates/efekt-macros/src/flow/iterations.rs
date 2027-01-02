@@ -13,12 +13,12 @@ use syn::ext::IdentExt;
 use syn::visit_mut::{self, VisitMut};
 use syn::{
     BinOp, Block, Expr, ExprLit, ExprPath, GenericParam, Lit, Pat, PatIdent, RangeLimits,
-    Signature, Type, UnOp, parse_quote_spanned,
+    Signature, StmtMacro, Type, UnOp, parse_quote_spanned,
 };
 
 use super::adapters::{Chain, Window};
 use super::slices::{Operand, Size};
-use crate::{names, number};
+use crate::{invocation, names, number};
 
 /// Names that can refer to something that only exists at runtime.
 #[derive(Default)]
@@ -77,6 +77,17 @@ impl VisitMut for Variables {
             Pat::Macro(pattern) => self.insert_all(pattern.mac.tokens.clone()),
             Pat::Verbatim(tokens) => self.insert_all(tokens.clone()),
             _ => visit_mut::visit_pat_mut(self, pattern),
+        }
+    }
+
+    /// A macro can declare variables for the code after it. The names of most constants tell that they are none.
+    fn visit_stmt_macro_mut(&mut self, statement: &mut StmtMacro) {
+        if !invocation::is_known(&statement.mac.path) {
+            let mut mentioned = Self::default();
+            mentioned.insert_all(statement.mac.tokens.clone());
+            let is_constant = |name: &String| name.starts_with(char::is_uppercase);
+            self.0
+                .extend(mentioned.0.into_iter().filter(|name| !is_constant(name)));
         }
     }
 }

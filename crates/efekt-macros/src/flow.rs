@@ -29,7 +29,7 @@ mod steps;
 use std::collections::BTreeSet;
 
 use proc_macro2::{Delimiter, Literal, Span, TokenStream, TokenTree};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::punctuated::Punctuated;
 use syn::token::{Brace, Paren};
@@ -43,7 +43,7 @@ use syn::{
 };
 
 use self::adapters::Chain;
-use self::bindings::{Bindings, Fact, Position, Reliance, Stored};
+use self::bindings::{Bindings, Companion, Confirmation, Fact, Position, Reliance, Stored};
 use self::iterations::Variables;
 use self::outcomes::{Proofs, Sink};
 use self::patterns::Matched;
@@ -57,6 +57,8 @@ use crate::{capture, invocation, names, tokens};
 
 /// What the generated code needs in addition to the body.
 pub struct Flow {
+    /// The body without anything that helps to describe it, if the other one must not run.
+    pub plain: Option<Block>,
     /// The declarations of the slots, which the borrow checker has to see.
     pub slots: TokenStream,
     /// The statements that describe the control flow.
@@ -133,14 +135,31 @@ impl Flow {
                 let divided = symbols.filter(|_| is_divided);
                 let description = description::describe(&tracer, contract, divided);
                 let slots = &tracer.slots;
-                Ok(slots::declare(
-                    contract,
-                    symbols,
-                    slots,
-                    description,
-                    is_divided,
-                ))
+                let plain = (tracer.purpose == Purpose::Check).then_some(original);
+                let flow = slots::declare(contract, symbols, slots, description, is_divided);
+                Ok(Self { plain, ..flow })
             }
+        }
+    }
+}
+
+impl Flow {
+    /// Connects the body that has been described with its slots. If there is a `plain` one, only that one runs.
+    ///
+    /// The other one is then in a future that is never created, so it does not take part in the size of this one.
+    /// The borrow checker still sees both.
+    pub fn complete(&self, checked: &TokenStream, plain: Option<TokenStream>) -> TokenStream {
+        let slots = &self.slots;
+        let Some(plain) = plain else {
+            return quote!(#slots #checked);
+        };
+        quote! {
+            #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
+            if false {
+                let _ = async move { #slots #checked };
+                loop {}
+            }
+            #plain
         }
     }
 }
@@ -411,12 +430,6 @@ struct Scope {
     is_loop: bool,
 }
 
-/// What a macro is used for.
-enum Usage {
-    Statement,
-    Value,
-}
-
 /// How deeply compound assignments whose order matters can be nested in each other.
 ///
 /// Each of them is described in both orders, so the description doubles with each level.
@@ -435,6 +448,15 @@ enum Interest {
     Decisions,
     /// The contract is different for them.
     Contract,
+}
+
+/// What the described body is for.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Purpose {
+    #[default]
+    Run,
+    /// The compiler only checks it, because it could do something else than the one that the user wrote.
+    Check,
 }
 
 #[derive(Default)]
@@ -473,6 +495,9 @@ struct Tracer {
     slices: Slices,
     /// The number of operations so far.
     awaits: usize,
+    purpose: Purpose,
+    /// What the compiler has to confirm in front of the current statement.
+    confirmations: Vec<Confirmation>,
     error: Option<Error>,
 }
 
@@ -616,8 +641,13 @@ impl Tracer {
         self.blocks += 1;
         self.position = (self.blocks, 0);
         let names = self.bindings.len();
+        if block.stmts.iter().any(can_declare) {
+            let informed = self.bindings.informed();
+            self.proofs.prove(&self.conditions, &informed);
+        }
         self.bindings.enter(block);
         describe(self, &mut block.stmts);
+        self.confirm_names();
         self.bindings.truncate(names);
         if !self.stored.is_empty() {
             let stored = std::mem::take(&mut self.stored);
@@ -637,6 +667,7 @@ impl Tracer {
         for (index, statement) in statements.iter_mut().enumerate() {
             self.position.1 = index;
             self.statement(statement, has_end && index == last);
+            self.confirm_names();
         }
         self.position.1 = statements.len();
     }
@@ -653,19 +684,14 @@ impl Tracer {
                 mac,
                 semi_token,
             }) => {
-                let usage = if is_last && semi_token.is_none() {
-                    Usage::Value
-                } else {
-                    Usage::Statement
-                };
+                let is_value = is_last && semi_token.is_none();
+                if !is_value && !invocation::is_diverging(&mac.path) {
+                    self.with_conditions(&*attrs, |tracer| tracer.confine(mac, *semi_token));
+                    return;
+                }
                 let mut contained = None;
-                self.with_conditions(&*attrs, |tracer| {
-                    contained = Some(tracer.contain(mac, &usage));
-                });
-                let semicolon = match usage {
-                    Usage::Statement => Some(semi_token.unwrap_or_default()),
-                    Usage::Value => None,
-                };
+                self.with_conditions(&*attrs, |tracer| contained = Some(tracer.contain(mac)));
+                let semicolon = (!is_value).then(|| semi_token.unwrap_or_default());
                 let expression = parse_quote!(#(#attrs)* { #contained });
                 *statement = Stmt::Expr(expression, semicolon);
             }
@@ -730,7 +756,7 @@ impl Tracer {
     /// to one with the same length.
     ///
     /// Returns nothing without describing anything if it does not.
-    fn fact(&mut self, pattern: &Pat, value: &mut Expr) -> Option<(Fact, Option<Ident>)> {
+    fn fact(&mut self, pattern: &Pat, value: &mut Expr) -> Option<(Fact, Option<Companion>)> {
         if let Some(list) = self.measured(value) {
             bindings::slice_of(pattern)?;
             self.expression(value);
@@ -784,6 +810,7 @@ impl Tracer {
             result: self.bindings.number(),
             is_reference: preview.is_reference,
             companion: None,
+            guard: None,
             origin: None,
         };
         if self.bindings.relevant.contains(&stored.result) {
@@ -798,6 +825,7 @@ impl Tracer {
     /// Introduces the variable of the current statement, which holds this result.
     fn name(&mut self, name: &Ident, mut stored: Stored) {
         stored.companion = None;
+        stored.guard = None;
         stored.origin = None;
         if self.bindings.is_ambiguous(name) {
             let number = self.bindings.number();
@@ -810,6 +838,7 @@ impl Tracer {
 
     /// Adds evidence for a use of a stored result in front of the current statement.
     fn rely(&mut self, expression: &Expr, stored: Stored, reliance: Reliance) {
+        self.expect_guard(stored);
         self.require(&bindings::evidence(expression, stored, reliance));
     }
 
@@ -819,7 +848,14 @@ impl Tracer {
             let conditions = &self.conditions;
             let statement = quote! {
                 #(#conditions)*
-                #[allow(clippy::all, clippy::pedantic, clippy::restriction, unreachable_code, unused)]
+                #[allow(
+                    clippy::all,
+                    clippy::pedantic,
+                    clippy::restriction,
+                    semicolon_in_expressions_from_macros,
+                    unreachable_code,
+                    unused
+                )]
                 if false { #evidence }
             };
             self.insertions
@@ -847,12 +883,21 @@ impl Tracer {
     fn introduce(&mut self, pattern: &mut Pat, source: Option<&(Stored, TokenStream)>) {
         let stored = source.map(|(stored, _)| Stored {
             companion: None,
+            guard: None,
             origin: Some(self.position),
             ..*stored
         });
         let is_stored = self.bindings.introduce(pattern, stored);
-        if let Some((_, evidence)) = source.filter(|_| is_stored) {
+        if let Some((stored, evidence)) = source.filter(|_| is_stored) {
+            self.expect_guard(*stored);
             self.require(evidence);
+        }
+    }
+
+    /// The evidence for a result from before a macro borrows it, as in [`confirm_names`](Self::confirm_names).
+    fn expect_guard(&mut self, stored: Stored) {
+        if stored.guard.is_some() {
+            self.purpose = Purpose::Check;
         }
     }
 
@@ -924,7 +969,7 @@ impl Tracer {
             }
             Expr::Macro(invocation) => {
                 let attributes = &invocation.attrs;
-                let contained = self.contain(&invocation.mac, &Usage::Value);
+                let contained = self.contain(&invocation.mac);
                 *expression = if attributes.is_empty() {
                     contained
                 } else {
@@ -1017,8 +1062,9 @@ impl Tracer {
                 }
                 if let Expr::Call(call) = &mut call {
                     let function = std::mem::replace(&mut *call.func, Expr::PLACEHOLDER);
-                    *call.func = remembered(function, &callee, span);
                     self.declare(&callee);
+                    self.confirm_function(&function, &callee);
+                    *call.func = remembered(function, &callee, span);
                 }
                 let sizes = arguments
                     .iter()
@@ -1048,6 +1094,25 @@ impl Tracer {
         };
         self.insertions
             .push((self.position.1, generated_statement(statement)));
+    }
+
+    /// Lets the compiler confirm that the name of a function is not that of a variable from a macro.
+    ///
+    /// `callee` has the same type, which the arguments of the function can decide about.
+    fn confirm_function(&mut self, function: &Expr, callee: &Ident) {
+        if let Expr::Path(path) = function
+            && let Some(name) = path.path.get_ident()
+            && let Some(guard) = self.bindings.guard_since(0)
+        {
+            self.purpose = Purpose::Check;
+            let guard = bindings::guard_of(guard);
+            let variable = quote_spanned!(name.span()=> &#name);
+            self.require(&quote! {
+                #callee = #name;
+                #guard = ::efekt::__private::same_function(#variable, #callee);
+                return ::efekt::__private::never();
+            });
+        }
     }
 
     /// The lengths of the arguments if an operation is a call, and any of them is known.
@@ -1532,35 +1597,79 @@ impl Tracer {
         self.push(Kind::Diverge);
     }
 
-    /// Keeps a macro from changing the control flow without being noticed.
+    /// Keeps a macro that is a statement from changing the control flow without being noticed.
     ///
     /// Only the compiler knows what a macro expands to. Within a closure that returns a type of its
-    /// own, a hidden `return`, `?`, `break` or `.await` does not compile.
-    fn contain(&mut self, invocation: &Macro, usage: &Usage) -> Expr {
-        let is_standard = invocation::is_known(&invocation.path);
-        if let Some(token) = find_jump(invocation.tokens.clone(), is_standard) {
-            let message = "`#[effects]` cannot track this within a macro; bind the result to a \
-                           variable before the macro";
-            self.unsupported(&token, message);
+    /// own, a hidden `return`, `?`, `break` or `.await` does not compile. The closure contains a copy
+    /// and never runs, because the statement can declare variables for the code after it.
+    ///
+    /// A macro with the name of a standard one has to be an expression, which declares nothing. The
+    /// compiler accepts nothing else in parentheses.
+    fn confine(&mut self, invocation: &Macro, semicolon: Option<Token![;]>) {
+        self.reject_jumps(invocation);
+        let matters = self.is_refined() || self.bindings.is_informed();
+        let is_expression = matters && invocation::is_known(&invocation.path);
+        let copy = if is_expression {
+            quote!((#invocation);)
+        } else {
+            quote!(#invocation #semicolon)
+        };
+        self.require(&quote! {
+            let _ = ::efekt::__private::impossible();
+            let _ = || -> ::efekt::__private::Contained<()> {
+                #copy
+                ::efekt::__private::Contained(())
+            };
+        });
+        if is_expression {
+            return;
         }
-        if invocation::is_standard(&invocation.path, &invocation::DIVERGING) {
+        let guard = self.bindings.guard();
+        let statement = quote! {
+            #[allow(clippy::all, clippy::pedantic, clippy::restriction, unused)]
+            let #guard: ::efekt::__private::DeclaredBeforeMacro<'_>;
+        };
+        self.insertions
+            .push((self.position.1, generated_statement(statement)));
+    }
+
+    /// Lets the compiler confirm that the names in the current statement do not come from a macro.
+    ///
+    /// The variables are borrowed in this body, which could then need more memory. So it never runs.
+    fn confirm_names(&mut self) {
+        for confirmation in std::mem::take(&mut self.confirmations) {
+            self.purpose = Purpose::Check;
+            self.require(&confirmation.into_token_stream());
+        }
+    }
+
+    /// Keeps a macro that is an expression from changing the control flow without being noticed.
+    ///
+    /// It is evaluated in the closure, so that the compiler can infer its type. That would change what
+    /// the function does if the macro expands to a place, or moves a variable only sometimes. So this
+    /// body never runs.
+    fn contain(&mut self, invocation: &Macro) -> Expr {
+        self.reject_jumps(invocation);
+        if invocation::is_diverging(&invocation.path) {
             self.push(Kind::Diverge);
             return parse_quote! {
                 match (|| -> ::core::convert::Infallible { #invocation })() {}
             };
         }
-        match usage {
-            Usage::Statement => parse_quote! {
-                (|| -> ::efekt::__private::Contained<()> {
-                    #invocation;
-                    ::efekt::__private::Contained(())
-                })()
-            },
-            Usage::Value => parse_quote! {
-                (|| -> ::efekt::__private::Contained<_> {
-                    ::efekt::__private::Contained(#invocation)
-                })().0
-            },
+        self.purpose = Purpose::Check;
+        parse_quote! {
+            (|| -> ::efekt::__private::Contained<_> {
+                ::efekt::__private::Contained(#invocation)
+            })().0
+        }
+    }
+
+    fn reject_jumps(&mut self, invocation: &Macro) {
+        let is_standard = invocation::is_known(&invocation.path);
+        if let Some(token) = find_jump(invocation.tokens.clone(), is_standard) {
+            let message = "`#[effects]` cannot track this within a macro; bind the result to a \
+                           variable before the macro";
+            self.unsupported(&token, message);
         }
     }
 }
@@ -1578,6 +1687,11 @@ fn find_jump(tokens: TokenStream, is_known: bool) -> Option<TokenTree> {
         };
         is_jump.then_some(token)
     })
+}
+
+/// Whether a statement is a macro that could declare items, which exist in the whole block.
+fn can_declare(statement: &Stmt) -> bool {
+    matches!(statement, Stmt::Macro(StmtMacro { mac, .. }) if !invocation::is_known(&mac.path))
 }
 
 /// Collects the guards in a pattern.
@@ -2324,7 +2438,12 @@ mod tests {
                 log!("text");
                 vec![1]
             })),
-            "{{(||->Contained<()>{log!(\"text\");Contained(())})()};\
+            "{#[allow(clippy::all,clippy::pedantic,clippy::restriction,\
+             semicolon_in_expressions_from_macros,unreachable_code,unused)]\
+             iffalse{let_=impossible();let_=||->Contained<()>{log!(\"text\");Contained(())};}\
+             #[allow(clippy::all,clippy::pedantic,clippy::restriction,unused)]\
+             let__efekt_guard0:DeclaredBeforeMacro<'_>;\
+             log!(\"text\");\
              (||->Contained<_>{Contained(vec![1])})().0}",
         );
         assert_eq!(

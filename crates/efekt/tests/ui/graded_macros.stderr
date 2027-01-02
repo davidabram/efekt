@@ -1,0 +1,185 @@
+error[E0728]: `await` is only allowed inside `async` functions and blocks
+   --> tests/ui/graded_macros.rs:105:39
+    |
+103 | macro_rules! read {
+104 |     ($environment:ident) => {
+105 |         $environment.store().read(&1).await
+    |                                       ^^^^^ only allowed inside `async` functions and blocks
+...
+129 | #[effect]
+    | --------- this is not `async`
+...
+133 |     let _ = read!(env);
+    |             ---------- in this macro invocation
+
+error[E0597]: `items` does not live long enough
+  --> tests/ui/graded_macros.rs:30:17
+   |
+15 |         let $name = &[1, 2, 3, 4, 5];
+   |             ----- binding `items` declared here
+...
+30 |     for item in items {
+   |                 ^^^^^ borrowed value does not live long enough
+...
+34 | }
+   | -
+   | |
+   | `items` dropped here while still borrowed
+   | borrow might be used here, when `__efekt_guard0` is dropped and runs the `Drop` code for type `efekt::__private::DeclaredBeforeMacro`
+   |
+   = note: values in a scope are dropped in the opposite order they are defined
+
+error[E0597]: `count` does not live long enough
+  --> tests/ui/graded_macros.rs:42:17
+   |
+21 |         let $name = $value;
+   |             ----- binding `count` declared here
+...
+42 |     for _ in 0..count {
+   |                 ^^^^^ borrowed value does not live long enough
+...
+46 | }
+   | -
+   | |
+   | `count` dropped here while still borrowed
+   | borrow might be used here, when `__efekt_guard0` is dropped and runs the `Drop` code for type `efekt::__private::DeclaredBeforeMacro`
+   |
+   = note: values in a scope are dropped in the opposite order they are defined
+
+error[E0597]: `is_needed` does not live long enough
+  --> tests/ui/graded_macros.rs:54:8
+   |
+21 |         let $name = $value;
+   |             ----- binding `is_needed` declared here
+...
+54 |     if is_needed {
+   |        ^^^^^^^^^ borrowed value does not live long enough
+...
+58 | }
+   | -
+   | |
+   | `is_needed` dropped here while still borrowed
+   | borrow might be used here, when `__efekt_guard0` is dropped and runs the `Drop` code for type `efekt::__private::DeclaredBeforeMacro`
+   |
+   = note: values in a scope are dropped in the opposite order they are defined
+
+error[E0597]: `result` does not live long enough
+  --> tests/ui/graded_macros.rs:66:8
+   |
+21 |         let $name = $value;
+   |             ----- binding `result` declared here
+...
+66 |     if result.is_ok() {
+   |        ^^^^^^ borrowed value does not live long enough
+...
+70 | }
+   | -
+   | |
+   | `result` dropped here while still borrowed
+   | borrow might be used here, when `__efekt_guard0` is dropped and runs the `Drop` code for type `efekt::__private::DeclaredBeforeMacro`
+   |
+   = note: values in a scope are dropped in the opposite order they are defined
+
+error[E0597]: `ReadFirst` does not live long enough
+  --> tests/ui/graded_macros.rs:88:5
+   |
+21 |         let $name = $value;
+   |             ----- binding `ReadFirst` declared here
+...
+88 |     ReadFirst(first, second).await
+   |     ^^^^^^^^^ borrowed value does not live long enough
+89 | }
+   | -
+   | |
+   | `ReadFirst` dropped here while still borrowed
+   | borrow might be used here, when `__efekt_guard0` is dropped and runs the `Drop` code for type `efekt::__private::DeclaredBeforeMacro`
+   |
+   = note: values in a scope are dropped in the opposite order they are defined
+
+error[E0277]: the `?` operator can only be used in a closure that returns `Result` or `Option` (or another type that implements `FromResidual`)
+   --> tests/ui/graded_macros.rs:93:23
+    |
+ 91 | macro_rules! propagate {
+ 92 |     ($value:expr) => {
+ 93 |         let _ = $value?;
+    |                       ^ cannot use the `?` operator in a closure that returns `efekt::__private::Contained<()>`
+...
+109 | #[effect]
+    | --------- this function should return `Result` or `Option` to accept `?`
+...
+113 |     propagate!(text.parse::<u64>().map_err(|_| String::new()));
+    |     ---------------------------------------------------------- in this macro invocation
+
+error[E0277]: the `?` operator can only be used in an async block that returns `Result` or `Option` (or another type that implements `FromResidual`)
+   --> tests/ui/graded_macros.rs:93:23
+    |
+ 91 | macro_rules! propagate {
+ 92 |     ($value:expr) => {
+ 93 |         let _ = $value?;
+    |                       ^ cannot use the `?` operator in an async block that returns `(__Env, Result<(), String>)`
+...
+109 | #[effect]
+    | --------- this function should return `Result` or `Option` to accept `?`
+...
+113 |     propagate!(text.parse::<u64>().map_err(|_| String::new()));
+    |     ---------------------------------------------------------- in this macro invocation
+
+error[E0267]: `continue` inside of a closure
+   --> tests/ui/graded_macros.rs:99:9
+    |
+ 97 | macro_rules! next {
+ 98 |     () => {
+ 99 |         continue
+    |         ^^^^^^^^ cannot `continue` inside of a closure
+...
+118 | #[effect]
+    | --------- enclosing closure
+...
+123 |         let _id: u64 = if id == 0 { next!() } else { id };
+    |                                     ------- in this macro invocation
+
+error[E0277]: `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
+   --> tests/ui/graded_macros.rs:105:39
+    |
+103 | macro_rules! read {
+104 |     ($environment:ident) => {
+105 |         $environment.store().read(&1).await
+    |                                       ^^^^^ `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` is not a future
+...
+133 |     let _ = read!(env);
+    |             ---------- in this macro invocation
+    |
+    = help: the trait `Future` is not implemented for `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>`
+    = note: Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())> must be a future or must implement `IntoFuture` to be awaited
+    = note: required for `Operation<impl Future<Output = Result<u64, String>>, (Occurs<Read, Exactly<Times<1>>>, ())>` to implement `IntoFuture`
+help: remove the `.await`
+    |
+105 -         $environment.store().read(&1).await
+105 +         $environment.store().read(&1)
+    |
+
+warning: unused variable: `items`
+  --> tests/ui/graded_macros.rs:28:27
+   |
+28 | async fn replaces_a_slice(items: &[u64]) -> Result<(), String> {
+   |                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_items`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `count`
+  --> tests/ui/graded_macros.rs:40:9
+   |
+40 |     let count = items.len();
+   |         ^^^^^ help: if this is intentional, prefix it with an underscore: `_count`
+
+warning: unused variable: `is_needed`
+  --> tests/ui/graded_macros.rs:52:9
+   |
+52 |     let is_needed = !items.is_empty();
+   |         ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_needed`
+
+warning: unused variable: `result`
+  --> tests/ui/graded_macros.rs:64:9
+   |
+64 |     let result = env.store().read(&1).await;
+   |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_result`

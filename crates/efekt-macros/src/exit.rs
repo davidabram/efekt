@@ -39,13 +39,13 @@ impl Exits {
     ///
     /// The block then ends in the same way as the function would, without being a future of its own.
     /// Returns nothing if the body has to remain a function, because it invokes a macro that might
-    /// contain a `return`.
+    /// contain a `return`. In a graded function, something else proves that there is none.
     ///
     /// `?` remains an operator, so that it converts the same types and reports the same errors as
     /// everywhere else. It moves into a closure that receives the value in a variable. The variable
     /// has the span of the operator, without hygiene, because the compiler would otherwise explain
     /// the errors in terms of the generated code. No code of the user is in its scope.
-    pub fn find(body: &Block, result: &Type, error: &TokenStream) -> Option<Self> {
+    pub fn find(body: &Block, result: &Type, error: &TokenStream, is_graded: bool) -> Option<Self> {
         let mut error = Type::Verbatim(error.clone());
         if let Ok(parsed) = syn::parse2(error.to_token_stream()) {
             error = parsed;
@@ -57,6 +57,7 @@ impl Exits {
             label: Lifetime::new("'effect", Span::mixed_site()),
             is_used: false,
             is_certain: true,
+            is_graded,
         };
         let mut body = body.clone();
         replace.visit_block_mut(&mut body);
@@ -71,6 +72,7 @@ struct ReplaceExits<'a> {
     label: Lifetime,
     is_used: bool,
     is_certain: bool,
+    is_graded: bool,
 }
 
 impl VisitMut for ReplaceExits<'_> {
@@ -92,7 +94,7 @@ impl VisitMut for ReplaceExits<'_> {
             return;
         }
         let is_inert = invocation::is_standard(&invocation.path, &INERT);
-        self.is_certain &= is_inert && !contains_exit(invocation.tokens.clone());
+        self.is_certain &= self.is_graded || is_inert && !contains_exit(invocation.tokens.clone());
     }
 
     fn visit_item_mut(&mut self, _: &mut Item) {}

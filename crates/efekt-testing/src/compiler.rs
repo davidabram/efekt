@@ -35,7 +35,7 @@ const PROCESSES: usize = 8;
 
 /// The messages with which `efekt` rejects a contract. The last ones appear if a macro hides a jump or an
 /// `.await`, because `#[effect]` puts macros into closures.
-pub const REASONS: [&str; 14] = [
+pub const REASONS: [&str; 15] = [
     "effect budget exceeded",
     "cannot establish a finite effect bound",
     "effect count mismatch",
@@ -46,6 +46,7 @@ pub const REASONS: [&str; 14] = [
     "`#[effects]` cannot",
     "`#[effects]` does not support",
     "expected `Contained",
+    "`efekt::__private::DeclaredBeforeMacro`",
     "inside of a closure",
     "use of unreachable label",
     "operator can only be used in a closure",

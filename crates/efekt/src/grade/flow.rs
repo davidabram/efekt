@@ -733,6 +733,47 @@ known! {
     [A G] Depends<A, G>,
 }
 
+/// Borrows a variable until the end of the scope of this one.
+///
+/// It is declared in front of a macro, and gets its value in a branch that never runs, but that the borrow
+/// checker sees. There, the variable that it borrows has to exist for longer, so it has been declared earlier.
+/// A variable that the macro declares has not.
+pub struct DeclaredBeforeMacro<'a>(PhantomData<fn(&'a ()) -> &'a ()>);
+
+impl Drop for DeclaredBeforeMacro<'_> {
+    fn drop(&mut self) {}
+}
+
+/// Requires that a name refers to a variable from before the macro.
+///
+/// # Panics
+///
+/// Always, but nothing ever calls it.
+#[must_use]
+pub fn same_variable<T: ?Sized>(_: &T) -> DeclaredBeforeMacro<'_> {
+    never()
+}
+
+/// Requires that a name refers to a function, or to a variable from before the macro.
+///
+/// # Panics
+///
+/// Always, but nothing ever calls it.
+#[must_use]
+pub fn same_function<F>(function: &F, _: F) -> DeclaredBeforeMacro<'_> {
+    same_variable(function)
+}
+
+/// A value for a `return` that never happens.
+///
+/// # Panics
+///
+/// Always, but nothing ever calls it.
+#[must_use]
+pub fn never<T>() -> T {
+    unreachable!("the description of a function never runs")
+}
+
 /// The result of a macro whose expansion `#[effect]` cannot see.
 ///
 /// A closure that returns this type rejects every `return`, `?` and `.await` that the macro contains.

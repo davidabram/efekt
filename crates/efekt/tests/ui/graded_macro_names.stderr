@@ -1,0 +1,29 @@
+error: expected expression, found `let` statement
+  --> tests/ui/graded_macro_names.rs:33:13
+   |
+31 |     macro_rules! assert {
+32 |         ($name:ident) => {
+33 |             let $name = 5;
+   |             ^^^
+...
+47 |     assert!(count);
+   |     -------------- in this macro invocation
+   |
+   = note: only supported directly in conditions of `if` and `while` expressions
+
+error[E0530]: let bindings cannot shadow constants
+  --> tests/ui/graded_macro_names.rs:22:45
+   |
+15 |         const $name: &[u64] = &[1, 2, 3];
+   |         --------------------------------- the constant `items` is defined here
+...
+22 | async fn declares_a_constant_after_the_loop(items: &[u64]) -> Result<(), String> {
+   |                                             ^^^^^ cannot be named the same as a constant
+
+warning: unused variable: `items`
+  --> tests/ui/graded_macro_names.rs:22:45
+   |
+22 | async fn declares_a_constant_after_the_loop(items: &[u64]) -> Result<(), String> {
+   |                                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_items`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default

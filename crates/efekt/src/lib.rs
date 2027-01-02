@@ -236,8 +236,9 @@ pub mod __private {
     };
     pub use crate::grade::collections::{SliceMethods, is_collection};
     pub use crate::grade::flow::{
-        Contained, Slot, after, arrive, assume, begin, can_end, either, impossible, leave, link,
-        plus, restated, skipped, spend, unreachable, within_budget,
+        Contained, DeclaredBeforeMacro, Slot, after, arrive, assume, begin, can_end, either,
+        impossible, leave, link, never, plus, restated, same_function, same_variable, skipped,
+        spend, unreachable, within_budget,
     };
     pub use crate::grade::iteration::{
         Again, Counted, Elements, Never, Nonempty, Partly, UNKNOWN, after_each, counted, digit,

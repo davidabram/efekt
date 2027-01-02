@@ -31,8 +31,10 @@ const EXPRESSIONS: [&str; 16] = [
     "writeln",
 ];
 
-/// Macros that never complete.
-pub const DIVERGING: [&str; 4] = ["panic", "todo", "unimplemented", "unreachable"];
+/// Returns whether a path names a macro that never completes.
+pub fn is_diverging(path: &Path) -> bool {
+    is_standard(path, &["panic", "todo", "unimplemented", "unreachable"])
+}
 
 /// Returns whether a path names a macro whose arguments are expressions.
 pub fn is_known(path: &Path) -> bool {

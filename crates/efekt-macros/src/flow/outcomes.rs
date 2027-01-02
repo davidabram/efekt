@@ -55,6 +55,17 @@ impl Proofs {
         self.checks.extend(quote!(#(#conditions)* { #check }));
     }
 
+    /// Requires that no item of the block has one of these names, which would hide the variable.
+    pub fn prove<'a>(
+        &mut self,
+        conditions: &[Attribute],
+        names: impl IntoIterator<Item = &'a Ident>,
+    ) {
+        for name in names {
+            self.add(name.to_string(), conditions, &quote!(let #name @ _ = ();));
+        }
+    }
+
     /// Adds the checks to the block, where the names refer to the same things as in its statements.
     pub fn insert(self, block: &mut Block) {
         let Self { checks, .. } = self;
@@ -365,6 +376,7 @@ impl Tracer {
                     result: usize::MAX,
                     is_reference: value.is_reference,
                     companion: None,
+                    guard: None,
                     origin: None,
                 });
                 tracer.bindings.store(name, stored);
@@ -838,11 +850,7 @@ impl Tracer {
 
     /// Requires that names are variables where a pattern introduces them.
     pub fn prove_names(&mut self, names: &[&Ident]) {
-        for name in names {
-            let key = name.to_string();
-            let check = quote!(let #name @ _ = (););
-            self.proofs.add(key, &self.conditions, &check);
-        }
+        self.proofs.prove(&self.conditions, names.iter().copied());
     }
 
     /// Requires that a path is a variant of `Result`.

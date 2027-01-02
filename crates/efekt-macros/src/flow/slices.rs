@@ -12,7 +12,7 @@ use syn::{
     Lit, Pat, RangeLimits, Stmt, UnOp,
 };
 
-use super::bindings::{self, Fact};
+use super::bindings::{self, Companion, Fact};
 use super::iterations::within_parentheses;
 use super::outcomes::has_guard;
 use super::patterns::Subject;
@@ -114,7 +114,7 @@ pub struct Measured {
     pub form: Form,
     /// The variable next to that of the slice, unless the expression is only a part of a slice. Then the
     /// bounds of the part have been compared already.
-    pub companion: Option<Ident>,
+    pub companion: Option<Companion>,
 }
 
 /// Greater numbers are not followed, so that no sum of them is too large.
@@ -491,22 +491,26 @@ impl Tracer {
         let is_whole = matches!(measured.size, Size::Slice { skipped: 0, .. });
         self.slices.needs_cases |= measured.companion.is_none() || !is_whole;
         match &measured.companion {
-            Some(companion) if !self.slices.is_divided => named(companion.clone()),
+            Some(companion) if !self.slices.is_divided => named(self.confirm(companion)),
             _ => self.known(measured.size.claim(span), measured, span),
         }
     }
 
+    /// The name of a companion, after the compiler has confirmed that no macro has replaced the variable.
+    fn confirm(&mut self, companion: &Companion) -> Ident {
+        self.confirmations.extend(companion.confirmation.clone());
+        companion.name.clone()
+    }
+
     /// An expression with the same value, which only compiles if the name of a slice means what the description
     /// takes it for.
-    pub fn known(&self, value: Expr, measured: &Measured, span: Span) -> Expr {
-        let Some(companion) = measured
-            .companion
-            .clone()
-            .filter(|_| self.slices.is_divided)
-        else {
+    pub fn known(&mut self, value: Expr, measured: &Measured, span: Span) -> Expr {
+        let companion = measured.companion.as_ref();
+        let Some(companion) = companion.filter(|_| self.slices.is_divided) else {
             return value;
         };
-        let arguments = [value, named(companion), measured.size.claim(span)];
+        let companion = named(self.confirm(companion));
+        let arguments = [value, companion, measured.size.claim(span)];
         generated_call("known", None, arguments, span)
     }
 
@@ -549,7 +553,8 @@ impl Tracer {
         if self.slices.is_divided {
             let span = Place::of(expression).first.resolved_at(Span::call_site());
             let value = std::mem::replace(expression, Expr::PLACEHOLDER);
-            let arguments = [value, named(companion), Self::number(number, span)];
+            let companion = named(self.confirm(&companion));
+            let arguments = [value, companion, Self::number(number, span)];
             *expression = generated_call("known", None, arguments, span);
         }
         Some(condition)
@@ -631,7 +636,7 @@ impl Tracer {
     }
 
     /// Lets an expression compile only if the name of a slice means what the description takes it for.
-    fn verify(&self, expression: &mut Expr, measured: &Measured) {
+    fn verify(&mut self, expression: &mut Expr, measured: &Measured) {
         let span = Place::of(expression).first.resolved_at(Span::call_site());
         let value = std::mem::replace(expression, Expr::PLACEHOLDER);
         *expression = self.known(value, measured, span);
@@ -754,7 +759,7 @@ impl Tracer {
 
     /// Records what the last variable with this name says about a length, and returns the statement that
     /// introduces the variable next to it. `source` is the one next to the variable with the same length.
-    pub fn learn(&mut self, name: &Ident, fact: Fact, source: Option<Ident>) -> Stmt {
+    pub fn learn(&mut self, name: &Ident, fact: Fact, source: Option<Companion>) -> Stmt {
         let span = name.span();
         let length = match fact {
             Fact::List(size, form) => self.length(

@@ -114,6 +114,8 @@ fn functions_that_can_violate_their_contract_do_not_compile() {
     cases.compile_fail("tests/ui/graded_length_cases.rs");
     cases.compile_fail("tests/ui/graded_length_evidence.rs");
     cases.compile_fail("tests/ui/graded_lengths.rs");
+    cases.compile_fail("tests/ui/graded_macro_names.rs");
+    cases.compile_fail("tests/ui/graded_macros.rs");
     cases.compile_fail("tests/ui/graded_patterns.rs");
 }
 
