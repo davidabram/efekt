@@ -9,13 +9,13 @@ use records::{Database, Error, HasDatabase, Order, Read, User, load_users};
 /// How many orders a page shows.
 pub const PAGE: usize = 10;
 
-/// Loads the first ten orders. The contract does not depend on a length, because `take` limits the iterations.
+/// Loads the first page of orders. The contract does not depend on a length, because `take` limits the iterations.
 #[effect]
 #[requires(Database)]
-#[effects(Read<Order> = at_most(10))]
+#[effects(Read<Order> = at_most(PAGE))]
 pub async fn first_page(ids: &[u64]) -> Result<Vec<Order>, Error> {
     let mut orders = Vec::with_capacity(PAGE);
-    for id in ids.iter().take(10) {
+    for id in ids.iter().take(PAGE) {
         orders.push(env.database().load_order(*id).await?);
     }
     Ok(orders)

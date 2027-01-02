@@ -5,6 +5,7 @@
 
 pub mod counter;
 pub mod pages;
+pub mod windows;
 
 use efekt::{Environment, effect};
 use records::{

@@ -142,3 +142,23 @@ pub async fn refresh(sources: &[u64], targets: &[Order]) -> Result<usize, Error>
     }
     Ok(found)
 }
+
+/// How many orders a page has.
+pub const PAGE: usize = 20;
+
+/// Loads the first page of orders. If one of them is missing, the others are not loaded.
+///
+/// A caller in another crate gets the value of [`PAGE`] with the contract, and needs no access to the constant.
+#[effect]
+#[requires(Database)]
+#[effects(
+    on_ok(Read<Order> = exactly(ids.len().min(PAGE))),
+    on_err(Read<Order> = at_most(ids.len().min(PAGE))),
+)]
+pub async fn load_page(ids: &[u64]) -> Result<Vec<Order>, Error> {
+    let mut orders = Vec::with_capacity(ids.len().min(PAGE));
+    for id in ids.iter().take(PAGE) {
+        orders.push(env.database().load_order(*id).await?);
+    }
+    Ok(orders)
+}
