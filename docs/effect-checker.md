@@ -654,7 +654,7 @@ closures next to the call, which never run:
 for id in adapted(
     known(items, __efekt_length_items, claim).iter(),
     |iterator| { use ::core::iter::Iterator as _; iterator.skip(0).take(0) },
-    |witness| witness.skip(0).take(0),
+    |iterator| { use ::efekt::__private::Fallback as _; iterator.skip(0).take(0) },
 ).skip(10).take(20)
 ```
 
@@ -663,8 +663,15 @@ for id in adapted(
 2. **No other trait by value.** If a trait in scope has a `take(self, …)` for this iterator, it is as good as the one
    of `Iterator`, which the first closure brings into scope. The compiler then reports that there are two.
 3. **No other trait by reference.** A `take(&self, …)` only wins if `Iterator` is not in scope, for example with
-   `#![no_implicit_prelude]`. The second closure contains a `Witness`, for which the result has to be an adapter of the
-   witness. Nothing else has a method that returns one.
+   `#![no_implicit_prelude]`. `Fallback` has such methods for every `Standard` iterator. They return something that is
+   no adapter, and lose against `Iterator`. If that is not in scope in the second closure, the compiler finds those of
+   `Fallback`, or reports that there are two.
+
+Both closures take the iterator itself. A value of another type would prove nothing: a trait can have the right
+methods for that type, and another trait the wrong ones for the iterator. The literals are not in the closures, but the
+macro leaves those in the call as they are. The second point depends on a rule of Rust. If the methods of a trait hid
+those of its supertraits one day, `trait Mine: Iterator` could have its own `take`. The test
+`graded_adapter_names.rs` contains such a trait, so a new compiler with that rule would be noticed.
 
 If the length of a slice decides, a chain that cannot be confirmed is an error. For every other iterator, `limited`
 selects between two methods with the same name: one for `Standard`, which returns the limit `k` of `take(k)`, and one
@@ -789,12 +796,13 @@ compiler. The contracts of 200 functions add this many million instructions to `
 | `split_first`, an operation, and a loop over the others | 2 | 5,662 |
 | A length and a condition in variables, with one operation | 2 | 3,656 |
 | `match` with `[]` and `[head, tail @ ..]`, an operation, and a loop over the others | 2 | 5,560 |
-| `ids.iter().take(10)` and `at_most(10)` | 1 | 3,384 |
-| Two loops with `take(10)` and `skip(10)`, `exactly(ids.len())` | 2 | 5,847 |
+| `ids.iter().take(10)` and `at_most(10)` | 1 | 3,552 |
+| Two loops with `take(10)` and `skip(10)`, `exactly(ids.len())` | 2 | 6,150 |
 
 For contracts that need no cases, the number is the same as before within 2 percent. Functions that use no variables,
 patterns or adapters for their lengths pay less than 0.3 percent for them. A function that already stored a condition
-takes 14 percent more than when nobody knew what the variable means.
+takes 14 percent more than when nobody knew what the variable means. That is about 1.5 million instructions for each
+variable, for its companion and the proof of its name. It makes no difference whether the variable is used later.
 
 ### What is not known about lengths
 

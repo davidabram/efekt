@@ -199,4 +199,17 @@ async fn too_many_cases(ids: &[u64], others: &[u64]) -> Result<(), String> {
     Ok(())
 }
 
+#[effect]
+#[requires(Store)]
+#[effects(Read = exactly(ids.len()))]
+async fn pages_of_a_filter(ids: &[u64]) -> Result<(), String> {
+    for id in ids.iter().filter(|id| **id > 0).take(5) {
+        let _ = env.store().read(id).await;
+    }
+    for id in ids.iter().filter(|id| **id > 0).skip(5) {
+        let _ = env.store().read(id).await;
+    }
+    Ok(())
+}
+
 fn main() {}

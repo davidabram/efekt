@@ -40,37 +40,6 @@ note: candidate #1 is defined in an impl of the trait `Twice` for the type `I`
    |
 17 |         fn take(self, count: usize) -> std::iter::Take<Self> {
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = note: candidate #2 is defined in an impl of the trait `Iterator` for the type `grade::adapters::Witness`
-help: disambiguate the method for candidate #1
-   |
-24 -     #[effect]
-25 - #[requires(Store)]
-26 -     #[effects(Read = at_most(10))]
-27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
-28 -         for id in ids.iter().take(10) {
-24 +     Twice::take(ids, #[effect]).iter().take(10) {
-   |
-help: disambiguate the method for candidate #2
-   |
-24 -     #[effect]
-25 - #[requires(Store)]
-26 -     #[effects(Read = at_most(10))]
-27 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
-28 -         for id in ids.iter().take(10) {
-24 +     Iterator::take(ids, #[effect]).iter().take(10) {
-   |
-
-error[E0034]: multiple applicable items in scope
-  --> tests/ui/graded_adapter_names.rs:28:30
-   |
-28 |         for id in ids.iter().take(10) {
-   |                              ^^^^ multiple `take` found
-   |
-note: candidate #1 is defined in an impl of the trait `Twice` for the type `I`
-  --> tests/ui/graded_adapter_names.rs:17:9
-   |
-17 |         fn take(self, count: usize) -> std::iter::Take<Self> {
-   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = note: candidate #2 is defined in an impl of the trait `Iterator` for the type `std::slice::Iter<'a, T>`
 help: disambiguate the method for candidate #1
    |
@@ -83,28 +52,132 @@ help: disambiguate the method for candidate #2
 28 +         for id in Iterator::take(ids, 10).iter().take(10) {
    |
 
-error[E0277]: these methods are not those of `core::iter::Iterator`
-  --> tests/ui/graded_adapter_names.rs:57:19
+error[E0034]: multiple applicable items in scope
+  --> tests/ui/graded_adapter_names.rs:57:30
    |
-53 |     #[effect]
-   |     --------- in this attribute macro expansion
-...
 57 |         for id in ids.iter().skip(1) {
-   |                   ^^^ the contract depends on how many elements this iterator visits
+   |                              ^^^^ multiple `skip` found
    |
-   = help: the trait `grade::adapters::Found` is not implemented for `std::slice::Iter<'_, u64>`
-   = help: the following other types implement trait `grade::adapters::Found`:
-             Enumerate<I>
-             Filter<I, F>
-             FilterMap<I, F>
-             Rev<I>
-             Skip<I>
-             grade::adapters::Missing
-             grade::adapters::Witness
-             std::iter::Take<I>
-note: required by a bound in `efekt::__private::adapted`
-  --> src/grade/adapters.rs
+   = note: candidate #1 is defined in an impl of the trait `efekt::__private::Fallback` for the type `I`
+note: candidate #2 is defined in an impl of the trait `Everything` for the type `T`
+  --> tests/ui/graded_adapter_names.rs:46:9
    |
-   | pub fn adapted<I: Standard, O, W: Found>(
-   |                                   ^^^^^ required by this bound in `adapted`
-   = note: this error originates in the attribute macro `effect` (in Nightly builds, run with -Z macro-backtrace for more info)
+46 |         fn skip(&self, _: usize) -> Iter<'static, u64> {
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+   |
+53 -     #[effect]
+54 - #[requires(Store)]
+55 -     #[effects(Read = at_most(ids.len()))]
+56 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+57 -         for id in ids.iter().skip(1) {
+53 +     efekt::__private::Fallback::skip(&ids, #[effect]).iter().skip(1) {
+   |
+help: disambiguate the method for candidate #2
+   |
+53 -     #[effect]
+54 - #[requires(Store)]
+55 -     #[effects(Read = at_most(ids.len()))]
+56 -     async fn blanket_trait(ids: &[u64]) -> Result<(), String> {
+57 -         for id in ids.iter().skip(1) {
+53 +     Everything::skip(&ids, #[effect]).iter().skip(1) {
+   |
+
+error[E0034]: multiple applicable items in scope
+   --> tests/ui/graded_adapter_names.rs:109:30
+    |
+109 |         for id in ids.iter().take(10) {
+    |                              ^^^^ multiple `take` found
+    |
+    = note: candidate #1 is defined in an impl of the trait `efekt::__private::Fallback` for the type `I`
+note: candidate #2 is defined in an impl of the trait `ByReference` for the type `std::slice::Iter<'_, T>`
+   --> tests/ui/graded_adapter_names.rs:86:9
+    |
+ 86 |         fn take(&self, _: usize) -> Take<Self> {
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+    |
+105 -     #[effect]
+106 -     #[requires(Store)]
+107 -     #[effects(Read = at_most(10))]
+108 -     async fn limited_by_a_number(ids: &[u64]) -> Result<(), String> {
+109 -         for id in ids.iter().take(10) {
+105 +     efekt::__private::Fallback::take(&ids, #[effect]).iter().take(10) {
+    |
+help: disambiguate the method for candidate #2
+    |
+105 -     #[effect]
+106 -     #[requires(Store)]
+107 -     #[effects(Read = at_most(10))]
+108 -     async fn limited_by_a_number(ids: &[u64]) -> Result<(), String> {
+109 -         for id in ids.iter().take(10) {
+105 +     ByReference::take(&ids, #[effect]).iter().take(10) {
+    |
+
+error[E0034]: multiple applicable items in scope
+   --> tests/ui/graded_adapter_names.rs:119:30
+    |
+119 |         for id in ids.iter().take(1) {
+    |                              ^^^^ multiple `take` found
+    |
+    = note: candidate #1 is defined in an impl of the trait `efekt::__private::Fallback` for the type `I`
+note: candidate #2 is defined in an impl of the trait `ByReference` for the type `std::slice::Iter<'_, T>`
+   --> tests/ui/graded_adapter_names.rs:86:9
+    |
+ 86 |         fn take(&self, _: usize) -> Take<Self> {
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+    |
+115 -     #[effect]
+116 -     #[requires(Store)]
+117 -     #[effects(Read = at_most(ids.len()))]
+118 -     async fn limited_by_the_length(ids: &[u64]) -> Result<(), String> {
+119 -         for id in ids.iter().take(1) {
+115 +     efekt::__private::Fallback::take(&ids, #[effect]).iter().take(1) {
+    |
+help: disambiguate the method for candidate #2
+    |
+115 -     #[effect]
+116 -     #[requires(Store)]
+117 -     #[effects(Read = at_most(ids.len()))]
+118 -     async fn limited_by_the_length(ids: &[u64]) -> Result<(), String> {
+119 -         for id in ids.iter().take(1) {
+115 +     ByReference::take(&ids, #[effect]).iter().take(1) {
+    |
+
+error[E0034]: multiple applicable items in scope
+   --> tests/ui/graded_adapter_names.rs:122:30
+    |
+122 |         for id in ids.iter().skip(1) {
+    |                              ^^^^ multiple `skip` found
+    |
+    = note: candidate #1 is defined in an impl of the trait `efekt::__private::Fallback` for the type `I`
+note: candidate #2 is defined in an impl of the trait `ByReference` for the type `std::slice::Iter<'_, T>`
+   --> tests/ui/graded_adapter_names.rs:89:9
+    |
+ 89 |         fn skip(&self, _: usize) -> Skip<Self> {
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: disambiguate the method for candidate #1
+    |
+115 -     #[effect]
+116 -     #[requires(Store)]
+117 -     #[effects(Read = at_most(ids.len()))]
+118 -     async fn limited_by_the_length(ids: &[u64]) -> Result<(), String> {
+119 -         for id in ids.iter().take(1) {
+120 -             env.store().read(id).await?;
+121 -         }
+122 -         for id in ids.iter().skip(1) {
+115 +     efekt::__private::Fallback::skip(&ids, #[effect]).iter().skip(1) {
+    |
+help: disambiguate the method for candidate #2
+    |
+115 -     #[effect]
+116 -     #[requires(Store)]
+117 -     #[effects(Read = at_most(ids.len()))]
+118 -     async fn limited_by_the_length(ids: &[u64]) -> Result<(), String> {
+119 -         for id in ids.iter().take(1) {
+120 -             env.store().read(id).await?;
+121 -         }
+122 -         for id in ids.iter().skip(1) {
+115 +     ByReference::skip(&ids, #[effect]).iter().skip(1) {
+    |

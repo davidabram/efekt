@@ -5,18 +5,21 @@
 //! scope, and then the same with a reference to the value. So `take` is the one of [`Iterator`] if
 //!
 //! 1. the type has no such method, which is known for the types of the standard library, see [`Standard`],
-//! 2. no other trait has a `take` for it that takes the value itself. Where [`Iterator`] is in scope, the compiler
-//!    could not decide between the two, and reports that,
-//! 3. [`Iterator`] is in scope, which is not certain in a module without the prelude. There, a [`Witness`] has the
-//!    method only if it is.
+//! 2. no other trait in scope has a `take` for it that takes the value itself. Where [`Iterator`] is in scope, the
+//!    compiler could not decide between the two, and reports that,
+//! 3. [`Iterator`] is in scope, which is not certain in a module without the prelude. Without it, the method takes a
+//!    reference. Where [`Fallback`] is in scope, the compiler finds the one of that, or cannot decide again.
+//!
+//! The evidence consists of two closures that never run, next to the calls of the user: one with [`Iterator`] and one
+//! with [`Fallback`]. Both call the methods for the type of the iterator itself. Another type would prove nothing,
+//! because a trait of the user can have different methods for the two.
 //!
 //! The adapters themselves are types of the standard library again. So that has to be known only for the iterator at
-//! the beginning of a chain. The evidence consists of closures that never run, next to the calls of the user.
+//! the beginning of a chain, and [`Iterator`] is in scope for all methods if it is for the first one.
 
 use core::iter::{
     Chain, Cloned, Copied, Empty, Enumerate, Filter, FilterMap, Map, Rev, Skip, StepBy, Take, Zip,
 };
-use core::marker::PhantomData;
 use core::ops::{Range, RangeInclusive};
 
 use super::iteration::{Iterations, Unknown, iterations};
@@ -44,6 +47,7 @@ standard! {
     [I, J] Chain<I, J>,
     [I] Cloned<I>,
     [I] Copied<I>,
+    [T] Empty<T>,
     [I] Enumerate<I>,
     [I, F] Filter<I, F>,
     [I, F] FilterMap<I, F>,
@@ -60,16 +64,16 @@ impl<T> Standard for alloc::vec::IntoIter<T> {}
 
 /// Returns the iterator at the beginning of a chain, if all methods of the chain are adapters.
 ///
-/// The first closure calls them where [`Iterator`] is in scope, and the second one for a `Witness`.
+/// The first closure calls them where [`Iterator`] is in scope, and the second one where [`Fallback`] is.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
     reason = "only the type of the iterator matters"
 )]
-pub fn adapted<I: Standard, O, W: Found>(
+pub fn adapted<I: Standard, O, A: Adapted>(
     iterator: I,
     _: impl FnOnce(I) -> O,
-    _: impl FnOnce(Witness) -> W,
+    _: impl FnOnce(I) -> A,
 ) -> I {
     iterator
 }
@@ -83,12 +87,12 @@ pub fn adapted<I: Standard, O, W: Found>(
     clippy::inline_always,
     reason = "only the type of the iterator matters"
 )]
-pub fn limited<I, C, O, W: Found>(
+pub fn limited<I, C, O, F: Found>(
     iterator: I,
     _: impl FnOnce(Typed<I>) -> Iterations<C>,
     _: impl FnOnce(Typed<I>) -> O,
-    _: impl FnOnce(Witness) -> W,
-    _: Iterations<W::Count<C>>,
+    _: impl FnOnce(Typed<I>) -> F,
+    _: Iterations<F::Count<C>>,
 ) -> I {
     iterator
 }
@@ -125,59 +129,23 @@ pub trait Untrusted {
 
 impl<I> Untrusted for &Typed<I> {}
 
-/// An iterator that has adapters only where [`Iterator`] is in scope.
-///
-/// Another trait can only have such a method for every type. If it takes a reference, it cannot return the adapter
-/// that the one of [`Iterator`] does, because nothing can copy the witness.
-pub struct Witness(PhantomData<*mut ()>);
-
-impl Iterator for Witness {
-    type Item = Self;
-
-    fn next(&mut self) -> Option<Self> {
-        None
-    }
-}
-
-impl DoubleEndedIterator for Witness {
-    fn next_back(&mut self) -> Option<Self> {
-        None
-    }
-}
-
-impl ExactSizeIterator for Witness {}
-
-/// What the methods of a chain return for a [`Witness`].
+/// What the methods of a chain return if all of them are adapters.
 #[diagnostic::on_unimplemented(
     message = "these methods are not those of `core::iter::Iterator`",
     label = "the contract depends on how many elements this iterator visits"
 )]
+pub trait Adapted {}
+
+impl<I: Standard> Adapted for I {}
+
+/// What the methods of a chain return, whether they are adapters or not.
 pub trait Found {
     /// How often a loop runs that runs `C` times if the methods are adapters.
     type Count<C>;
 }
 
-impl Found for Witness {
+impl<I: Standard> Found for I {
     type Count<C> = C;
-}
-
-macro_rules! found {
-    ($([$($parameter:tt)*] $iterator:ty),* $(,)?) => {
-        $(
-            impl<I: Found, $($parameter)*> Found for $iterator {
-                type Count<C> = I::Count<C>;
-            }
-        )*
-    };
-}
-
-found! {
-    [] Enumerate<I>,
-    [F] Filter<I, F>,
-    [F] FilterMap<I, F>,
-    [] Rev<I>,
-    [] Skip<I>,
-    [] Take<I>,
 }
 
 /// The result of a method that is not the one of [`Iterator`].
@@ -187,7 +155,7 @@ impl Found for Missing {
     type Count<C> = Unknown;
 }
 
-/// The methods that the compiler finds for a `Witness` where [`Iterator`] is not in scope.
+/// The methods that the compiler finds for a `Standard` iterator where [`Iterator`] is not in scope.
 ///
 /// They take a reference, so the compiler prefers those of [`Iterator`].
 pub trait Fallback {
@@ -217,6 +185,6 @@ pub trait Fallback {
     }
 }
 
-impl Fallback for Witness {}
+impl<I: Standard> Fallback for I {}
 
 impl Fallback for Missing {}

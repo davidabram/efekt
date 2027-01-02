@@ -241,7 +241,11 @@ impl Evidence {
                     use ::core::iter::Iterator as _;
                     iterator #calls
                 },
-                |witness| witness #calls,
+                |iterator| {
+                    #[allow(unused_imports)]
+                    use ::efekt::__private::Fallback as _;
+                    iterator #calls
+                },
             )
         };
     }
@@ -268,10 +272,11 @@ impl Evidence {
                     use ::efekt::__private::{Trusted as _, Untrusted as _};
                     (&iterator).__efekt_iterator() #calls
                 },
-                |witness| {
+                |iterator| {
                     #[allow(unused_imports)]
                     use ::efekt::__private::Fallback as _;
-                    witness #calls
+                    use ::efekt::__private::{Trusted as _, Untrusted as _};
+                    (&iterator).__efekt_iterator() #calls
                 },
                 #slot,
             )
